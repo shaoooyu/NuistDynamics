@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+typedef struct __UART_HandleTypeDef UART_HandleTypeDef;
+
 #define APP_DEBUG_TX_CAPACITY 512U
 #define APP_DEBUG_RX_CAPACITY 512U
 
@@ -38,5 +40,12 @@ bool app_debug_printf(const char *format, ...);
 uint16_t app_debug_read(uint8_t *data, uint16_t capacity);
 /* Diagnostic values sampled individually, not an atomic snapshot. */
 void app_debug_get_stats(app_debug_stats_t *stats);
+
+/* Called only by hal_callbacks.c from the global HAL UART callbacks. */
+void app_debug_uart_rx_event(UART_HandleTypeDef *uart, uint16_t size);
+void app_debug_uart_tx_complete(UART_HandleTypeDef *uart);
+void app_debug_uart_abort_receive_complete(UART_HandleTypeDef *uart);
+void app_debug_uart_abort_transmit_complete(UART_HandleTypeDef *uart);
+void app_debug_uart_error(UART_HandleTypeDef *uart);
 
 #endif

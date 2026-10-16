@@ -49,6 +49,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/app_balance.c
     User/app_task.c
     User/app_debug.c
+    User/hal_callbacks.c
     User/driver_tft.c
     User/driver_key.c
     User/driver_beep.c

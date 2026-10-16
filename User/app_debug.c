@@ -130,7 +130,7 @@ void app_debug_get_stats(app_debug_stats_t *stats)
 /* UART and DMA IRQs share priority 6, so callbacks cannot nest for a port.
  * Keep HT/TC enabled for continuous RX. Service RX IRQs within half a DMA
  * buffer (~11 ms at 115200 8N1). IDLE does not define a packet boundary. */
-void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *uart, uint16_t size)
+void app_debug_uart_rx_event(UART_HandleTypeDef *uart, uint16_t size)
 {
     (void)size;
     if (uart != debug.uart) {
@@ -158,14 +158,14 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *uart, uint16_t size)
     debug.rx_head = head;
 }
 
-void HAL_UART_TxCpltCallback(UART_HandleTypeDef *uart)
+void app_debug_uart_tx_complete(UART_HandleTypeDef *uart)
 {
     if (uart == debug.uart) {
         debug.tx_busy = false;
     }
 }
 
-void HAL_UART_AbortReceiveCpltCallback(UART_HandleTypeDef *uart)
+void app_debug_uart_abort_receive_complete(UART_HandleTypeDef *uart)
 {
     if (uart == debug.uart) {
         debug.rx_running = false;
@@ -174,7 +174,7 @@ void HAL_UART_AbortReceiveCpltCallback(UART_HandleTypeDef *uart)
     }
 }
 
-void HAL_UART_AbortTransmitCpltCallback(UART_HandleTypeDef *uart)
+void app_debug_uart_abort_transmit_complete(UART_HandleTypeDef *uart)
 {
     if (uart == debug.uart) {
         if (debug.tx_busy) {
@@ -184,7 +184,7 @@ void HAL_UART_AbortTransmitCpltCallback(UART_HandleTypeDef *uart)
     }
 }
 
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
+void app_debug_uart_error(UART_HandleTypeDef *uart)
 {
     if (uart != debug.uart) {
         return;

@@ -7,7 +7,6 @@
 #include "driver_motor.h"
 #include "driver_servo.h"
 #include "main.h"
-#include "tim.h"
 
 volatile app_control_mode_t app_control_mode;
 volatile uint32_t app_control_fault_flags;
@@ -260,11 +259,4 @@ void app_control_tick(void)
         break;
     }
 
-}
-
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
-{
-    if (htim == &htim7) {
-        app_control_tick();
-    }
 }

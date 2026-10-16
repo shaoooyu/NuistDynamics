@@ -25,4 +25,10 @@ bool driver_imu_init(void);
 /* USART2/DMA receive handling will update driver_imu_data. */
 bool driver_imu_reset(void);
 
+/* These hooks are called by the single HAL UART callback implementation in
+ * hal_callbacks.c.  They intentionally do not expose a HAL type in this header. */
+void driver_imu_rx_event(uint16_t size);
+void driver_imu_rx_error(void);
+void driver_imu_rx_abort_complete(void);
+
 #endif
