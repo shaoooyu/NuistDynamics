@@ -15,6 +15,12 @@
 #define APP_CONTROL_ENABLE      1U
 #endif
 
+/* Debug byte transport: 3 = wireless (default), 1 = wired DAPLink.
+ * Only the selected UART starts debug DMA reception. Rebuild to switch. */
+#ifndef APP_DEBUG_UART
+#define APP_DEBUG_UART          3U
+#endif
+
 /* Conversion used only when passing reaction-wheel feedback to the balance
  * algorithm, whose internal angular-speed unit is rad/s. */
 #define RAD_S_PER_RPM            0.1047197551f

@@ -144,7 +144,6 @@ int main(void)
 #if APP_CONTROL_ENABLE
     uint32_t now_ms = HAL_GetTick();
     driver_comm_process();
-    app_debug_process();
 
     app_ui_process(now_ms);
     app_control_publish_status();

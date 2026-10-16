@@ -59,8 +59,6 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define UART3_RTS_Pin GPIO_PIN_13
 #define UART3_RTS_GPIO_Port GPIOE
-#define UART3_CMD_Pin GPIO_PIN_14
-#define UART3_CMD_GPIO_Port GPIOE
 #define SPI3_CS_Pin GPIO_PIN_15
 #define SPI3_CS_GPIO_Port GPIOA
 #define SPI3_DC_Pin GPIO_PIN_0
