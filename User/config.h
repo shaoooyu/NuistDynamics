@@ -10,6 +10,16 @@
 #define MOTOR_TIMEOUT_MS       50U
 #define COMMAND_TIMEOUT_MS    200U
 
+/* Temporary screen demo: ASCII, colors, shapes and a changing counter. */
+#ifndef APP_UI_DISPLAY_TEST
+#define APP_UI_DISPLAY_TEST      1U
+#endif
+
+/* Display bring-up comparison: 0 = polling SPI, 1 = DMA pixels. */
+#ifndef TFT_USE_DMA
+#define TFT_USE_DMA              1U
+#endif
+
 /* Enable the application skeleton. Drivers and algorithms still contain stubs. */
 #ifndef APP_CONTROL_ENABLE
 #define APP_CONTROL_ENABLE      1U

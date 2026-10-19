@@ -1,6 +1,8 @@
 #include "app_control.h"
 #include "app_debug.h"
 #include "driver_imu.h"
+#include "driver_tft.h"
+#include "spi.h"
 #include "tim.h"
 #include "usart.h"
 
@@ -50,5 +52,19 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *tim)
 {
     if (tim == &htim7) {
         app_control_tick();
+    }
+}
+
+void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *spi)
+{
+    if (spi == &hspi3) {
+        driver_tft_tx_complete();
+    }
+}
+
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *spi)
+{
+    if (spi == &hspi3) {
+        driver_tft_tx_error();
     }
 }

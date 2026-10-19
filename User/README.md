@@ -36,7 +36,7 @@
 主循环按以下顺序运行：
 
 1. `driver_comm_process()`：处理上位机通信，当前为空实现。
-2. `app_ui_process()`：按键、屏幕和蜂鸣器处理，当前为空实现。
+2. `app_ui_process()`：推进屏幕 DMA 绘图任务；默认运行简单显示测试，尚无菜单，蜂鸣器业务待实现。
 3. `app_control_publish_status()`：整理状态并写入 `driver_comm_status`。
 
 TIM7 当前配置为 1 ms 周期，在中断回调中调用 `app_control_tick()`。控制中断负责状态转换、超时检查、平衡算法调用和执行器指令提交；不在其中解析通信、不刷屏、不进行阻塞式调试输出。
@@ -123,6 +123,54 @@ bool text_sent = app_debug_printf("count=%lu\r\n", (unsigned long)count);
 HAL 的全局回调集中在 `hal_callbacks.c`，按外设句柄或引脚分发到 IMU、调试串口和控制定时器处理函数。HAL 同名回调只能在工程中定义一次，新增外设驱动时应在该文件中增加分发，不能再次定义同名 HAL 回调。
 
 持续大流量、无线透明传输和实际中断延迟仍需上板验证。
+
+## 屏幕基础接口
+
+`config.h` 的 `TFT_USE_DMA` 默认为 `1U`，使用 DMA 像素发送，测试标题为 `SPI DMA TEST`。设为 `0U` 可切换为轮询 SPI 对照，标题为 `SPI POLL TEST`。两者均使用双线 SPI 配置、相同的绘图任务和像素内容，只切换像素传输方式；轮询模式下 `driver_tft_process()` 每次最多同步发送 480 字节，绘图提交仍保持单任务接口。下面的 DMA 传输说明适用于 `TFT_USE_DMA=1U`。
+
+`config.h` 中 `APP_UI_DISPLAY_TEST` 默认为 `1U`，上电自动运行 `app_ui.c` 内的简单显示测试：英文、数字、符号、蓝底白字、从左到右红绿蓝色块、白色横线、青色矩形框，以及每 500 ms 更新一次的六位计数。计数应持续变化，文字不应残留或闪烁。各项按 DMA 空闲状态依次提交，不使用延时等待；传输失败后测试停止，便于调试查看 `driver_tft_failed()`。将宏改为 `0U` 并重新编译即可关闭测试，仅保留项目名称。当前主流程需保持 `APP_CONTROL_ENABLE=1U` 才会调用 UI。
+
+`app_ui_init()` 在控制定时器启动前初始化 ST7789，等待 DMA 清黑屏后提交 `NuistDynamics` 文字任务；文字由主循环异步绘制。初始化或提交失败会返回 false，由现有主流程进入 `Error_Handler()`；提交后的传输失败通过 `driver_tft_failed()` 查询，不会进入 `Error_Handler()`。当前不做参数页或周期刷屏，按键事件仍保留给调用方读取。
+
+所有显示接口位于 `driver_tft.h`，坐标从左上角 `(0, 0)` 开始，范围为 240×320，颜色使用 RGB565。
+
+| 接口 | 功能 |
+| --- | --- |
+| `driver_tft_clear(color)` | 全屏填色 |
+| `driver_tft_fill_rect(x, y, w, h, color)` | 填充矩形，也用于局部擦除 |
+| `driver_tft_pixel(x, y, color)` | 绘制一个点 |
+| `driver_tft_line(x0, y0, x1, y1, color)` | 绘制直线，包含两端点 |
+| `driver_tft_rect(x, y, w, h, color)` | 绘制一像素宽矩形边框 |
+| `driver_tft_text(x, y, text, color)` | 黑底文字 |
+| `driver_tft_text_bg(x, y, text, fg, bg)` | 指定文字色和背景色 |
+| `driver_tft_process()` | 推进异步任务，已由 `app_ui_process()` 调用 |
+| `driver_tft_busy()` | 是否还有未完成的绘图任务 |
+| `driver_tft_failed()` | 最近一次已接受的任务是否失败 |
+
+字体为固定 12×16 像素，支持空格、大小写英文、数字和可打印 ASCII 符号（32～126）。单行最多 20 个字符，实际容量取决于起始 x 坐标；不自动换行、不处理换行符，其他字节显示为 `?`。字库占用 475 字节 Flash；所有绘图共用一块 480 字节静态 DMA 缓冲，文字提交时复制到内部的 21 字节字符串缓冲，调用返回后可立即复用原字符串。无全屏缓冲、动态分配或第三方 GUI 依赖。
+
+绘图接口返回 true 只表示任务已接受，不表示显示完成。一次只接受一个任务，没有队列；忙时返回 false，调用方应在后续主循环重试，不要循环等待。参数越界、宽高为零、空指针或整行放不下也返回 false。空闲时有效坐标上的空字符串是无操作，返回 true，不清除上次失败标志。文本覆盖整个字符格，但新字符串比旧字符串短时，需补空格或另行擦除剩余区域。
+
+`busy()` 变为 false 后通过 `failed()` 判断结果；失败标志由下一次有效任务或初始化清除。传输失败会终止当前任务并释放片选，不自动重发，此时区域可能只更新了一部分。单个 DMA 块等待超过 100 ms 也会中止；HAL 中止失败后拒绝新任务，需要重新初始化屏幕。初始化会重新配置 SPI3 和 DMA 通道。
+
+数字用 `snprintf` 格式化后显示即可（包含 `<stdio.h>` 和 `driver_tft.h`），例如：
+
+```c
+char text[21];
+int rpm = 1200;
+int length = snprintf(text, sizeof(text), "RPM: %6d", rpm);
+if (length >= 0 && (size_t)length < sizeof(text)) {
+    bool accepted = driver_tft_text(0U, 32U, text, TFT_GREEN);
+    /* 忙时在后续主循环重试；提交后继续运行 app_ui_process()。 */
+    (void)accepted;
+}
+```
+
+当前链接使用 newlib-nano，未启用 `%f` 浮点格式化；显示小数可先换算成整数与小数部分再格式化。现阶段没有额外的数字/格式化封装。
+
+所有像素使用 SPI3 TX DMA（DMA1 Channel4、Normal、字节对齐、低优先级）发送。SPI3 保持原来轮询驱动的双线模式，屏幕只接 SCK/MOSI，不使用接收数据，HAL 负责清除 OVR。DMA 完成和 SPI3 错误中断的抢占优先级均为 12，低于控制定时器。全局回调在 `hal_callbacks.c` 分发，仅标记状态；`driver_tft_process()` 在主循环中准备像素、续传并收尾，每次最多启动一块 DMA。片选保持到当前区域发送完毕。
+
+初始化仍有面板复位延时，并等待启动清屏完成。运行时像素传输不忙等；短命令/窗口设置仍使用轮询 SPI（每次 HAL 调用超时 2 ms），异常中止使用 HAL 的有限等待。主循环应频繁调用 `app_ui_process()`，禁止从控制中断调用绘图接口。全屏纯传输理论耗时约 116 ms，实际还包含分块调度间隙；DMA 释放 CPU，不会提高 SPI 线速。本次上板对照已确认：轮询 SPI 与双线 SPI + DMA 均能正常显示测试画面，计数持续变化；此前切换单线模式的版本出现黑屏，因此保留双线配置。按键响应和长期持续运行仍需另行验证。
 
 ## 已实现和待实现
 
