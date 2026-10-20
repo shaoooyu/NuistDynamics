@@ -107,6 +107,44 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM7_Init();
   /* USER CODE BEGIN 2 */
+
+#if APP_UART_TEST
+  /* Keep this path independent of the motor/IMU/display stack so the wireless
+   * UART can be checked even while the other hardware is disconnected. */
+  {
+    static const char banner[] =
+        "NUISDYNAMICS USART3 WIRELESS TEST\r\n";
+    uint32_t last_tx = 0U;
+    uint8_t rx[32];
+    uint16_t pending = 0U;
+
+    if (!app_debug_init())
+    {
+      Error_Handler();
+    }
+    (void)app_debug_puts(banner);
+    last_tx = HAL_GetTick();
+    while (1)
+    {
+      uint32_t now = HAL_GetTick();
+      if (pending == 0U)
+      {
+        pending = app_debug_read(rx, (uint16_t)sizeof(rx));
+      }
+      if (pending != 0U)
+      {
+        if (app_debug_write(rx, pending))
+        {
+          pending = 0U;
+        }
+      }
+      else if ((uint32_t)(now - last_tx) >= 1000U && app_debug_puts(banner))
+      {
+        last_tx = now;
+      }
+    }
+  }
+#endif
 #if APP_CONTROL_ENABLE
   static const driver_motor_config_t motor_config[DRIVER_MOTOR_COUNT] = {
     {0U, 0U}, /* Reaction wheel: fill in the FOC protocol IDs later. */
