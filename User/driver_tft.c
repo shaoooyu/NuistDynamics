@@ -1,6 +1,4 @@
 #include "driver_tft.h"
-#include "config.h"
-
 #include "main.h"
 #include "spi.h"
 #include "tft_font.h"
@@ -75,8 +73,7 @@ bool driver_tft_init(void)
      * Software NSS also supports panel CS tied directly to GND. */
     hspi3.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16;
     hspi3.Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
-    /* Keep the same wire configuration as the verified polling driver.
-     * TFT_USE_DMA changes only pixel transport, not SPI direction. */
+    /* Keep the verified two-wire SPI configuration. Pixel payloads use DMA. */
     hspi3.Init.Direction = SPI_DIRECTION_2LINES;
     if (HAL_SPI_Init(&hspi3) != HAL_OK)
         return false;
@@ -295,17 +292,9 @@ void driver_tft_process(void)
     job.remaining -= count;
     dma_started_ms = HAL_GetTick();
     dma_state = DMA_WAIT;
-#if TFT_USE_DMA
     __DMB();
     if (HAL_SPI_Transmit_DMA(&hspi3, pixels, count) != HAL_OK)
         fail_job();
-#else
-    /* Diagnostic fallback: same regions/pixels, one polling chunk per call. */
-    if (HAL_SPI_Transmit(&hspi3, pixels, count, 100U) != HAL_OK)
-        fail_job();
-    else
-        dma_state = DMA_DONE;
-#endif
 }
 
 static bool submit(job_kind_t kind, uint16_t x, uint16_t y, uint16_t width,

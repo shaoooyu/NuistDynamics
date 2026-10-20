@@ -21,9 +21,7 @@
 /* Owns SPI3 and CS/DC/RESET. Main-loop only, interrupts enabled.
  * init() blocks for panel reset and the initial DMA clear; call at startup.
  * Drawing submits ONE job: true = accepted, false = busy/invalid/not initialized.
- * Normally pixels use DMA; config.h TFT_USE_DMA=0 selects a polling diagnostic
- * fallback (one blocking pixel chunk per process() call). Short commands use
- * bounded blocking SPI transfers in
+ * Pixel payloads always use DMA. Short commands use bounded blocking SPI transfers in
  * process(). Call process() frequently (app_ui already does this).
  * busy() remains true until process() retires the last DMA transfer.
  * failed() reports the last accepted job's failure, cleared on a new job/init.
