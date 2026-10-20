@@ -47,6 +47,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/app_control.c
     User/app_ui.c
     User/app_balance.c
+    User/pid.c
     User/app_task.c
     User/app_debug.c
     User/hal_callbacks.c
