@@ -7,15 +7,6 @@
 typedef struct {
     float roll_rad;
     float roll_rate_rad_s;
-    /* Body frame: X forward, Y left, Z up; units: m/s^2.
-     * Accelerometer specific force, not gravity-compensated acceleration.
-     * At rest and upright: approximately (0, 0, +9.81).
-     * Driver converts CH040 RFU axes (X right, Y forward, Z up) to this
-     * frame. If the board is mounted differently, configure CH040 with its
-     * CONFIG IMU URFR command before using this driver. */
-    float accel_x_m_s2;
-    float accel_y_m_s2;
-    float accel_z_m_s2;
     uint32_t timestamp_ms;
     bool valid;
 } driver_imu_data_t;

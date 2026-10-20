@@ -23,13 +23,10 @@
 #define CH040_IMUSOL_TAG         0x91U
 #define CH040_IMUSOL_SIZE        76U
 
-#define IMU_G                    9.79484f
 #define IMU_DEG_TO_RAD           0.01745329251994329577f
 
-/* CH040 uses RFU (X=right, Y=forward, Z=up).  The application body frame is
- * X=forward, Y=left, Z=up, so (x,y,z)body=(y,-x,z)CH040.  The CH040 Euler
- * convention calls rotation around its forward Y axis Roll; that is the
- * bicycle body X roll axis after this conversion. */
+/* The CH040 Euler convention calls rotation around its forward Y axis Roll;
+ * that is the bicycle body X roll axis used by the application. */
 typedef struct {
     uint8_t dma[IMU_DMA_SIZE];
     uint16_t dma_pos;
@@ -115,9 +112,6 @@ static void parse_imusol(const uint8_t *payload, uint16_t payload_size)
     driver_imu_data_t sample = {
         .roll_rad = eul[0] * IMU_DEG_TO_RAD,
         .roll_rate_rad_s = gyr[1] * IMU_DEG_TO_RAD,
-        .accel_x_m_s2 = acc[1] * IMU_G,
-        .accel_y_m_s2 = -acc[0] * IMU_G,
-        .accel_z_m_s2 = acc[2] * IMU_G,
         .timestamp_ms = HAL_GetTick(),
         .valid = true
     };

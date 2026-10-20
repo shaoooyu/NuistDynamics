@@ -114,15 +114,6 @@ static void imu_display_test(uint32_t now_ms)
                        57.2957795f, "d/s");
         break;
     case 4:
-        imu_value_text(text, sizeof(text), "AX", imu_sample.accel_x_m_s2, "m/s2");
-        break;
-    case 5:
-        imu_value_text(text, sizeof(text), "AY", imu_sample.accel_y_m_s2, "m/s2");
-        break;
-    case 6:
-        imu_value_text(text, sizeof(text), "AZ", imu_sample.accel_z_m_s2, "m/s2");
-        break;
-    case 7:
         if (imu_sample.valid)
             snprintf(text, sizeof(text), "AGE:%10lu ms", (unsigned long)imu_age_ms);
         else
@@ -141,7 +132,7 @@ static void imu_display_test(uint32_t now_ms)
     memset(text + length, ' ', sizeof(text) - 1U - length);
     text[sizeof(text) - 1U] = '\0';
     if (driver_tft_text(12U, (uint16_t)(40U + 24U * imu_row), text, color)) {
-        if (++imu_row > 8U)
+        if (++imu_row > 5U)
             imu_row = 1U;
     }
 }
