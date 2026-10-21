@@ -8,12 +8,25 @@
 #include "driver_servo.h"
 #include "main.h"
 
+#include <math.h>
+#include <stddef.h>
+
 volatile app_control_mode_t app_control_mode;
 volatile uint32_t app_control_fault_flags;
 volatile float app_control_torque_nm;
 
-static float target_roll_rad;
+/* Conservative defaults; gains and torque limit await plant tuning. */
+static const app_control_tuning_t default_tuning = {
+    .loop = {
+        {0.0f, 0.0f, 0.0f, 0.0523598776f}, /* 3 deg */
+        {0.0f, 0.0f, 0.0f, 0.5f},        /* rad/s */
+        {0.0f, 0.0f, 0.0f, 0.0f}         /* Nm */
+    },
+    .upright_rad = 0.0f
+};
+static app_control_tuning_t current_tuning;
 static bool initialized;
+static volatile bool storage_active;
 /* Set after each motor's enable command is submitted; cleared after that
  * motor's disable command is submitted. Actual FOC state comes from feedback. */
 static bool reaction_wheel_enable_requested;
@@ -98,6 +111,7 @@ static void enter_fault(uint32_t fault)
 {
     app_control_fault_flags |= fault;
     app_control_mode = APP_CONTROL_FAULT;
+    app_balance_reset();
     (void)disable_outputs(); /* FAULT retries on subsequent control ticks. */
 }
 
@@ -121,11 +135,12 @@ void app_control_init(void)
 {
     app_control_mode = APP_CONTROL_STOP;
     app_control_fault_flags = APP_CONTROL_FAULT_NONE;
-    target_roll_rad = 0.0f;
+    current_tuning = default_tuning;
     app_control_torque_nm = 0.0f;
     reaction_wheel_enable_requested = false;
     rear_wheel_enable_requested = false;
     initialized = true;
+    storage_active = false;
     app_balance_init();
 }
 
@@ -149,13 +164,90 @@ void app_control_publish_status(void)
     driver_comm_status.mode = (uint8_t)app_control_mode;
 }
 
+const app_control_tuning_t *app_control_current_tuning(void)
+{
+    return &current_tuning;
+}
+
+void app_control_get_tuning(app_control_tuning_t *tuning)
+{
+    if (tuning == NULL) {
+        return;
+    }
+    uint32_t irq_state = __get_PRIMASK();
+    __disable_irq();
+    *tuning = current_tuning;
+    __set_PRIMASK(irq_state);
+}
+
+bool app_control_tuning_valid(const app_control_tuning_t *tuning)
+{
+    if (tuning == NULL || !isfinite(tuning->upright_rad)) {
+        return false;
+    }
+    for (unsigned int i = 0; i < 3U; ++i) {
+        const app_control_pid_params_t *p = &tuning->loop[i];
+        if (!isfinite(p->kp) || p->kp < 0.0f ||
+            !isfinite(p->ki) || p->ki < 0.0f ||
+            !isfinite(p->kd) || p->kd < 0.0f ||
+            !isfinite(p->output_limit) || p->output_limit < 0.0f) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool app_control_storage_begin(void)
+{
+    uint32_t irq_state = __get_PRIMASK();
+    __disable_irq();
+    if (!initialized || storage_active || app_control_mode != APP_CONTROL_STOP ||
+        run_requested(HAL_GetTick())) {
+        __set_PRIMASK(irq_state);
+        return false;
+    }
+    storage_active = true;
+    __set_PRIMASK(irq_state);
+    if (!disable_outputs()) {
+        storage_active = false;
+        return false;
+    }
+    return true;
+}
+
+void app_control_storage_end(void)
+{
+    storage_active = false;
+}
+
+bool app_control_apply_tuning(const app_control_tuning_t *tuning)
+{
+    if (!app_control_tuning_valid(tuning)) {
+        return false;
+    }
+    uint32_t irq_state = __get_PRIMASK();
+    __disable_irq();
+    /* Check again inside the commit: STOP observed by UI may already have
+     * changed, or the next control tick may be about to accept a run request. */
+    if (!initialized || app_control_mode != APP_CONTROL_STOP ||
+        (!storage_active && run_requested(HAL_GetTick()))) {
+        __set_PRIMASK(irq_state);
+        return false;
+    }
+    current_tuning = *tuning;
+    app_balance_reset();
+    __set_PRIMASK(irq_state);
+    return true;
+}
+
 void app_control_tick(void)
 {
     uint32_t now_ms;
     app_balance_input_t balance_input;
     float rear_target_speed_rpm;
 
-    if (!initialized) {
+    if (!initialized || storage_active) {
         return;
     }
 
@@ -240,8 +332,12 @@ void app_control_tick(void)
             driver_motor_feedback[DRIVER_MOTOR_REACTION_WHEEL].speed_rpm *
             RAD_S_PER_RPM;
         app_control_torque_nm = app_balance_update(&balance_input,
-                                                   target_roll_rad,
+                                                   current_tuning.upright_rad,
                                                    CONTROL_PERIOD_MS);
+        if (!isfinite(app_control_torque_nm)) {
+            enter_fault(APP_CONTROL_FAULT_CONTROL);
+            break;
+        }
         rear_target_speed_rpm = driver_comm_command.rear_motor_speed_rpm;
 
         if (!driver_motor_set_torque(DRIVER_MOTOR_REACTION_WHEEL,

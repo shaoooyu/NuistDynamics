@@ -1,7 +1,7 @@
 #include "driver_tft.h"
 #include "main.h"
 #include "spi.h"
-#include "tft_font.h"
+#include "tft_graphics.h"
 #include <string.h>
 
 /* Portrait RGB, full 240x320 RAM area. Some modules require BGR (0x08)
@@ -13,7 +13,8 @@
 #define TFT_DMA_BYTES    (TFT_WIDTH * 2U)
 
 static bool initialized;
-typedef enum { JOB_NONE, JOB_FILL, JOB_TEXT, JOB_RECT, JOB_LINE } job_kind_t;
+static bool bus_recovery_required;
+typedef enum { JOB_NONE, JOB_FILL, JOB_TEXT, JOB_RECT, JOB_LINE, JOB_UI } job_kind_t;
 typedef enum { DMA_IDLE, DMA_WAIT, DMA_DONE, DMA_ERROR } dma_state_t;
 static volatile dma_state_t dma_state;
 static bool failed;
@@ -29,14 +30,17 @@ static struct {
     int32_t line_x, line_y, end_x, end_y, dx, dy, sx, sy, error;
     uint32_t remaining;
     bool last_region;
+    tft_ui_band_t band;
 } job;
 
 static void fail_job(void)
 {
     /* Called outside interrupts. Stop hardware before releasing the buffer.
      * HAL abort may wait on hardware flags on this exceptional path. */
-    if (HAL_SPI_Abort(&hspi3) != HAL_OK)
+    if (HAL_SPI_Abort(&hspi3) != HAL_OK) {
         initialized = false;
+        bus_recovery_required = true;
+    }
     HAL_GPIO_WritePin(SPI3_CS_GPIO_Port, SPI3_CS_Pin, GPIO_PIN_SET);
     dma_state = DMA_IDLE;
     job.kind = JOB_NONE;
@@ -63,20 +67,19 @@ bool driver_tft_init(void)
     if (driver_tft_busy())
         return false;
     initialized = false;
+    /* main() owns normal peripheral initialization through CubeMX. Only a
+     * failed abort needs a bus reset; reuse the generated configuration then
+     * too, rather than maintaining another set of SPI/DMA settings here. */
+    if (bus_recovery_required) {
+        if (HAL_SPI_DeInit(&hspi3) != HAL_OK)
+            return false;
+        MX_SPI3_Init();
+        bus_recovery_required = false;
+    }
+    if (HAL_SPI_GetState(&hspi3) != HAL_SPI_STATE_READY)
+        return false;
     failed = false;
     dma_state = DMA_IDLE;
-    /* Also resets the DMA channel through MspDeInit, including recovery after
-     * an unsuccessful abort. No pixel buffer reuse precedes this reset. */
-    if (HAL_SPI_DeInit(&hspi3) != HAL_OK)
-        return false;
-    /* SPI clock: 170 MHz / 16 = 10.625 MHz.
-     * Software NSS also supports panel CS tied directly to GND. */
-    hspi3.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16;
-    hspi3.Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
-    /* Keep the verified two-wire SPI configuration. Pixel payloads use DMA. */
-    hspi3.Init.Direction = SPI_DIRECTION_2LINES;
-    if (HAL_SPI_Init(&hspi3) != HAL_OK)
-        return false;
 
     HAL_GPIO_WritePin(SPI3_CS_GPIO_Port, SPI3_CS_Pin, GPIO_PIN_SET);
     HAL_GPIO_WritePin(SPI3_RST_GPIO_Port, SPI3_RST_Pin, GPIO_PIN_SET);
@@ -182,7 +185,16 @@ static bool prepare_region(void)
 {
     uint16_t x = job.x, y = job.y, width = job.width, height = job.height;
     job.last_region = true;
-    if (job.kind == JOB_TEXT) {
+    if (job.kind == JOB_UI) {
+        y += job.index;
+        height = 1U;
+        for (unsigned int col = 0; col < TFT_WIDTH; ++col) {
+            uint16_t color = tft_ui_strip_pixel(col, job.index, &job.band);
+            pixels[col * 2U] = (uint8_t)(color >> 8);
+            pixels[col * 2U + 1U] = (uint8_t)color;
+        }
+        job.last_region = ++job.index == 16U;
+    } else if (job.kind == JOB_TEXT) {
         uint8_t ch = (uint8_t)job.text[job.index];
         if (ch < 32U || ch > 126U) ch = '?';
         const uint8_t *glyph = tft_font[ch - 32U];
@@ -388,4 +400,42 @@ bool driver_tft_text_bg(uint16_t x, uint16_t y, const char *text,
 bool driver_tft_text(uint16_t x, uint16_t y, const char *text, uint16_t rgb565)
 {
     return driver_tft_text_bg(x, y, text, rgb565, TFT_BLACK);
+}
+
+bool driver_tft_ui_band(uint16_t y, const char *text, uint16_t foreground,
+                        uint16_t background, bool large, unsigned int part)
+{
+    if (driver_tft_busy() || text == NULL || part > (large ? 1U : 0U) ||
+        !valid_rect(0U, y, TFT_WIDTH, 16U)) return false;
+    size_t length = 0U;
+    size_t capacity = large ? 10U : 16U;
+    while (text[length] != '\0') {
+        if (length == capacity) return false;
+        ++length;
+    }
+    tft_ui_band_t band = {0};
+    band.bg = background;
+    band.spans[0] = (tft_ui_span_t){.x = 20U, .width = 200U,
+        .fg = foreground, .large = large, .part = (uint8_t)part};
+    memcpy(band.spans[0].text, text, length + 1U);
+    return driver_tft_ui_strip(y, &band);
+}
+
+bool driver_tft_ui_strip(uint16_t y, const tft_ui_band_t *band)
+{
+    if (driver_tft_busy() || band == NULL || band->surface > 2U ||
+        !valid_rect(0U, y, TFT_WIDTH, 16U))
+        return false;
+    for (unsigned int i = 0; i < TFT_UI_SPANS; ++i) {
+        const tft_ui_span_t *s = &band->spans[i];
+        size_t length = 0;
+        while (length <= TFT_UI_TEXT_CAPACITY && s->text[length] != '\0') ++length;
+        if (length > TFT_UI_TEXT_CAPACITY || s->x > TFT_WIDTH ||
+            s->width > TFT_WIDTH - s->x ||
+            length * tft_ui_cell_width(s) > s->width ||
+            s->part > (s->large ? 1U : 0U) || s->align > TFT_UI_CENTER)
+            return false;
+    }
+    job.band = *band;
+    return submit(JOB_UI, 0U, y, TFT_WIDTH, 16U, band->bg);
 }

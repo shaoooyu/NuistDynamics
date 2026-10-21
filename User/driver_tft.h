@@ -19,6 +19,9 @@
 #define TFT_MAGENTA 0xF81FU
 
 /* Owns SPI3 and CS/DC/RESET. Main-loop only, interrupts enabled.
+ * Call CubeMX MX_GPIO_Init(), MX_DMA_Init(), MX_SPI3_Init() before init().
+ * SPI speed, mode, GPIO and DMA configuration belong to CubeMX; init() normally
+ * initializes only the panel. Failed-abort recovery reuses MX_SPI3_Init().
  * init() blocks for panel reset and the initial DMA clear; call at startup.
  * Drawing submits ONE job: true = accepted, false = busy/invalid/not initialized.
  * Pixel payloads always use DMA. Short commands use bounded blocking SPI transfers in
@@ -51,6 +54,43 @@ bool driver_tft_text(uint16_t x, uint16_t y, const char *text,
                      uint16_t rgb565);
 bool driver_tft_text_bg(uint16_t x, uint16_t y, const char *text,
                         uint16_t foreground, uint16_t background);
+
+/* A retained 240x16 strip with independently positioned text fields. No full
+ * framebuffer: the driver copies a strip and rasterizes one DMA scanline. */
+#define TFT_UI_SPANS 3U
+#define TFT_UI_TEXT_CAPACITY 20U
+typedef enum { TFT_UI_LEFT, TFT_UI_RIGHT, TFT_UI_CENTER } tft_ui_align_t;
+typedef struct {
+    char text[TFT_UI_TEXT_CAPACITY + 1U];
+    uint16_t x, width, fg;
+    bool large;
+    bool compact;    /* 10x16 captions, ignored for large glyphs. */
+    bool bold;
+    uint8_t part;
+    tft_ui_align_t align;
+} tft_ui_span_t;
+typedef struct {
+    uint16_t bg;
+    uint16_t rule_color;
+    bool rule;       /* Bottom hairline, inset 12px. */
+    bool selected;   /* Left selection rail. */
+    bool divider;    /* Center divider for paired measurements. */
+    uint16_t surface_color;
+    uint8_t surface; /* 0 = canvas, 1 = inset panel, 2 = paired panels. */
+    bool surface_top, surface_bottom;
+    bool short_rule;
+    tft_ui_span_t spans[TFT_UI_SPANS];
+} tft_ui_band_t;
+
+static inline unsigned int tft_ui_cell_width(const tft_ui_span_t *span)
+{
+    return span->large ? 20U : span->compact ? 10U : 12U;
+}
+bool driver_tft_ui_strip(uint16_t y, const tft_ui_band_t *band);
+
+/* Compatibility helper: 12x16 or 20x32 text at x=20, part 0/1 for large. */
+bool driver_tft_ui_band(uint16_t y, const char *text, uint16_t foreground,
+                        uint16_t background, bool large, unsigned int part);
 
 /* IRQ hooks, dispatched only for SPI3 by hal_callbacks.c. */
 void driver_tft_tx_complete(void);

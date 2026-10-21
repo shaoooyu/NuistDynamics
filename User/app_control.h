@@ -1,6 +1,8 @@
 #ifndef APP_CONTROL_H
 #define APP_CONTROL_H
 
+#include "app_tuning.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -26,6 +28,18 @@ extern volatile app_control_mode_t app_control_mode;
 extern volatile uint32_t app_control_fault_flags;
 /* Last commanded reaction-wheel torque, not measured motor torque. */
 extern volatile float app_control_torque_nm;
+
+/* Main-loop only. Copies are atomic with respect to the control interrupt.
+ * Apply rejects invalid values, non-STOP state and a fresh run request;
+ * success resets PID history and updates the complete set in RAM only. */
+void app_control_get_tuning(app_control_tuning_t *tuning);
+bool app_control_apply_tuning(const app_control_tuning_t *tuning);
+bool app_control_tuning_valid(const app_control_tuning_t *tuning);
+/* Main-loop storage transaction: inhibits starts and confirms outputs off.
+ * Interrupts remain enabled during Flash I/O. Always pair successful begin
+ * with end. Apply during this transaction is owned by the storage caller. */
+bool app_control_storage_begin(void);
+void app_control_storage_end(void);
 
 /* Owns vehicle run permission, protection and all actuator outputs.
  * Owns the local upright reference; app_balance only calculates torque. */

@@ -5,7 +5,8 @@
  * after the actual motor, CH040 and wireless specifications are confirmed. */
 /* Match this value to the TIM7 period when changing the timer setup. */
 #define CONTROL_PERIOD_MS       1U
-#define UI_PERIOD_MS           20U
+/* Live UI snapshots: 20 Hz; unchanged regions are not retransmitted. */
+#define UI_PERIOD_MS           50U
 #define IMU_TIMEOUT_MS         20U
 #define MOTOR_TIMEOUT_MS       50U
 #define COMMAND_TIMEOUT_MS    200U

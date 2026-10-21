@@ -4,9 +4,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Owns key/TFT/beeper interaction and their process calls. The UI will display
- * state and handle local input; vehicle state transitions remain in
- * app_control and are commanded through driver_comm. */
+/* Main-loop owner of keys and asynchronous TFT drawing.  The home page is a
+ * six-value instrument layout for attitude, motor feedback and host targets;
+ * the remaining pages expose tuning, profiles and link/fault diagnostics.
+ * Exiting the parameter root persists edits to the default profile. UI never
+ * directly writes actuator commands. Call process frequently. */
 bool app_ui_init(void);
 void app_ui_process(uint32_t now_ms);
 

@@ -1,17 +1,787 @@
 #include "app_ui.h"
+
+#include "app_control.h"
+#include "app_settings.h"
 #include "config.h"
+#include "driver_comm.h"
+#include "driver_imu.h"
 #include "driver_key.h"
+#include "driver_motor.h"
 #include "driver_tft.h"
+#include "main.h"
+
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#define UI_ROWS 19U
+#define UI_TOP 8U
+#define UI_COLS 18U
+#define UI_RETRY_MS 100U
+#define DEG_PER_RAD 57.2957795131f
+/* One alignment grid across all pages; color carries focus and health only. */
+#define UI_MUTED       0xA535U
+#define UI_ACCENT      0x6E9FU
+#define UI_TEXT        0xFFFFU
+#define UI_PANEL       0x10C4U
+#define UI_SELECTED    0x19ABU
+#define UI_GOOD        0x5EACU
+#define UI_WARNING     0xFDC8U
+
+typedef enum {
+    PAGE_HOME, PAGE_MENU, PAGE_PARAMS, PAGE_LOOP, PAGE_EDIT,
+    PAGE_DIAG, PAGE_SLOTS, PAGE_BALANCE, PAGE_CALIBRATION, PAGE_PROFILES
+} ui_page_t;
+
+typedef tft_ui_band_t ui_row_t;
+
+typedef struct {
+    app_control_mode_t mode;
+    uint32_t faults;
+    driver_imu_data_t imu;
+    driver_motor_feedback_t motor[DRIVER_MOTOR_COUNT];
+    driver_comm_command_t command;
+    uint32_t now;
+} ui_snapshot_t;
+
+static ui_page_t page;
+static unsigned int selection;
+static unsigned int loop_index;
+static unsigned int field_index;
+static unsigned int step_index;
+static float edit_value;
+static app_control_tuning_t draft;
+static bool modified;
+static bool loading_slot;
+static bool refresh_needed;
+static uint32_t last_refresh;
+static const char *notice;
+static ui_snapshot_t snapshot;
+static ui_row_t wanted[UI_ROWS];
+static ui_row_t displayed[UI_ROWS];
+static bool displayed_valid[UI_ROWS];
+static ui_row_t submitted;
+static unsigned int submitted_row;
+static unsigned int scan_row;
+static bool drawing;
+static bool retry_wait;
+static uint32_t retry_since;
+
+static const char *const loop_names[] = {"Wheel", "Roll angle", "Roll rate"};
+static const char *const field_names[] = {"Kp", "Ki", "Kd", "Limit"};
+static const float steps[] = {0.0001f, 0.001f, 0.01f, 0.1f, 1.0f, 10.0f};
+
+static void capture_snapshot(void)
+{
+    /* Only copy data while interrupts are masked. Sample time after copying
+     * timestamps; format strings and submit TFT work with interrupts enabled. */
+    uint32_t irq_state = __get_PRIMASK();
+    __disable_irq();
+    snapshot.mode = app_control_mode;
+    snapshot.faults = app_control_fault_flags;
+    snapshot.imu = driver_imu_data;
+    for (unsigned int i = 0; i < DRIVER_MOTOR_COUNT; ++i) {
+        snapshot.motor[i] = driver_motor_feedback[i];
+    }
+    snapshot.command = driver_comm_command;
+    snapshot.now = HAL_GetTick();
+    __set_PRIMASK(irq_state);
+}
+
+static bool fresh(bool valid, uint32_t timestamp, uint32_t timeout)
+{
+    return valid && (uint32_t)(snapshot.now - timestamp) <= timeout;
+}
+
+static const char *link_state(bool valid, uint32_t timestamp, uint32_t timeout)
+{
+    return !valid ? "--" : fresh(valid, timestamp, timeout) ? "OK" : "OLD";
+}
+
+static const char *mode_name(void)
+{
+    switch (snapshot.mode) {
+    case APP_CONTROL_STOP: return "STOP";
+    case APP_CONTROL_ARMING: return "ARMING";
+    case APP_CONTROL_BALANCE: return "BALANCE";
+    case APP_CONTROL_FAULT: return "FAULT";
+    default: return "UNKNOWN";
+    }
+}
+
+/* Fields own pixel bounds and alignment, independently of DMA strip size. */
+static void field(unsigned int index, unsigned int slot, unsigned int x,
+                  unsigned int width, uint16_t color, tft_ui_align_t align,
+                  const char *text)
+{
+    if (index >= UI_ROWS || slot >= TFT_UI_SPANS) return;
+    tft_ui_span_t *s = &wanted[index].spans[slot];
+    memset(s, 0, sizeof(*s));
+    s->x = (uint16_t)x;
+    s->width = (uint16_t)width;
+    s->fg = color;
+    s->align = align;
+    (void)snprintf(s->text, sizeof(s->text), "%.*s", (int)(width / 12U), text);
+}
+
+static void row(unsigned int index, uint16_t color, const char *format, ...)
+{
+    if (index >= UI_ROWS || format == NULL) return;
+    char text[UI_COLS + 1U];
+    va_list args;
+    va_start(args, format);
+    (void)vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    memset(&wanted[index], 0, sizeof(wanted[index]));
+    field(index, 0U, 12U, 216U, color, TFT_UI_LEFT, text);
+    wanted[index].spans[0].compact = color == UI_MUTED;
+}
+
+static void number(char *out, size_t capacity, float value, unsigned int decimals);
+
+/* A numeric field is two strips high. Long values fall back as a whole to
+ * regular type; no sign or significant digit is silently clipped. */
+static void metric(unsigned int index, unsigned int slot, unsigned int x,
+                   unsigned int width, float value, unsigned int decimals,
+                   bool valid, uint16_t color)
+{
+    char text[16];
+    number(text, sizeof(text), valid ? value : NAN, decimals);
+    if (strlen(text) * 12U > width) strcpy(text, "OVR");
+    field(index, slot, x, width, valid && isfinite(value) ? color : UI_WARNING,
+          TFT_UI_RIGHT, text);
+    tft_ui_span_t *s = &wanted[index].spans[slot];
+    s->large = strlen(text) * 20U <= width;
+    s->bold = true;
+    if (s->large) {
+        wanted[index + 1U].spans[slot] = *s;
+        wanted[index + 1U].spans[slot].part = 1U;
+    }
+}
+
+/* newlib-nano has no float printf. Bound before casting, retaining the sign
+ * of negative fractional numbers, including values rounded to zero. */
+static void number(char *out, size_t capacity, float value, unsigned int decimals)
+{
+    static const unsigned long powers[] = {1UL, 10UL, 100UL, 1000UL, 10000UL};
+    unsigned long scale = powers[decimals];
+    float magnitude = fabsf(value) * (float)scale;
+    if (!isfinite(value)) {
+        (void)snprintf(out, capacity, "--");
+    } else if (!isfinite(magnitude) || magnitude > 9999999.0f) {
+        (void)snprintf(out, capacity, "OVR");
+    } else {
+        unsigned long rounded = (unsigned long)(magnitude + 0.5f);
+        if (decimals == 0U) {
+            (void)snprintf(out, capacity, "%s%lu", signbit(value) ? "-" : "+", rounded);
+        } else {
+            (void)snprintf(out, capacity, "%s%lu.%0*lu", signbit(value) ? "-" : "+",
+                           rounded / scale, (int)decimals, rounded % scale);
+        }
+    }
+}
+
+static void value_row(unsigned int index, const char *label, float value,
+                      unsigned int decimals, const char *unit, bool valid)
+{
+    char text[16];
+    number(text, sizeof(text), valid ? value : NAN, decimals);
+    row(index, valid && isfinite(value) ? UI_TEXT : TFT_YELLOW,
+        "%-5s%7s %3s", label, text, unit);
+}
+
+static void section(unsigned int index, const char *title, const char *detail)
+{
+    row(index, UI_MUTED, "");
+    field(index, 0U, 12U, 132U, UI_ACCENT, TFT_UI_LEFT, title);
+    field(index, 1U, 144U, 84U, UI_MUTED, TFT_UI_RIGHT, detail);
+    wanted[index].spans[0].compact = true;
+    wanted[index].spans[1].compact = true;
+}
+
+static const char *page_title(void)
+{
+    switch (page) {
+    case PAGE_HOME: return "STATUS";
+    case PAGE_MENU: return "MENU";
+    case PAGE_PARAMS: return "PARAMS";
+    case PAGE_LOOP: return "LOOP";
+    case PAGE_EDIT: return "EDIT";
+    case PAGE_DIAG: return "DIAGNOSTICS";
+    case PAGE_SLOTS: return "SLOTS";
+    case PAGE_BALANCE: return "BALANCE";
+    case PAGE_CALIBRATION: return "CALIB";
+    case PAGE_PROFILES: return "PROFILES";
+    default: return "NUIST";
+    }
+}
+
+static void header(void)
+{
+    /* Eleven native large cells fit DIAGNOSTICS without abbreviation. */
+    field(0U, 0U, 10U, 220U, UI_TEXT, TFT_UI_LEFT, page_title());
+    wanted[0].spans[0].large = true;
+    wanted[0].spans[0].bold = true;
+    wanted[1].spans[0] = wanted[0].spans[0];
+    wanted[1].spans[0].part = 1U;
+    wanted[1].rule = true;
+    wanted[1].short_rule = true;
+    wanted[1].rule_color = UI_ACCENT;
+}
+
+static void footer(const char *left, const char *right)
+{
+    row(18U, UI_MUTED, "");
+    field(18U, 0U, 12U, 100U, UI_MUTED, TFT_UI_LEFT, left);
+    field(18U, 1U, 128U, 100U, UI_MUTED, TFT_UI_RIGHT, right);
+    wanted[18U].spans[0].compact = true;
+    wanted[18U].spans[1].compact = true;
+}
+
+static void navigation_footer(void)
+{
+    footer(page == PAGE_EDIT ? "L/R STEP" : "< BACK",
+           page == PAGE_EDIT ? "OK SAVE" : "OK OPEN");
+}
+
+static void item(unsigned int index, unsigned int item_index, const char *text)
+{
+    row(index, UI_TEXT, "%s", text);
+    size_t length = strlen(text);
+    if (length > 0U && text[length - 1U] == '>') {
+        --length;
+        while (length > 0U && text[length - 1U] == ' ') --length;
+        wanted[index].spans[0].text[length] = '\0';
+        wanted[index].spans[0].width = 192U;
+        field(index, 1U, 216U, 12U, UI_MUTED, TFT_UI_RIGHT, ">");
+    }
+    wanted[index].spans[0].bold = selection == item_index;
+    wanted[index].selected = selection == item_index;
+    wanted[index].rule_color = UI_ACCENT;
+}
+
+static void go(ui_page_t next, unsigned int selected)
+{
+    page = next;
+    selection = selected;
+    notice = NULL;
+    refresh_needed = true;
+}
+
+static float *parameter(void)
+{
+    if (loop_index == 3U) {
+        return &draft.upright_rad;
+    }
+    app_control_pid_params_t *p = &draft.loop[loop_index];
+    switch (field_index) {
+    case 0: return &p->kp;
+    case 1: return &p->ki;
+    case 2: return &p->kd;
+    default: return &p->output_limit;
+    }
+}
+
+static float display_scale(void)
+{
+    return loop_index == 3U || (field_index == 3U && loop_index < 2U)
+        ? DEG_PER_RAD : 1.0f;
+}
+
+static const char *parameter_unit(void)
+{
+    if (loop_index == 3U) {
+        return "deg";
+    }
+    if (field_index != 3U) {
+        return "SI gain";
+    }
+    return loop_index == 0U ? "deg" : loop_index == 1U ? "deg/s" : "Nm";
+}
+
+static void begin_edit(void)
+{
+    edit_value = *parameter() * display_scale();
+    step_index = 1U;
+    go(PAGE_EDIT, 0U);
+}
+
+static const char *settings_error(app_settings_result_t result)
+{
+    return result == APP_SETTINGS_BUSY ? "STOP + RUN=0" :
+           result == APP_SETTINGS_INVALID ? "INVALID PARAM" : "SAVE FAILED";
+}
+
+/* Category entries own their destination; add future settings categories
+ * here once their contents have been agreed, without adding empty pages. */
+static const struct {
+    const char *label;
+    const char *description;
+    ui_page_t destination;
+} categories[] = {
+    {"Balance >", "3 PID loops", PAGE_BALANCE},
+    {"Calib >", "Upright trim", PAGE_CALIBRATION}
+};
+
+static unsigned int menu_count(void)
+{
+    switch (page) {
+    case PAGE_PARAMS: return sizeof(categories) / sizeof(categories[0]);
+    case PAGE_BALANCE: return 3U;
+    case PAGE_CALIBRATION: return 1U;
+    case PAGE_PROFILES: return 2U;
+    case PAGE_SLOTS: return APP_SETTINGS_SLOTS;
+    default: return 4U;
+    }
+}
+
+static void handle_key(driver_key_t key)
+{
+    if (key == DRIVER_KEY_NONE) {
+        return;
+    }
+    refresh_needed = true;
+    notice = NULL;
+    if (page == PAGE_EDIT) {
+        if (key == DRIVER_KEY_LEFT && step_index > 0U) {
+            --step_index;
+        } else if (key == DRIVER_KEY_RIGHT && step_index + 1U < sizeof(steps) / sizeof(steps[0])) {
+            ++step_index;
+        } else if (key == DRIVER_KEY_UP || key == DRIVER_KEY_DOWN) {
+            float next = edit_value + (key == DRIVER_KEY_UP ? steps[step_index] : -steps[step_index]);
+            /* UI numeric range only, not a validated actuator safety limit. */
+            float minimum = loop_index == 3U ? -180.0f : 0.0f;
+            float maximum = loop_index == 3U ? 180.0f : 999.0f;
+            edit_value = fminf(maximum, fmaxf(minimum, next));
+        } else if (key == DRIVER_KEY_CENTER) {
+            /* Avoid a degree/radian round trip modifying untouched values. */
+            if (edit_value != *parameter() * display_scale()) {
+                *parameter() = edit_value / display_scale();
+                modified = true;
+            }
+            go(loop_index == 3U ? PAGE_CALIBRATION : PAGE_LOOP,
+               loop_index == 3U ? 0U : field_index);
+        }
+        return;
+    }
+    if (page == PAGE_HOME) {
+        if (key == DRIVER_KEY_CENTER) {
+            go(PAGE_MENU, 0U);
+        } else if (key == DRIVER_KEY_LEFT || key == DRIVER_KEY_RIGHT) {
+            go(PAGE_DIAG, 0U);
+        }
+        return;
+    }
+    if (page == PAGE_DIAG) {
+        if (key == DRIVER_KEY_CENTER || key == DRIVER_KEY_LEFT) {
+            go(PAGE_MENU, 2U);
+        } else if (key == DRIVER_KEY_RIGHT) {
+            go(PAGE_HOME, 0U);
+        }
+        return;
+    }
+    if (key == DRIVER_KEY_LEFT) {
+        if (page == PAGE_LOOP) {
+            go(PAGE_BALANCE, loop_index);
+        } else if (page == PAGE_BALANCE || page == PAGE_CALIBRATION) {
+            go(PAGE_PARAMS, page == PAGE_BALANCE ? 0U : 1U);
+        } else if (page == PAGE_PARAMS) {
+            /* Only leaving the entire settings tree commits the draft. */
+            if (!modified) {
+                go(PAGE_MENU, 1U);
+            } else {
+                app_settings_result_t result = app_settings_save(0U, &draft);
+                if (result == APP_SETTINGS_OK) {
+                    modified = false;
+                    go(PAGE_MENU, 1U);
+                    notice = "DEFAULT SAVED";
+                } else {
+                    notice = settings_error(result);
+                }
+            }
+        } else if (page == PAGE_SLOTS) {
+            go(PAGE_PROFILES, loading_slot ? 1U : 0U);
+        } else if (page == PAGE_PROFILES) {
+            go(PAGE_MENU, 3U);
+        } else {
+            go(PAGE_HOME, 0U);
+        }
+        return;
+    }
+    unsigned int count = menu_count();
+    if (key == DRIVER_KEY_UP) {
+        selection = (selection + count - 1U) % count;
+    } else if (key == DRIVER_KEY_DOWN) {
+        selection = (selection + 1U) % count;
+    } else if (key == DRIVER_KEY_CENTER || key == DRIVER_KEY_RIGHT) {
+        switch (page) {
+        case PAGE_MENU:
+            if (selection == 1U) {
+                app_control_get_tuning(&draft);
+                modified = false;
+                go(PAGE_PARAMS, 0U);
+            } else if (selection == 3U) {
+                go(PAGE_PROFILES, 0U);
+            } else {
+                go(selection == 2U ? PAGE_DIAG : PAGE_HOME, 0U);
+            }
+            break;
+        case PAGE_PARAMS:
+            go(categories[selection].destination, 0U);
+            break;
+        case PAGE_BALANCE:
+            loop_index = selection;
+            go(PAGE_LOOP, 0U);
+            break;
+        case PAGE_CALIBRATION:
+            loop_index = 3U;
+            begin_edit();
+            break;
+        case PAGE_PROFILES:
+            loading_slot = selection == 1U;
+            go(PAGE_SLOTS, 0U);
+            break;
+        case PAGE_LOOP:
+            field_index = selection;
+            begin_edit();
+            break;
+        case PAGE_SLOTS: {
+            app_control_tuning_t tuning;
+            if (loading_slot) {
+                if (!app_settings_load(selection, &tuning)) {
+                    notice = "EMPTY SLOT";
+                    break;
+                }
+            } else {
+                app_control_get_tuning(&tuning);
+            }
+            /* Loading makes this configuration the durable default; saving
+             * copies current applied settings, never an abandoned draft. */
+            app_settings_result_t result = app_settings_save(loading_slot ? 0U : selection, &tuning);
+            if (result == APP_SETTINGS_OK) {
+                modified = false;
+                go(PAGE_PROFILES, loading_slot ? 1U : 0U);
+                notice = loading_slot ? "LOADED DEFAULT" : "SAVED";
+            } else {
+                notice = settings_error(result);
+            }
+            break;
+        }
+        default: break;
+        }
+    }
+}
+
+static void home_page(void)
+{
+    bool imu_ok = fresh(snapshot.imu.valid, snapshot.imu.timestamp_ms, IMU_TIMEOUT_MS);
+    bool host_ok = fresh(snapshot.command.valid, snapshot.command.timestamp_ms, COMMAND_TIMEOUT_MS);
+    bool fly_ok = fresh(snapshot.motor[0].valid, snapshot.motor[0].timestamp_ms, MOTOR_TIMEOUT_MS);
+    bool rear_ok = fresh(snapshot.motor[1].valid, snapshot.motor[1].timestamp_ms, MOTOR_TIMEOUT_MS);
+
+    /* Two full-width attitude instruments, then two pairs of measurements.
+     * The six labels occur once. All measurements deliberately omit units. */
+    field(3U, 0U, 12U, 48U, UI_MUTED, TFT_UI_LEFT, "ROLL");
+    metric(2U, 1U, 72U, 156U, snapshot.imu.roll_rad * DEG_PER_RAD, 2U, imu_ok, UI_TEXT);
+    field(6U, 0U, 12U, 48U, UI_MUTED, TFT_UI_LEFT, "GYRO");
+    metric(5U, 1U, 72U, 156U, snapshot.imu.roll_rate_rad_s * DEG_PER_RAD, 2U, imu_ok, UI_TEXT);
+    section(8U, "MOTORS", "");
+    field(9U, 0U, 12U, 96U, UI_MUTED, TFT_UI_LEFT, "M1 FLY");
+    field(9U, 1U, 132U, 96U, UI_MUTED, TFT_UI_LEFT, "M2 REAR");
+    metric(10U, 0U, 12U, 100U, snapshot.motor[0].speed_rpm, 0U, fly_ok, UI_TEXT);
+    metric(10U, 1U, 128U, 100U, snapshot.motor[1].speed_rpm, 0U, rear_ok, UI_TEXT);
+    section(13U, "HOST", "");
+    field(14U, 0U, 12U, 96U, UI_MUTED, TFT_UI_LEFT, "SERVO");
+    field(14U, 1U, 132U, 96U, UI_MUTED, TFT_UI_LEFT, "REAR");
+    metric(15U, 0U, 12U, 100U, snapshot.command.steering_rad * DEG_PER_RAD, 2U, host_ok, UI_TEXT);
+    metric(15U, 1U, 128U, 100U, snapshot.command.rear_motor_speed_rpm, 0U, host_ok, UI_TEXT);
+    wanted[3U].spans[0].fg = wanted[6U].spans[0].fg = UI_ACCENT;
+    wanted[3U].spans[0].bold = wanted[6U].spans[0].bold = true;
+    footer("OK MENU", "L/R DIAG");
+}
+
+static void age_row(unsigned int index, const char *label, bool valid,
+                    uint32_t timestamp, uint32_t timeout)
+{
+    uint32_t age = snapshot.now - timestamp;
+    char text[12];
+    if (!valid) strcpy(text, "--");
+    else if (age > 99999U) strcpy(text, ">99999");
+    else (void)snprintf(text, sizeof(text), "%lu", (unsigned long)age);
+    field(index, 0U, 12U, 60U, UI_TEXT, TFT_UI_LEFT, label);
+    field(index, 1U, 72U, 84U, UI_MUTED, TFT_UI_RIGHT, text);
+    field(index, 2U, 180U, 48U,
+          fresh(valid, timestamp, timeout) ? UI_GOOD : UI_WARNING,
+          TFT_UI_RIGHT, link_state(valid, timestamp, timeout));
+}
+
+static void diag_page(void)
+{
+    section(2U, "LINKS", "AGE ms");
+    age_row(3U, "IMU", snapshot.imu.valid, snapshot.imu.timestamp_ms, IMU_TIMEOUT_MS);
+    age_row(4U, "M1", snapshot.motor[0].valid, snapshot.motor[0].timestamp_ms, MOTOR_TIMEOUT_MS);
+    age_row(5U, "M2", snapshot.motor[1].valid, snapshot.motor[1].timestamp_ms, MOTOR_TIMEOUT_MS);
+    age_row(6U, "HOST", snapshot.command.valid, snapshot.command.timestamp_ms, COMMAND_TIMEOUT_MS);
+    section(7U, "CONTROL", mode_name());
+    for (unsigned int i = 0; i < DRIVER_MOTOR_COUNT; ++i) {
+        bool valid = fresh(snapshot.motor[i].valid, snapshot.motor[i].timestamp_ms, MOTOR_TIMEOUT_MS);
+        field(8U + i, 0U, 12U, 84U, UI_MUTED, TFT_UI_LEFT, i == 0U ? "M1" : "M2");
+        field(8U + i, 1U, 96U, 132U,
+              valid && snapshot.motor[i].fault ? TFT_RED : UI_TEXT, TFT_UI_RIGHT,
+              !valid ? "NO DATA" : snapshot.motor[i].fault ? "FAULT" :
+              snapshot.motor[i].enabled ? "ENABLED" : "DISABLED");
+    }
+    bool host_ok = fresh(snapshot.command.valid, snapshot.command.timestamp_ms, COMMAND_TIMEOUT_MS);
+    field(10U, 0U, 12U, 96U, UI_MUTED, TFT_UI_LEFT, "HOST RUN");
+    field(10U, 1U, 132U, 96U, UI_TEXT, TFT_UI_RIGHT,
+          !host_ok ? "--" : snapshot.command.run ? "ON" : "OFF");
+    static const char *const faults[] = {
+        "IMU TIMEOUT", "MOTOR TIMEOUT", "MOTOR ERROR", "HOST TIMEOUT", "CONTROL OUTPUT"
+    };
+    section(12U, "FAULTS", snapshot.faults ? "ACTIVE" : "CLEAR");
+    unsigned int fault_row = 13U;
+    if (snapshot.faults == 0U) row(fault_row++, UI_GOOD, "No active faults");
+    for (unsigned int i = 0; i < 5U; ++i) {
+        if ((snapshot.faults & (1UL << i)) != 0U) row(fault_row++, TFT_RED, "%s", faults[i]);
+    }
+    footer("< MENU", "HOME >");
+}
+
+static void menu_page(void)
+{
+    char text[16];
+    switch (page) {
+    case PAGE_MENU:
+        item(3U, 0U, "Status");
+        row(4U, UI_MUTED, "Live measurements");
+        item(7U, 1U, "Params");
+        row(8U, UI_MUTED, "Balance tuning");
+        item(11U, 2U, "Diagnostics");
+        row(12U, UI_MUTED, "Links and faults");
+        item(15U, 3U, "Profiles");
+        row(16U, UI_MUTED, "Save / load slots");
+        for (unsigned int i = 0U; i < 4U; ++i) {
+            unsigned int r = 3U + i * 4U;
+            field(r, 1U, 216U, 12U, UI_ACCENT, TFT_UI_RIGHT, ">");
+            wanted[r].spans[0].width = 192U;
+            wanted[r + 1U].selected = wanted[r].selected;
+            wanted[r + 1U].rule_color = UI_ACCENT;
+        }
+        break;
+    case PAGE_PARAMS:
+        section(2U, "SETTINGS", modified ? "DRAFT" : "DEFAULT");
+        for (unsigned int i = 0U; i < menu_count(); ++i) {
+            item(4U + i * 4U, i, categories[i].label);
+            row(5U + i * 4U, UI_MUTED, "%.16s", categories[i].description);
+        }
+        break;
+    case PAGE_BALANCE:
+        section(2U, "BALANCE", modified ? "DRAFT" : "READY");
+        item(4U, 0U, "Wheel speed  >");
+        row(5U, UI_MUTED, "Reaction wheel");
+        item(7U, 1U, "Roll angle   >");
+        row(8U, UI_MUTED, "Body attitude");
+        item(10U, 2U, "Roll rate    >");
+        row(11U, UI_MUTED, "Damping loop");
+        break;
+    case PAGE_CALIBRATION:
+        section(2U, "CALIB", modified ? "DRAFT" : "READY");
+        item(4U, 0U, "Upright trim >");
+        row(5U, UI_MUTED, "Reference angle");
+        value_row(7U, "Trim", draft.upright_rad * DEG_PER_RAD, 2U, "deg", true);
+        break;
+    case PAGE_PROFILES:
+        section(2U, "PROFILES", "6");
+        item(4U, 0U, "Save slot    >");
+        row(5U, UI_MUTED, "Copy current");
+        item(8U, 1U, "Load slot    >");
+        row(9U, UI_MUTED, "Apply default");
+        break;
+    case PAGE_LOOP:
+        section(2U, loop_names[loop_index], modified ? "DRAFT" : "ACTIVE");
+        /* Drawing must not change which parameter a key event will edit. */
+        unsigned int saved_field = field_index;
+        for (unsigned int i = 0; i < 4U; ++i) {
+            field_index = i;
+            number(text, sizeof(text), *parameter() * display_scale(), 2U);
+            char label[UI_COLS + 1U];
+            (void)snprintf(label, sizeof(label), "%-5s %8.8s", field_names[i], text);
+            item(4U + i * 2U, i, label);
+        }
+        row(11U, UI_MUTED, "  Limit in %s", parameter_unit());
+        field_index = saved_field;
+        break;
+    case PAGE_EDIT:
+        section(2U, loop_index == 3U ? "UPRIGHT" : loop_names[loop_index],
+                loop_index == 3U ? "TRIM" : "EDIT");
+        row(4U, UI_MUTED, "EDIT %s", loop_index == 3U ? "Trim" : field_names[field_index]);
+        row(5U, UI_MUTED, "UP/DOWN value");
+        metric(6U, 0U, 12U, 216U, edit_value, 4U, true, UI_ACCENT);
+        row(8U, UI_MUTED, "Unit: %s", parameter_unit());
+        number(text, sizeof(text), steps[step_index], 4U);
+        row(9U, UI_MUTED, "Step %11s", text);
+        number(text, sizeof(text), *parameter() * display_scale(), 4U);
+        row(11U, UI_MUTED, "Prev %11s", text);
+        break;
+    case PAGE_SLOTS:
+        section(2U, loading_slot ? "LOAD" : "SAVE", "PROFILE");
+        for (unsigned int i = 0; i < APP_SETTINGS_SLOTS; ++i) {
+            app_control_tuning_t saved;
+            bool exists = app_settings_load(i, &saved);
+            char label[19];
+            if (i == 0U) {
+                (void)snprintf(label, sizeof(label), "Default %s", exists ? "OK" : "EMPTY");
+            } else {
+                (void)snprintf(label, sizeof(label), "Slot %u %s", i + 1U,
+                    exists ? "SAVED" : "EMPTY");
+            }
+            item(4U + 2U * i, i, label);
+        }
+        row(16U, UI_MUTED, "%s", loading_slot ? "Updates default" : "Copy current");
+        break;
+    default: break;
+    }
+    if (page == PAGE_LOOP || page == PAGE_EDIT) {
+        section(14U, "LIVE", "NOW");
+        bool imu_ok = fresh(snapshot.imu.valid, snapshot.imu.timestamp_ms, IMU_TIMEOUT_MS);
+        value_row(15U, "Roll", snapshot.imu.roll_rad * DEG_PER_RAD, 2U, "deg", imu_ok);
+        value_row(16U, "Fly", snapshot.motor[0].speed_rpm, 0U, "rpm",
+                  fresh(snapshot.motor[0].valid, snapshot.motor[0].timestamp_ms, MOTOR_TIMEOUT_MS));
+    }
+    if (notice != NULL) {
+        row(18U, TFT_YELLOW, " %s", notice);
+    } else if (snapshot.faults != 0U) {
+        row(18U, TFT_RED, " FAULT: 0x%02lX", (unsigned long)snapshot.faults);
+    } else {
+        navigation_footer();
+    }
+}
+
+/* Surfaces are applied after content so every strip, including blank space,
+ * participates in damage tracking and erases on a page or font change. */
+static void panel(unsigned int first, unsigned int last, bool paired, bool focus)
+{
+    for (unsigned int i = first; i <= last; ++i) {
+        wanted[i].surface = paired ? 2U : 1U;
+        wanted[i].surface_color = focus ? UI_SELECTED : UI_PANEL;
+        wanted[i].surface_top = i == first;
+        wanted[i].surface_bottom = i == last;
+        wanted[i].selected = focus;
+        wanted[i].rule_color = UI_ACCENT;
+    }
+}
+
+static void finish_layout(void)
+{
+    if (page == PAGE_HOME) {
+        panel(2U, 3U, false, false);
+        panel(5U, 6U, false, false);
+        panel(9U, 11U, true, false);
+        panel(14U, 16U, true, false);
+    } else if (page == PAGE_MENU) {
+        for (unsigned int i = 0U; i < 4U; ++i)
+            panel(3U + 4U * i, 4U + 4U * i, false, selection == i);
+    } else if (page == PAGE_DIAG) {
+        panel(3U, 6U, false, false);
+        panel(8U, 10U, false, false);
+        if (snapshot.faults == 0U) panel(13U, 14U, false, false);
+        else panel(13U, 17U, false, false);
+    } else if (page == PAGE_PARAMS || page == PAGE_PROFILES) {
+        for (unsigned int i = 0U; i < 2U; ++i)
+            panel(4U + 4U * i, 5U + 4U * i, false, selection == i);
+    } else if (page == PAGE_BALANCE) {
+        for (unsigned int i = 0U; i < 3U; ++i)
+            panel(4U + 3U * i, 5U + 3U * i, false, selection == i);
+    } else if (page == PAGE_CALIBRATION) {
+        panel(4U, 5U, false, true);
+    } else if (page == PAGE_LOOP || page == PAGE_SLOTS) {
+        unsigned int count = page == PAGE_LOOP ? 4U : APP_SETTINGS_SLOTS;
+        for (unsigned int i = 0U; i < count; ++i)
+            panel(4U + 2U * i, 4U + 2U * i, false, selection == i);
+    } else if (page == PAGE_EDIT) {
+        panel(6U, 8U, false, false);
+    }
+    if (page == PAGE_LOOP || page == PAGE_EDIT) panel(15U, 16U, false, false);
+}
+
+static void compose(void)
+{
+    capture_snapshot();
+    for (unsigned int i = 0; i < UI_ROWS; ++i) {
+        row(i, TFT_WHITE, "");
+    }
+    header();
+    if (page == PAGE_HOME) {
+        home_page();
+    } else if (page == PAGE_DIAG) {
+        diag_page();
+    } else {
+        menu_page();
+    }
+    finish_layout();
+}
+
+static void render(uint32_t now_ms)
+{
+    if (driver_tft_busy()) {
+        return;
+    }
+    if (drawing) {
+        drawing = false;
+        if (driver_tft_failed()) {
+            displayed_valid[submitted_row] = false;
+            retry_wait = true;
+            retry_since = now_ms;
+        } else {
+            displayed[submitted_row] = submitted;
+            displayed_valid[submitted_row] = true;
+        }
+    }
+    if (retry_wait && (uint32_t)(now_ms - retry_since) < UI_RETRY_MS) {
+        return;
+    }
+    retry_wait = false;
+    for (unsigned int i = 0; i < UI_ROWS; ++i) {
+        unsigned int index = (scan_row + i) % UI_ROWS;
+        if (!displayed_valid[index] ||
+            memcmp(&wanted[index], &displayed[index], sizeof(wanted[index])) != 0) {
+            if (driver_tft_ui_strip((uint16_t)(UI_TOP + index * TFT_FONT_HEIGHT),
+                                    &wanted[index])) {
+                submitted = wanted[index];
+                submitted_row = index;
+                scan_row = (index + 1U) % UI_ROWS;
+                drawing = true;
+            } else {
+                retry_wait = true;
+                retry_since = now_ms;
+            }
+            return;
+        }
+    }
+}
 
 bool app_ui_init(void)
 {
     driver_key_init();
-    return driver_tft_init() &&
-           driver_tft_text(12U, 12U, "NuistDynamics", TFT_WHITE);
+    go(PAGE_HOME, 0U);
+    modified = false;
+    drawing = false;
+    retry_wait = false;
+    scan_row = 0U;
+    memset(displayed_valid, 0, sizeof(displayed_valid));
+    return driver_tft_init();
 }
 
 void app_ui_process(uint32_t now_ms)
 {
     driver_key_process(now_ms);
+    handle_key(driver_key_get_event());
     driver_tft_process();
+    if (refresh_needed || (uint32_t)(now_ms - last_refresh) >= UI_PERIOD_MS) {
+        compose();
+        last_refresh = now_ms;
+        refresh_needed = false;
+    }
+    render(now_ms);
 }

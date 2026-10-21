@@ -56,7 +56,8 @@ ENTRY(Reset_Handler)
 MEMORY
 {
 RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 128K
-FLASH (rx)      : ORIGIN = 0x8000000, LENGTH = 512K
+/* Final 8 KiB reserved for alternating parameter snapshots (not in ELF). */
+FLASH (rx)      : ORIGIN = 0x8000000, LENGTH = 504K
 }
 
 /* Highest address of the user mode stack */
