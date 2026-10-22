@@ -1,8 +1,6 @@
 #ifndef APP_CONTROL_H
 #define APP_CONTROL_H
 
-#include "app_tuning.h"
-
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -28,6 +26,29 @@ extern volatile app_control_mode_t app_control_mode;
 extern volatile uint32_t app_control_fault_flags;
 /* Last commanded reaction-wheel torque, not measured motor torque. */
 extern volatile float app_control_torque_nm;
+
+/* Parameter values only, without PID runtime history. Loop order is
+ * reaction-wheel speed, body roll, body roll rate. All values use SI units. */
+typedef struct {
+    float kp;
+    float ki;
+    float kd;
+    float output_limit;
+} app_control_pid_params_t;
+
+typedef struct {
+    app_control_pid_params_t loop[3];
+    float upright_rad;
+    /* Absolute roll reference bound around IMU zero (rad). loop[0]'s
+     * output_limit bounds only the wheel-speed-induced roll correction. */
+    float roll_reference_limit_rad;
+} app_control_tuning_t;
+
+/* Read only in the control owner context, after app_control_init() has set
+ * defaults. Algorithm init/reset reloads these values; successful parameter
+ * application invokes reset with interrupts masked. UI/main-loop readers
+ * must use app_control_get_tuning() for an atomic snapshot instead. */
+const app_control_tuning_t *app_control_current_tuning(void);
 
 /* Main-loop only. Copies are atomic with respect to the control interrupt.
  * Apply rejects invalid values, non-STOP state and a fresh run request;

@@ -4,7 +4,7 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x4E445031UL
-#define SETTINGS_VERSION 2UL
+#define SETTINGS_VERSION 3UL
 #define SETTINGS_COMMIT UINT64_C(0x53A6C901B24E7D08)
 typedef struct {
     uint32_t magic, version, sequence, active, occupied;
@@ -12,9 +12,9 @@ typedef struct {
     uint32_t crc, reserved[2];
     uint64_t commit;
 } settings_record_t;
-_Static_assert(sizeof(app_control_tuning_t) == 52U, "Bump storage version when tuning layout changes");
-_Static_assert(offsetof(settings_record_t, commit) == 344U, "Storage layout must be stable");
-_Static_assert(sizeof(settings_record_t) == 352U, "Storage layout must be stable");
+_Static_assert(sizeof(app_control_tuning_t) == 56U, "Bump storage version when tuning layout changes");
+_Static_assert(offsetof(settings_record_t, commit) == 368U, "Storage layout must be stable");
+_Static_assert(sizeof(settings_record_t) == 376U, "Storage layout must be stable");
 
 static settings_record_t current;
 static int current_area;

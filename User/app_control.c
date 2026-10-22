@@ -22,7 +22,8 @@ static const app_control_tuning_t default_tuning = {
         {0.0f, 0.0f, 0.0f, 0.5f},        /* rad/s */
         {0.0f, 0.0f, 0.0f, 0.0f}         /* Nm */
     },
-    .upright_rad = 0.0f
+    .upright_rad = 0.0f,
+    .roll_reference_limit_rad = 0.0523598776f /* 3 deg; not a recovery boundary */
 };
 static app_control_tuning_t current_tuning;
 static bool initialized;
@@ -182,7 +183,9 @@ void app_control_get_tuning(app_control_tuning_t *tuning)
 
 bool app_control_tuning_valid(const app_control_tuning_t *tuning)
 {
-    if (tuning == NULL || !isfinite(tuning->upright_rad)) {
+    if (tuning == NULL || !isfinite(tuning->upright_rad) ||
+        !isfinite(tuning->roll_reference_limit_rad) ||
+        tuning->roll_reference_limit_rad < 0.0f) {
         return false;
     }
     for (unsigned int i = 0; i < 3U; ++i) {
