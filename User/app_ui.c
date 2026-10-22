@@ -1,7 +1,8 @@
 #include "app_ui.h"
 
 #include "app_control.h"
-#include "app_settings.h"
+#include "app_fault.h"
+#include "app_storage.h"
 #include "config.h"
 #include "driver_comm.h"
 #include "driver_imu.h"
@@ -56,7 +57,7 @@ static unsigned int loop_index;
 static unsigned int field_index;
 static unsigned int step_index;
 static float edit_value;
-static app_control_tuning_t draft;
+static app_balance_tuning_t draft;
 static bool modified;
 static bool loading_slot;
 static bool refresh_needed;
@@ -85,7 +86,7 @@ static void capture_snapshot(void)
     __disable_irq();
     snapshot.mode = app_control_mode;
     snapshot.balance_requested = app_control_balance_requested();
-    snapshot.faults = app_control_fault_flags;
+    snapshot.faults = app_fault_flags;
     snapshot.imu = driver_imu_data;
     for (unsigned int i = 0; i < DRIVER_MOTOR_COUNT; ++i) {
         snapshot.motor[i] = driver_motor_feedback[i];
@@ -294,7 +295,7 @@ static float *parameter(void)
     if (loop_index == 4U) {
         return &draft.roll_reference_limit_rad;
     }
-    app_control_pid_params_t *p = &draft.loop[loop_index];
+    app_balance_pid_params_t *p = &draft.loop[loop_index];
     switch (field_index) {
     case 0: return &p->kp;
     case 1: return &p->ki;
@@ -327,10 +328,10 @@ static void begin_edit(void)
     go(PAGE_EDIT, 0U);
 }
 
-static const char *settings_error(app_settings_result_t result)
+static const char *storage_error_text(app_storage_result_t result)
 {
-    return result == APP_SETTINGS_BUSY ? "STOP BALANCE" :
-           result == APP_SETTINGS_INVALID ? "INVALID PARAM" : "SAVE FAILED";
+    return result == APP_STORAGE_BUSY ? "STOP BALANCE" :
+           result == APP_STORAGE_INVALID ? "INVALID PARAM" : "SAVE FAILED";
 }
 
 /* Category entries own their destination; add future settings categories
@@ -351,7 +352,7 @@ static unsigned int menu_count(void)
     case PAGE_BALANCE: return 3U;
     case PAGE_CALIBRATION: return 2U;
     case PAGE_PROFILES: return 2U;
-    case PAGE_SLOTS: return APP_SETTINGS_SLOTS;
+    case PAGE_SLOTS: return APP_STORAGE_SLOTS;
     default: return 4U;
     }
 }
@@ -420,13 +421,13 @@ static void handle_key(driver_key_t key)
             if (!modified) {
                 go(PAGE_MENU, 1U);
             } else {
-                app_settings_result_t result = app_settings_save(0U, &draft);
-                if (result == APP_SETTINGS_OK) {
+                app_storage_result_t result = app_storage_save(0U, &draft);
+                if (result == APP_STORAGE_OK) {
                     modified = false;
                     go(PAGE_MENU, 1U);
                     notice = "DEFAULT SAVED";
                 } else {
-                    notice = settings_error(result);
+                    notice = storage_error_text(result);
                 }
             }
         } else if (page == PAGE_SLOTS) {
@@ -447,7 +448,7 @@ static void handle_key(driver_key_t key)
         switch (page) {
         case PAGE_MENU:
             if (selection == 1U) {
-                app_control_get_tuning(&draft);
+                app_storage_get_tuning(&draft);
                 modified = false;
                 go(PAGE_PARAMS, 0U);
             } else if (selection == 3U) {
@@ -476,24 +477,24 @@ static void handle_key(driver_key_t key)
             begin_edit();
             break;
         case PAGE_SLOTS: {
-            app_control_tuning_t tuning;
+            app_balance_tuning_t tuning;
             if (loading_slot) {
-                if (!app_settings_load(selection, &tuning)) {
+                if (!app_storage_read_slot(selection, &tuning)) {
                     notice = "EMPTY SLOT";
                     break;
                 }
             } else {
-                app_control_get_tuning(&tuning);
+                app_storage_get_tuning(&tuning);
             }
             /* Loading makes this configuration the durable default; saving
              * copies current applied settings, never an abandoned draft. */
-            app_settings_result_t result = app_settings_save(loading_slot ? 0U : selection, &tuning);
-            if (result == APP_SETTINGS_OK) {
+            app_storage_result_t result = app_storage_save(loading_slot ? 0U : selection, &tuning);
+            if (result == APP_STORAGE_OK) {
                 modified = false;
                 go(PAGE_PROFILES, loading_slot ? 1U : 0U);
                 notice = loading_slot ? "LOADED DEFAULT" : "SAVED";
             } else {
-                notice = settings_error(result);
+                notice = storage_error_text(result);
             }
             break;
         }
@@ -672,9 +673,9 @@ static void menu_page(void)
         break;
     case PAGE_SLOTS:
         section(2U, loading_slot ? "LOAD" : "SAVE", "PROFILE");
-        for (unsigned int i = 0; i < APP_SETTINGS_SLOTS; ++i) {
-            app_control_tuning_t saved;
-            bool exists = app_settings_load(i, &saved);
+        for (unsigned int i = 0; i < APP_STORAGE_SLOTS; ++i) {
+            app_balance_tuning_t saved;
+            bool exists = app_storage_read_slot(i, &saved);
             char label[19];
             if (i == 0U) {
                 (void)snprintf(label, sizeof(label), "Default %s", exists ? "OK" : "EMPTY");
@@ -756,7 +757,7 @@ static void finish_layout(void)
         panel(4U, 5U, false, selection == 0U);
         panel(10U, 11U, false, selection == 1U);
     } else if (page == PAGE_LOOP || page == PAGE_SLOTS) {
-        unsigned int count = page == PAGE_LOOP ? 4U : APP_SETTINGS_SLOTS;
+        unsigned int count = page == PAGE_LOOP ? 4U : APP_STORAGE_SLOTS;
         for (unsigned int i = 0U; i < count; ++i)
             panel(4U + 2U * i, 4U + 2U * i, false, selection == i);
     } else if (page == PAGE_EDIT) {

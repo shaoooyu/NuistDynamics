@@ -1,5 +1,4 @@
 #include "app_balance.h"
-#include "app_control.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -8,6 +7,7 @@ pid_controller_t app_balance_speed_pid;
 pid_controller_t app_balance_roll_pid;
 pid_controller_t app_balance_rate_pid;
 app_balance_debug_t app_balance_debug;
+static app_balance_tuning_t current_tuning;
 
 static float clamp_symmetric(float value, float limit)
 {
@@ -22,27 +22,49 @@ static float clamp_symmetric(float value, float limit)
 
 void app_balance_init(void)
 {
-    app_balance_reset();
+    const app_balance_tuning_t defaults = {
+        .loop = {
+            {0.0f, 0.0f, 0.0f, 0.0523598776f},
+            {0.0f, 0.0f, 0.0f, 0.5f},
+            {0.0f, 0.0f, 0.0f, 0.0f}
+        },
+        .upright_rad = 0.0f,
+        .roll_reference_limit_rad = 0.0523598776f
+    };
+    app_balance_configure(&defaults);
+}
+
+const app_balance_tuning_t *app_balance_current_tuning(void)
+{
+    return &current_tuning;
+}
+
+void app_balance_configure(const app_balance_tuning_t *tuning)
+{
+    current_tuning = *tuning;
+    app_balance_debug = (app_balance_debug_t){0};
+    pid_controller_t *const loops[] = {
+        &app_balance_speed_pid, &app_balance_roll_pid, &app_balance_rate_pid
+    };
+    for (unsigned int i = 0; i < 3U; ++i) {
+        const app_balance_pid_params_t *p = &tuning->loop[i];
+        pid_init(loops[i], p->kp, p->ki, p->kd, p->output_limit);
+    }
 }
 
 void app_balance_reset(void)
 {
     app_balance_debug = (app_balance_debug_t){0};
-    const app_control_tuning_t *tuning = app_control_current_tuning();
-    pid_controller_t *const loops[] = {
-        &app_balance_speed_pid, &app_balance_roll_pid, &app_balance_rate_pid
-    };
-    for (unsigned int i = 0; i < 3U; ++i) {
-        const app_control_pid_params_t *p = &tuning->loop[i];
-        pid_init(loops[i], p->kp, p->ki, p->kd, p->output_limit);
-    }
+    pid_reset(&app_balance_speed_pid);
+    pid_reset(&app_balance_roll_pid);
+    pid_reset(&app_balance_rate_pid);
 }
 
 float app_balance_update(const app_balance_input_t *input,
-                         float target_roll_rad, uint32_t dt_ms)
+                         uint32_t dt_ms)
 {
     if (input == NULL || dt_ms == 0U ||
-        !isfinite(target_roll_rad) || !isfinite(input->roll_rad) ||
+        !isfinite(input->roll_rad) ||
         !isfinite(input->roll_rate_rad_s) ||
         !isfinite(input->reaction_wheel_speed_rad_s)) {
         app_balance_reset();
@@ -56,8 +78,8 @@ float app_balance_update(const app_balance_input_t *input,
     /* Speed loop: zero wheel-speed target -> roll correction. */
     const float roll_trim = pid_update(&app_balance_speed_pid, -wheel_speed, dt_s);
     const float roll_ref = clamp_symmetric(
-        target_roll_rad + roll_trim,
-        app_control_current_tuning()->roll_reference_limit_rad);
+        current_tuning.upright_rad + roll_trim,
+        current_tuning.roll_reference_limit_rad);
 
     /* Roll loop: roll error -> body roll-rate reference. */
     const float rate_ref = pid_update(&app_balance_roll_pid,

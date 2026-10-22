@@ -1,6 +1,7 @@
 #include "app_debug.h"
 #include "app_balance.h"
 #include "app_control.h"
+#include "app_fault.h"
 #include "config.h"
 #include "driver_imu.h"
 #include "driver_motor.h"
@@ -156,7 +157,7 @@ void app_debug_control_end(void)
     }
     divider_count = sample_divider - 1U;
     pending.mode = (uint32_t)app_control_mode;
-    pending.faults = app_control_fault_flags;
+    pending.faults = app_fault_flags;
     pending.torque = app_control_torque_nm;
     pending.roll_ref = app_balance_debug.roll_ref_rad;
     pending.rate_ref = app_balance_debug.rate_ref_rad_s;

@@ -31,7 +31,7 @@
 #include "app_debug.h"
 #include "driver_uart.h"
 #include "app_ui.h"
-#include "app_settings.h"
+#include "app_storage.h"
 #include "config.h"
 #include "driver_comm.h"
 #include "driver_imu.h"
@@ -128,7 +128,7 @@ int main(void)
   }
 
   app_control_init();
-  app_settings_init();
+  app_storage_init();
 
   /* Start the control scheduler only after all drivers and application state
    * have been initialized. */

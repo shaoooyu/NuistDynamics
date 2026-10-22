@@ -5,8 +5,18 @@
 
 #include <stdint.h>
 
-/* Runtime PID state for debugging. Configure parameters through app_control;
- * init/reset reloads its current tuning and clears PID history. */
+typedef struct {
+    float kp, ki, kd, output_limit;
+} app_balance_pid_params_t;
+
+/* Parameter layout also forms the versioned settings payload. */
+typedef struct {
+    app_balance_pid_params_t loop[3]; /* wheel speed, roll, roll rate */
+    float upright_rad;
+    float roll_reference_limit_rad;
+} app_balance_tuning_t;
+
+/* Runtime PID state for debugging. Change parameters through app_storage. */
 extern pid_controller_t app_balance_speed_pid;
 extern pid_controller_t app_balance_roll_pid;
 extern pid_controller_t app_balance_rate_pid;
@@ -31,19 +41,24 @@ typedef struct {
 /* Balance calculation only. No rear-wheel motion, steering, run permission,
  * HAL, drivers or I/O. Lifecycle is managed by app_control. */
 void app_balance_init(void);
+/* Owner-context APIs: caller validates parameters and excludes control ticks.
+ * Configure copies parameters and clears history; reset only clears history.
+ * Main-loop readers use app_storage_get_tuning() for an atomic snapshot. */
+void app_balance_configure(const app_balance_tuning_t *tuning);
+const app_balance_tuning_t *app_balance_current_tuning(void);
 void app_balance_reset(void);
 /* Positive roll is right lean. Positive wheel speed/torque is about the same
  * body-forward axis: positive torque accelerates the wheel positively and
  * pushes the body toward negative roll. Map hardware signs in the drivers.
  *
  * Returns wheel torque in Nm. The external FOC owns the current loop.
- * target_roll_rad is the calibrated upright trim, not the speed-loop output.
+ * The calibrated upright trim is supplied by app_balance_configure().
  * Speed PID output_limit bounds only the roll correction. The independent
  * roll_reference_limit_rad bounds the total reference around IMU zero.
  * dt_ms is elapsed time in ms; invalid inputs/time reset state and return NAN.
  * The caller must reject non-finite results before sending actuator commands.
  * All functions run in the control owner context, never concurrently. */
 float app_balance_update(const app_balance_input_t *input,
-                         float target_roll_rad, uint32_t dt_ms);
+                         uint32_t dt_ms);
 
 #endif

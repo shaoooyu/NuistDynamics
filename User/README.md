@@ -10,7 +10,9 @@ Debug acquisition: see [DEBUG.md](DEBUG.md). `app_debug` now owns capture/timing
 
 | 模块 | 职责 |
 | --- | --- |
-| `app_control` | 本地平衡状态机、保护、动量轮控制、后轮 best-effort 协调、平衡算法调用、舵机输出 |
+| `app_control` | 本地平衡状态机、动量轮控制、后轮 best-effort 协调、算法调用及参数更新互锁 |
+| `app_fault` | IMU/动量轮保护检查、力矩有限值检查、故障位锁存 |
+| `app_storage` | 参数快照、校验、应用、存档和 Flash 保存流程 |
 | `app_balance` | 平衡算法；输入姿态和动量轮速度，输出动量轮力矩 |
 | `pid` | 基础 PID 计算、积分抗饱和和状态复位 |
 | `app_ui` | 按键、屏幕和蜂鸣器的应用层处理；不直接修改整车状态 |
@@ -42,8 +44,9 @@ Debug acquisition: see [DEBUG.md](DEBUG.md). `app_debug` now owns capture/timing
 1. `driver_comm_process()`：处理上位机通信，当前为空实现。
 2. `app_ui_process()`：采样并消费五向按键事件，处理菜单，刷新状态并推进屏幕 DMA 绘图任务；蜂鸣器业务待实现。
 3. `app_control_publish_status()`：整理状态并写入 `driver_comm_status`。
+4. `app_debug_process()`：接收调试命令并在采集完成后导出 CSV。
 
-TIM7 当前配置为 1 ms 周期，在中断回调中调用 `app_control_tick()`。控制中断负责状态转换、超时检查、平衡算法调用和执行器指令提交；不在其中解析通信、不刷屏、不进行阻塞式调试输出。
+TIM7 当前配置为 2 ms（500 Hz）周期，在中断回调中调用 `app_control_tick()`。控制中断负责状态转换、调用 `app_fault` 检查保护条件、平衡算法调用和执行器指令提交；不在其中解析通信、不刷屏、不进行阻塞式调试输出。
 
 ## 控制状态机
 
@@ -88,13 +91,13 @@ STOP → ARMING → BALANCE
 
 姿态角使用 rad，姿态角速度使用 rad/s，力矩使用 N·m。驱动反馈使用 rpm，但 `app_balance` 内部保留动量轮角速度为 rad/s，因为 PID、LQR 和动力学公式使用 SI 单位更直接。`app_control` 在调用平衡算法前完成 rpm 到 rad/s 的转换。
 
-`app_balance_update()` 的周期参数 `dt_ms` 使用毫秒，在算法内部转换成秒。当前由 TIM7 每 1 ms 调用一次，各环同频计算，通过增益使转速恢复慢于姿态恢复。
+`app_balance_update()` 的周期参数 `dt_ms` 使用毫秒，在算法内部转换成秒。当前由 TIM7 每 2 ms 调用一次，各环同频计算，通过增益使转速恢复慢于姿态恢复。
 
 #### 基础串级控制
 
-`app_balance.c` 实现动量轮转速 P → 车身倾角 P → 车身横滚角速度 PI，输出 N·m 力矩；电流环由外部 FOC 承担。三个全局变量 `app_balance_speed_pid`、`app_balance_roll_pid`、`app_balance_rate_pid` 保存参数与状态，在 `app_balance.h` 中声明。
+`app_balance.c` 实现动量轮转速 P → 车身倾角 P → 车身横滚角速度 PI，输出 N·m 力矩；电流环由外部 FOC 承担。三个全局变量 `app_balance_speed_pid`、`app_balance_roll_pid`、`app_balance_rate_pid` 保存参数与状态，在 `app_balance.h` 中声明。参数副本由 `app_balance_configure()` 写入，控制状态切换只调用 `app_balance_reset()` 清除运行历史。
 
-`pid.c/.h` 提供 `pid_init()`、`pid_reset()`、`pid_update()`。参数由 `app_control` 持有，使用 `app_control_get_tuning()` 获取快照，并在停止状态通过 `app_control_apply_tuning()` 整组应用。`app_balance_init/reset()` 加载当前参数并清除 PID 历史；`app_control_init()` 恢复代码默认参数，随后存档初始化可覆盖默认值。三个 PID 全局变量用于观察运行状态，不应绕过参数接口直接修改。更新时传入误差与秒制周期，内部完成积分、误差微分和对称输出限幅，首次调用及复位后的首次调用不计算微分。
+`pid.c/.h` 提供 `pid_init()`、`pid_reset()`、`pid_update()`。使用 `app_storage_get_tuning()` 获取参数快照，在停止状态通过 `app_storage_apply_tuning()` 整组应用到 RAM，通过 `app_storage_save()` 持久化。算法持有已应用参数副本，不再反向读取控制层；`app_balance_configure()` 配置 PID，`app_balance_reset()` 只清历史。`app_control_init()` 初始化算法默认值，随后存档初始化可覆盖默认值。三个 PID 全局变量用于观察运行状态，不应绕过参数接口直接修改。更新时传入误差与秒制周期，内部完成积分、误差微分和对称输出限幅，首次调用及复位后的首次调用不计算微分。
 
 约定正横滚为右倾，动量轮正转方向与横滚正方向一致；正力矩使动量轮正向加速、车身向负方向加速。驱动层必须完成 IMU、编码器与力矩命令的方向映射。输入转速是相对车身的转速，算法加上横滚角速度得到绝对转速；当前假定动量轮直接安装在电机轴上，有减速机构时需先换算转速和力矩。
 
@@ -102,13 +105,13 @@ STOP → ARMING → BALANCE
 
 ```text
 wheel_speed = relative_wheel_speed + roll_rate
-roll_ref = target_roll_rad - app_balance_speed_pid.kp * wheel_speed
+roll_ref = upright_rad - app_balance_speed_pid.kp * wheel_speed
 rate_ref = app_balance_roll_pid.kp * (roll_ref - roll)
 rate_error = roll_rate - rate_ref
 torque = app_balance_rate_pid.kp * rate_error + integral(app_balance_rate_pid.ki * rate_error)
 ```
 
-`target_roll_rad` 是整车控制层持有的直立标定值，默认零，可通过参数存档修改。转速目标固定为零；转速环输出的倾角修正限幅后与标定值相加，再限制总倾角参考。倾角环输出角速度参考，角速度环输出力矩，各自限幅。各环积分限制在本环输出上限内，饱和时阻止继续向饱和方向积分。横滚角速度直接取陀螺仪测量。
+`upright_rad` 是参数中的直立标定值，默认零，可通过 `app_storage` 存档修改。转速目标固定为零；转速环输出的倾角修正限幅后与直立标定值相加，再限制总倾角参考。倾角环输出角速度参考，角速度环输出力矩，各自限幅。各环积分限制在本环输出上限内，饱和时阻止继续向饱和方向积分。横滚角速度直接取陀螺仪测量。
 
 所有增益和力矩上限默认是零，正常输入时输出零力矩；参考限幅只是初始软件值，不是已验证的实车恢复边界。三个环的 `.output_limit` 单位依次是 rad、rad/s、N·m；总倾角参考使用独立的 `roll_reference_limit_rad` 限幅（默认 3°），相对于 IMU 零点对称限制。先确认力矩方向和 FOC 实际能力，配置力矩上限，在保护架下保持 `app_balance_speed_pid.kp=0`、`app_balance_rate_pid.ki=0`，各环 Kd 和外环 Ki 也保持零，调好倾角与角速度 P 环，再逐渐加入较弱的转速反馈，最后按需加入角速度积分。该实现仅做固定力矩限幅，尚未实现飞轮超速保护、倾倒边界、随转速/母线电压变化的可用力矩约束及下游 FOC 饱和反馈。
 
@@ -236,11 +239,11 @@ MENU
 
 保存成功后统一应用三环参数及直立偏置并复位 PID 历史。保存及读取应用仅允许在 STOP 且没有新鲜运行请求时进行，并先提交关闭输出；保存期间抑制启动，Flash 操作保持中断开启。自动保存失败停留在参数根页、保留草稿并显示原因，停车或排除写入错误后再次按左键重试；手动存取失败留在档位列表，当前配置不变。未完成退出保存就直接断电，仍恢复上一次已保存值。
 
-参数值由 `app_control` 独立持有，参数类型、只读访问和应用接口统一定义在 `app_control.h`，不再使用单独的 `app_tuning.h`。UI 和存档通过原子快照、校验及整组应用接口访问参数，不直接读写平衡算法内部的 PID 状态。平衡算法在 `init/reset` 中通过 `app_control_current_tuning()` 重新加载当前配置。独立的 `roll_reference_limit_rad` 限制总倾角参考，转速环 `output_limit` 仅限制倾角修正量。
+参数类型 `app_balance_tuning_t` 定义在 `app_balance.h`；UI 通过 `app_storage` 的快照、校验及整组应用接口访问参数。保存流程属于 `app_storage`，底层 Flash 属于 `driver_flash`，`app_control` 只提供 `app_control_begin_parameter_update()/end_parameter_update()` 启动互锁。正常状态切换统一清除 PID 历史，STOP 不再逐周期重新加载参数。独立的 `roll_reference_limit_rad` 限制总倾角参考，转速环 `output_limit` 仅限制倾角修正量。保护检查与故障位位于 `app_fault`，界面和调试读取 `app_fault_flags`。
 
 ### 参数掉电存储
 
-`app_settings` 管理存档、版本及 CRC32，`driver_storage` 管理 Flash。链接脚本将程序区限制为 504 KiB，末尾 `0x0807E000`～`0x0807FFFF` 的 8 KiB 分成两块独立的 4 KiB 区域。每次将 6 档的完整快照写入另一块，回读校验成功后最后写入完成标记，旧块保留；启动选择序号最新且版本、CRC、参数有效的记录。记录损坏时回退到另一份，两份均无效或首次使用时保留代码默认参数。当前存储格式版本为 3，增加独立总倾角参考限幅；不加载旧版本，旧存档需重新配置和保存。
+`app_storage` 管理存档、版本及 CRC32，`driver_flash` 管理 Flash。链接脚本将程序区限制为 504 KiB，末尾 `0x0807E000`～`0x0807FFFF` 的 8 KiB 分成两块独立的 4 KiB 区域。每次将 6 档的完整快照写入另一块，回读校验成功后最后写入完成标记，旧块保留；启动选择序号最新且版本、CRC、参数有效的记录。记录损坏时回退到另一份，两份均无效或首次使用时保留代码默认参数。当前存储格式版本为 3，增加独立总倾角参考限幅；不加载旧版本，旧存档需重新配置和保存。
 
 驱动按 DBANK 处理单 Bank 的 4 KiB 页与双 Bank 的 2 KiB 页，拒绝非 512 KiB 芯片和 Bank 重映射。读取中遇到不可纠正 ECC 错误时由受限 NMI 分支标记该记录无效，其余 NMI 仍沿用原处理。实际 Flash 时序、擦写中掉电及 ECC 恢复仍需上板验证；单 Bank 擦写可能暂时阻塞取指，所以仅停车保存。烧录固件时若执行全片擦除，存档也会被清除；保留存档需只擦写程序所在页，不能擦除末尾预留区。
 
