@@ -21,7 +21,9 @@ static driver_key_t read_key(void)
 void driver_key_init(void)
 {
     raw_key = read_key();
-    stable_key = DRIVER_KEY_NONE;
+    /* A key held during boot is not a new press. Require release first so
+     * the home-page balance button cannot start the vehicle at power-on. */
+    stable_key = raw_key;
     pending_key = DRIVER_KEY_NONE;
     changed_ms = HAL_GetTick();
 }

@@ -28,6 +28,10 @@
 #define UI_SELECTED    0x19ABU
 #define UI_GOOD        0x5EACU
 #define UI_WARNING     0xFDC8U
+#define UI_STATE_OFF    0x3186U
+#define UI_STATE_ON     0x1B68U
+#define UI_STATE_WAIT   0x8B20U
+#define UI_STATE_FAULT  0xA145U
 
 typedef enum {
     PAGE_HOME, PAGE_MENU, PAGE_PARAMS, PAGE_LOOP, PAGE_EDIT,
@@ -38,6 +42,7 @@ typedef tft_ui_band_t ui_row_t;
 
 typedef struct {
     app_control_mode_t mode;
+    bool balance_requested;
     uint32_t faults;
     driver_imu_data_t imu;
     driver_motor_feedback_t motor[DRIVER_MOTOR_COUNT];
@@ -79,6 +84,7 @@ static void capture_snapshot(void)
     uint32_t irq_state = __get_PRIMASK();
     __disable_irq();
     snapshot.mode = app_control_mode;
+    snapshot.balance_requested = app_control_balance_requested();
     snapshot.faults = app_control_fault_flags;
     snapshot.imu = driver_imu_data;
     for (unsigned int i = 0; i < DRIVER_MOTOR_COUNT; ++i) {
@@ -220,7 +226,8 @@ static const char *page_title(void)
 static void header(void)
 {
     /* Eleven native large cells fit DIAGNOSTICS without abbreviation. */
-    field(0U, 0U, 10U, 220U, UI_TEXT, TFT_UI_LEFT, page_title());
+    field(0U, 0U, 10U, page == PAGE_HOME ? 120U : 220U,
+          UI_TEXT, TFT_UI_LEFT, page_title());
     wanted[0].spans[0].large = true;
     wanted[0].spans[0].bold = true;
     wanted[1].spans[0] = wanted[0].spans[0];
@@ -228,6 +235,16 @@ static void header(void)
     wanted[1].rule = true;
     wanted[1].short_rule = true;
     wanted[1].rule_color = UI_ACCENT;
+    if (page == PAGE_HOME) {
+        /* Report the actual controller state, using the same text treatment
+         * as the rounded panels below. */
+        bool balancing = snapshot.mode == APP_CONTROL_BALANCE;
+        field(0U, 1U, 144U, 84U, UI_TEXT, TFT_UI_CENTER,
+              balancing ? "BALANCE" : "OFF");
+        wanted[0].spans[1].bold = true;
+        /* Both labels use the 12px bold font; BALANCE fits the 84px field. */
+        wanted[0].spans[1].compact = false;
+    }
 }
 
 static void footer(const char *left, const char *right)
@@ -274,6 +291,9 @@ static float *parameter(void)
     if (loop_index == 3U) {
         return &draft.upright_rad;
     }
+    if (loop_index == 4U) {
+        return &draft.roll_reference_limit_rad;
+    }
     app_control_pid_params_t *p = &draft.loop[loop_index];
     switch (field_index) {
     case 0: return &p->kp;
@@ -285,13 +305,13 @@ static float *parameter(void)
 
 static float display_scale(void)
 {
-    return loop_index == 3U || (field_index == 3U && loop_index < 2U)
+    return loop_index >= 3U || (field_index == 3U && loop_index < 2U)
         ? DEG_PER_RAD : 1.0f;
 }
 
 static const char *parameter_unit(void)
 {
-    if (loop_index == 3U) {
+    if (loop_index >= 3U) {
         return "deg";
     }
     if (field_index != 3U) {
@@ -309,7 +329,7 @@ static void begin_edit(void)
 
 static const char *settings_error(app_settings_result_t result)
 {
-    return result == APP_SETTINGS_BUSY ? "STOP + RUN=0" :
+    return result == APP_SETTINGS_BUSY ? "STOP BALANCE" :
            result == APP_SETTINGS_INVALID ? "INVALID PARAM" : "SAVE FAILED";
 }
 
@@ -321,7 +341,7 @@ static const struct {
     ui_page_t destination;
 } categories[] = {
     {"Balance >", "3 PID loops", PAGE_BALANCE},
-    {"Calib >", "Upright trim", PAGE_CALIBRATION}
+    {"Calib >", "Trim / ref limit", PAGE_CALIBRATION}
 };
 
 static unsigned int menu_count(void)
@@ -329,7 +349,7 @@ static unsigned int menu_count(void)
     switch (page) {
     case PAGE_PARAMS: return sizeof(categories) / sizeof(categories[0]);
     case PAGE_BALANCE: return 3U;
-    case PAGE_CALIBRATION: return 1U;
+    case PAGE_CALIBRATION: return 2U;
     case PAGE_PROFILES: return 2U;
     case PAGE_SLOTS: return APP_SETTINGS_SLOTS;
     default: return 4U;
@@ -360,15 +380,24 @@ static void handle_key(driver_key_t key)
                 *parameter() = edit_value / display_scale();
                 modified = true;
             }
-            go(loop_index == 3U ? PAGE_CALIBRATION : PAGE_LOOP,
-               loop_index == 3U ? 0U : field_index);
+            go(loop_index >= 3U ? PAGE_CALIBRATION : PAGE_LOOP,
+               loop_index >= 3U ? loop_index - 3U : field_index);
         }
         return;
     }
     if (page == PAGE_HOME) {
         if (key == DRIVER_KEY_CENTER) {
+            /* Read current control state, not the last 20 Hz UI snapshot.
+             * Reset is a separate press; it never also requests a start. */
+            if (app_control_mode == APP_CONTROL_FAULT) {
+                app_control_request_balance(false);
+                (void)app_control_clear_fault();
+            } else {
+                app_control_request_balance(!app_control_balance_requested());
+            }
+        } else if (key == DRIVER_KEY_LEFT) {
             go(PAGE_MENU, 0U);
-        } else if (key == DRIVER_KEY_LEFT || key == DRIVER_KEY_RIGHT) {
+        } else if (key == DRIVER_KEY_RIGHT) {
             go(PAGE_DIAG, 0U);
         }
         return;
@@ -435,7 +464,7 @@ static void handle_key(driver_key_t key)
             go(PAGE_LOOP, 0U);
             break;
         case PAGE_CALIBRATION:
-            loop_index = 3U;
+            loop_index = 3U + selection;
             begin_edit();
             break;
         case PAGE_PROFILES:
@@ -491,14 +520,26 @@ static void home_page(void)
     field(9U, 1U, 132U, 96U, UI_MUTED, TFT_UI_LEFT, "M2 REAR");
     metric(10U, 0U, 12U, 100U, snapshot.motor[0].speed_rpm, 0U, fly_ok, UI_TEXT);
     metric(10U, 1U, 128U, 100U, snapshot.motor[1].speed_rpm, 0U, rear_ok, UI_TEXT);
-    section(13U, "HOST", "");
-    field(14U, 0U, 12U, 96U, UI_MUTED, TFT_UI_LEFT, "SERVO");
-    field(14U, 1U, 132U, 96U, UI_MUTED, TFT_UI_LEFT, "REAR");
-    metric(15U, 0U, 12U, 100U, snapshot.command.steering_rad * DEG_PER_RAD, 2U, host_ok, UI_TEXT);
-    metric(15U, 1U, 128U, 100U, snapshot.command.rear_motor_speed_rpm, 0U, host_ok, UI_TEXT);
+    section(12U, "HOST", "");
+    field(13U, 0U, 12U, 96U, UI_MUTED, TFT_UI_LEFT, "SERVO");
+    field(13U, 1U, 132U, 96U, UI_MUTED, TFT_UI_LEFT, "REAR");
+    metric(14U, 0U, 12U, 100U, snapshot.command.steering_rad * DEG_PER_RAD, 2U, host_ok, UI_TEXT);
+    metric(14U, 1U, 128U, 100U, snapshot.command.rear_motor_speed_rpm, 0U, host_ok, UI_TEXT);
     wanted[3U].spans[0].fg = wanted[6U].spans[0].fg = UI_ACCENT;
     wanted[3U].spans[0].bold = wanted[6U].spans[0].bold = true;
-    footer("OK MENU", "L/R DIAG");
+    /* Keep the request and actual mode in the existing rounded paired panel.
+     * The panel color carries state; its shape comes from finish_layout.
+     * This makes BAL OFF + STOP distinct from a pending ARMING request. */
+    row(17U, UI_TEXT, "");
+    field(17U, 0U, 12U, 100U,
+          UI_TEXT,
+          TFT_UI_CENTER, snapshot.balance_requested ? "BAL ON" : "BAL OFF");
+    field(17U, 1U, 128U, 100U,
+          UI_TEXT,
+          TFT_UI_CENTER, mode_name());
+    wanted[17U].spans[0].bold = true;
+    wanted[17U].spans[1].bold = true;
+    footer("", "L:M R:D");
 }
 
 static void age_row(unsigned int index, const char *label, bool valid,
@@ -537,12 +578,12 @@ static void diag_page(void)
     field(10U, 1U, 132U, 96U, UI_TEXT, TFT_UI_RIGHT,
           !host_ok ? "--" : snapshot.command.run ? "ON" : "OFF");
     static const char *const faults[] = {
-        "IMU TIMEOUT", "MOTOR TIMEOUT", "MOTOR ERROR", "HOST TIMEOUT", "CONTROL OUTPUT"
+        "IMU TIMEOUT", "MOTOR TIMEOUT", "MOTOR ERROR", "CONTROL OUTPUT"
     };
     section(12U, "FAULTS", snapshot.faults ? "ACTIVE" : "CLEAR");
     unsigned int fault_row = 13U;
     if (snapshot.faults == 0U) row(fault_row++, UI_GOOD, "No active faults");
-    for (unsigned int i = 0; i < 5U; ++i) {
+    for (unsigned int i = 0; i < 4U; ++i) {
         if ((snapshot.faults & (1UL << i)) != 0U) row(fault_row++, TFT_RED, "%s", faults[i]);
     }
     footer("< MENU", "HOME >");
@@ -590,6 +631,9 @@ static void menu_page(void)
         item(4U, 0U, "Upright trim >");
         row(5U, UI_MUTED, "Reference angle");
         value_row(7U, "Trim", draft.upright_rad * DEG_PER_RAD, 2U, "deg", true);
+        item(10U, 1U, "Roll ref max >");
+        row(11U, UI_MUTED, "Total reference");
+        value_row(13U, "Max", draft.roll_reference_limit_rad * DEG_PER_RAD, 2U, "deg", true);
         break;
     case PAGE_PROFILES:
         section(2U, "PROFILES", "6");
@@ -609,13 +653,15 @@ static void menu_page(void)
             (void)snprintf(label, sizeof(label), "%-5s %8.8s", field_names[i], text);
             item(4U + i * 2U, i, label);
         }
-        row(11U, UI_MUTED, "  Limit in %s", parameter_unit());
+        row(11U, UI_MUTED, "%s in %s", loop_index == 0U ? "Trim max" : "Limit", parameter_unit());
         field_index = saved_field;
         break;
     case PAGE_EDIT:
-        section(2U, loop_index == 3U ? "UPRIGHT" : loop_names[loop_index],
+        section(2U, loop_index == 3U ? "UPRIGHT" :
+                loop_index == 4U ? "ROLL REF" : loop_names[loop_index],
                 loop_index == 3U ? "TRIM" : "EDIT");
-        row(4U, UI_MUTED, "EDIT %s", loop_index == 3U ? "Trim" : field_names[field_index]);
+        row(4U, UI_MUTED, "EDIT %s", loop_index == 3U ? "Trim" :
+            loop_index == 4U ? "Max" : field_names[field_index]);
         row(5U, UI_MUTED, "UP/DOWN value");
         metric(6U, 0U, 12U, 216U, edit_value, 4U, true, UI_ACCENT);
         row(8U, UI_MUTED, "Unit: %s", parameter_unit());
@@ -675,10 +721,23 @@ static void panel(unsigned int first, unsigned int last, bool paired, bool focus
 static void finish_layout(void)
 {
     if (page == PAGE_HOME) {
+        panel(0U, 0U, false, false);
+        wanted[0].surface_x = 140U;
+        wanted[0].surface_width = 92U;
+        wanted[0].surface_color = snapshot.mode == APP_CONTROL_BALANCE
+            ? UI_STATE_ON : UI_STATE_OFF;
         panel(2U, 3U, false, false);
         panel(5U, 6U, false, false);
         panel(9U, 11U, true, false);
-        panel(14U, 16U, true, false);
+        panel(13U, 15U, true, false);
+        /* Row 16 is a full 16px gap between host values and state panels. */
+        panel(17U, 17U, true, false);
+        wanted[17].surface_color = snapshot.balance_requested ? UI_STATE_ON : UI_STATE_OFF;
+        wanted[17].surface_split_color = true;
+        wanted[17].surface_right_color =
+            snapshot.mode == APP_CONTROL_BALANCE ? UI_STATE_ON :
+            snapshot.mode == APP_CONTROL_ARMING ? UI_STATE_WAIT :
+            snapshot.mode == APP_CONTROL_FAULT ? UI_STATE_FAULT : UI_STATE_OFF;
     } else if (page == PAGE_MENU) {
         for (unsigned int i = 0U; i < 4U; ++i)
             panel(3U + 4U * i, 4U + 4U * i, false, selection == i);
@@ -694,7 +753,8 @@ static void finish_layout(void)
         for (unsigned int i = 0U; i < 3U; ++i)
             panel(4U + 3U * i, 5U + 3U * i, false, selection == i);
     } else if (page == PAGE_CALIBRATION) {
-        panel(4U, 5U, false, true);
+        panel(4U, 5U, false, selection == 0U);
+        panel(10U, 11U, false, selection == 1U);
     } else if (page == PAGE_LOOP || page == PAGE_SLOTS) {
         unsigned int count = page == PAGE_LOOP ? 4U : APP_SETTINGS_SLOTS;
         for (unsigned int i = 0U; i < count; ++i)

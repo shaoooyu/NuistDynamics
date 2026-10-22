@@ -76,6 +76,10 @@ typedef struct {
     bool selected;   /* Left selection rail. */
     bool divider;    /* Center divider for paired measurements. */
     uint16_t surface_color;
+    /* Zero width preserves the standard x=8..232 panel bounds. */
+    uint16_t surface_x, surface_width;
+    uint16_t surface_right_color;
+    bool surface_split_color; /* Independent right-hand paired panel color. */
     uint8_t surface; /* 0 = canvas, 1 = inset panel, 2 = paired panels. */
     bool surface_top, surface_bottom;
     bool short_rule;

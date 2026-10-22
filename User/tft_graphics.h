@@ -722,10 +722,13 @@ static inline uint16_t tft_ui_strip_pixel(unsigned int x, unsigned int y,
         unsigned int inset = 0U;
         if (band->surface_top && y < 4U) inset = corners[y];
         if (band->surface_bottom && y >= 12U) inset = corners[15U - y];
-        bool inside = x >= 8U + inset && x < 232U - inset;
+        unsigned int left = band->surface_width ? band->surface_x : 8U;
+        unsigned int right = band->surface_width ? left + band->surface_width : 232U;
+        bool inside = x >= left + inset && x < right - inset;
         if (band->surface == 2U)
             inside = inside && (x < 116U - inset || x >= 124U + inset);
-        if (inside) bg = band->surface_color;
+        if (inside) bg = band->surface == 2U && band->surface_split_color && x >= 124U
+            ? band->surface_right_color : band->surface_color;
     }
     if ((band->rule && y == 15U && x >= 12U && x < (band->short_rule ? 44U : 228U)) ||
         (band->selected && x >= 8U && x < 11U &&

@@ -426,6 +426,9 @@ bool driver_tft_ui_strip(uint16_t y, const tft_ui_band_t *band)
     if (driver_tft_busy() || band == NULL || band->surface > 2U ||
         !valid_rect(0U, y, TFT_WIDTH, 16U))
         return false;
+    if (band->surface_width &&
+        (band->surface_x > TFT_WIDTH || band->surface_width < 8U ||
+         band->surface_width > TFT_WIDTH - band->surface_x)) return false;
     for (unsigned int i = 0; i < TFT_UI_SPANS; ++i) {
         const tft_ui_span_t *s = &band->spans[i];
         size_t length = 0;
