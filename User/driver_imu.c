@@ -113,6 +113,8 @@ static void parse_imusol(const uint8_t *payload, uint16_t payload_size)
         .roll_rad = eul[0] * IMU_DEG_TO_RAD,
         .roll_rate_rad_s = gyr[1] * IMU_DEG_TO_RAD,
         .timestamp_ms = HAL_GetTick(),
+        .sequence = valid_frames + 1U,
+        .publish_cycles = DWT->CYCCNT,
         .valid = true
     };
 

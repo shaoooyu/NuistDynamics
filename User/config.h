@@ -4,7 +4,7 @@
 /* Timing matches the current CubeMX setup. Hardware/protocol values are filled
  * after the actual motor, CH040 and wireless specifications are confirmed. */
 /* Match this value to the TIM7 period when changing the timer setup. */
-#define CONTROL_PERIOD_MS       1U
+#define CONTROL_PERIOD_MS       2U
 /* Live UI snapshots: 20 Hz; unchanged regions are not retransmitted. */
 #define UI_PERIOD_MS           50U
 #define IMU_TIMEOUT_MS         20U
@@ -20,6 +20,16 @@
  * Only the selected UART starts debug DMA reception. Rebuild to switch. */
 #ifndef APP_DEBUG_UART
 #define APP_DEBUG_UART          3U
+#endif
+
+/* Finite capture: 68 bytes/sample (512 = 34 KiB).
+ * At 500 Hz: i/c ~1.024 s; l ~10.24 s with divider 10.
+ * Long mode is unfiltered trend snapshots, not noise/PSD acquisition. */
+#ifndef APP_DEBUG_SAMPLES
+#define APP_DEBUG_SAMPLES       512U
+#endif
+#ifndef APP_DEBUG_LONG_DIVIDER
+#define APP_DEBUG_LONG_DIVIDER  10U
 #endif
 
 /* Conversion used only when passing reaction-wheel feedback to the balance

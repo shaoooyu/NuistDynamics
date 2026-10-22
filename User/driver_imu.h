@@ -8,6 +8,9 @@ typedef struct {
     float roll_rad;
     float roll_rate_rad_s;
     uint32_t timestamp_ms;
+    /* Valid-frame publication metadata, not sensor sampling time. */
+    uint32_t sequence;
+    uint32_t publish_cycles;
     bool valid;
 } driver_imu_data_t;
 

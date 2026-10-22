@@ -29,6 +29,7 @@
 /* USER CODE BEGIN Includes */
 #include "app_control.h"
 #include "app_debug.h"
+#include "driver_uart.h"
 #include "app_ui.h"
 #include "app_settings.h"
 #include "config.h"
@@ -115,12 +116,13 @@ int main(void)
     {0U, 0U}  /* Rear wheel: fill in the FOC protocol IDs later. */
   };
 
-  if (!driver_imu_init() ||
+  if (!driver_uart_init() ||
+      !app_debug_init() ||
+      !driver_imu_init() ||
       !driver_motor_init(motor_config) ||
       !driver_servo_init() ||
       !driver_comm_init() ||
-      !app_ui_init() ||
-      !app_debug_init())
+      !app_ui_init())
   {
     Error_Handler();
   }
@@ -150,6 +152,7 @@ int main(void)
 
     app_ui_process(now_ms);
     app_control_publish_status();
+    app_debug_process();
 #endif
   }
   /* USER CODE END 3 */

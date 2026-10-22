@@ -52,6 +52,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/pid.c
     User/app_task.c
     User/app_debug.c
+    User/driver_uart.c
     User/hal_callbacks.c
     User/driver_tft.c
     User/driver_key.c
@@ -76,6 +77,10 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 
 # Add linked libraries
+# Debug CSV exports physical floating-point measurements with newlib-nano.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -u _printf_float)
+endif()
 target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
 

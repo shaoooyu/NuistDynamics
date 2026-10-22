@@ -1,5 +1,6 @@
 #include "app_control.h"
 #include "app_debug.h"
+#include "driver_uart.h"
 #include "driver_imu.h"
 #include "driver_tft.h"
 #include "spi.h"
@@ -16,13 +17,13 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *uart, uint16_t size)
     if (uart == &huart2) {
         driver_imu_rx_event(size);
     } else {
-        app_debug_uart_rx_event(uart, size);
+        driver_uart_rx_event(uart, size);
     }
 }
 
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *uart)
 {
-    app_debug_uart_tx_complete(uart);
+    driver_uart_tx_complete(uart);
 }
 
 void HAL_UART_AbortReceiveCpltCallback(UART_HandleTypeDef *uart)
@@ -30,13 +31,13 @@ void HAL_UART_AbortReceiveCpltCallback(UART_HandleTypeDef *uart)
     if (uart == &huart2) {
         driver_imu_rx_abort_complete();
     } else {
-        app_debug_uart_abort_receive_complete(uart);
+        driver_uart_abort_receive_complete(uart);
     }
 }
 
 void HAL_UART_AbortTransmitCpltCallback(UART_HandleTypeDef *uart)
 {
-    app_debug_uart_abort_transmit_complete(uart);
+    driver_uart_abort_transmit_complete(uart);
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
@@ -44,14 +45,16 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
     if (uart == &huart2) {
         driver_imu_rx_error();
     } else {
-        app_debug_uart_error(uart);
+        driver_uart_error(uart);
     }
 }
 
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *tim)
 {
     if (tim == &htim7) {
+        app_debug_control_begin();
         app_control_tick();
+        app_debug_control_end();
     }
 }
 

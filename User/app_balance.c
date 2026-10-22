@@ -7,6 +7,7 @@
 pid_controller_t app_balance_speed_pid;
 pid_controller_t app_balance_roll_pid;
 pid_controller_t app_balance_rate_pid;
+app_balance_debug_t app_balance_debug;
 
 static float clamp_symmetric(float value, float limit)
 {
@@ -26,6 +27,7 @@ void app_balance_init(void)
 
 void app_balance_reset(void)
 {
+    app_balance_debug = (app_balance_debug_t){0};
     const app_control_tuning_t *tuning = app_control_current_tuning();
     pid_controller_t *const loops[] = {
         &app_balance_speed_pid, &app_balance_roll_pid, &app_balance_rate_pid
@@ -60,6 +62,9 @@ float app_balance_update(const app_balance_input_t *input,
     /* Roll loop: roll error -> body roll-rate reference. */
     const float rate_ref = pid_update(&app_balance_roll_pid,
                                       roll_ref - input->roll_rad, dt_s);
+    app_balance_debug.roll_ref_rad = roll_ref;
+    app_balance_debug.rate_ref_rad_s = rate_ref;
+    app_balance_debug.valid = true;
 
     /* Actual - reference: wheel torque acts oppositely on the body. Use the
      * gyro directly; no numerical differentiation of the attitude signal. */

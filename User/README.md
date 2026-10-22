@@ -1,3 +1,5 @@
+Debug acquisition: see [DEBUG.md](DEBUG.md). `app_debug` now owns capture/timing/CSV; `driver_uart` owns DMA byte transport.
+
 # STM32G474 下位机控制框架
 
 本工程是平衡自行车下位机的初版代码框架，目标平台为 STM32G474。RK3588 上位机负责视觉识别并通过通信下发运行命令、后轮电机速度和转向角；两个 FOC 驱动器负责动量轮和后轮电机的底层执行。本工程只负责下位机的外设驱动、整车控制流程和保护逻辑。
@@ -12,7 +14,7 @@
 | `app_balance` | 平衡算法；输入姿态和动量轮速度，输出动量轮力矩 |
 | `pid` | 基础 PID 计算、积分抗饱和和状态复位 |
 | `app_ui` | 按键、屏幕和蜂鸣器的应用层处理；不直接修改整车状态 |
-| `app_debug` | 可选 USART3 无线或 USART1 DAPLink 的 DMA 原始字节收发 |
+| `driver_uart` | 可选 USART3 无线或 USART1 DAPLink 的 DMA 原始字节收发 |
 | `driver_comm` | SPI1 从机与 RK3588 的通信接口；当前为空实现 |
 | `driver_motor` | FDCAN1 上两个 FOC 的电机接口和反馈数据 |
 | `driver_imu` | CH040 的 USART2 接口和复位控制 |
@@ -141,25 +143,25 @@ if (!driver_imu_init() || !driver_imu_configure_once()) {
 
 ## 调试串口
 
-`config.h` 中的 `APP_DEBUG_UART` 选择调试串口：默认 `3U` 使用无线 USART3，改为 `1U` 并重新编译即可使用 DAPLink 有线 USART1。每次只使用一路、一套收发缓冲；无需修改业务调用，也不依赖另一路串口初始化成功。所有收发实现都在 `app_debug.c` 中，不封装波形、调参或命令协议。
+`config.h` 中的 `APP_DEBUG_UART` 选择调试串口：默认 `3U` 使用无线 USART3，改为 `1U` 并重新编译即可使用 DAPLink 有线 USART1。每次只使用一路、一套收发缓冲；无需修改业务调用，也不依赖另一路串口初始化成功。所有收发实现都在 `driver_uart.c` 中，不封装波形、调参或命令协议。
 
-CubeMX 目前仍保留两路外设配置，均为 115200、8N1。USART1 TX/RX 使用 DMA2 Channel3/4，USART3 TX/RX 使用 DMA2 Channel1/2。TX 为 Normal，RX 为 Circular；两路 UART 和四路 DMA 的 NVIC 抢占优先级统一为 6，低于 TIM7。`app_debug_init()` 仅启动所选串口的 DMA 接收，不会启动另一串口的调试收发。USART3 RTS 配置为上拉输入，低电平表示允许发送；当前 app_debug 尚未在发送前检查 RTS。UART3_CMD 已删除。
+CubeMX 目前仍保留两路外设配置，均为 115200、8N1。USART1 TX/RX 使用 DMA2 Channel3/4，USART3 TX/RX 使用 DMA2 Channel1/2。TX 为 Normal，RX 为 Circular；两路 UART 和四路 DMA 的 NVIC 抢占优先级统一为 6，低于 TIM7。`driver_uart_init()` 仅启动所选串口的 DMA 接收，不会启动另一串口的调试收发。USART3 RTS 配置为上拉输入，低电平表示允许发送；当前 driver_uart 尚未在发送前检查 RTS。UART3_CMD 已删除。
 
-应用侧约定：完成 CubeMX UART/DMA 初始化后调用 `app_debug_init()`，成功后再收发；所有接口由主循环调用，保持中断开启，并传入有效指针。接口不重复检查这些前提。已有 `main.c` 负责初始化，之后按需调用发送或读取接口即可，无需额外的周期处理函数。接收在后台持续运行，`read()` 只是取走已收到的数据，不会等待新数据。
+应用侧约定：完成 CubeMX UART/DMA 初始化后调用 `driver_uart_init()`，成功后再收发；所有接口由主循环调用，保持中断开启，并传入有效指针。接口不重复检查这些前提。已有 `main.c` 负责初始化，之后按需调用发送或读取接口即可，无需额外的周期处理函数。接收在后台持续运行，`read()` 只是取走已收到的数据，不会等待新数据。
 
-- `app_debug_write()` / `puts()` / `printf()`：单缓冲 DMA 发送。最多一次发送 512 字节，`printf` 最多输出 255 字节。发送前会复制数据，调用后可以立即复用原缓冲区。返回 true 表示 DMA 已启动，不代表对端收到；忙时返回 false，由调用方在后续主循环重试或丢弃本次输出，不要忙等。没有发送队列。
-- `app_debug_read()`：从 512 字节环形缓冲中读取原始字节，返回实际长度，不追加字符串结束符。接收使用 256 字节循环 DMA，保留半满/满和 IDLE 通知，支持连续流和短数据；不解析命令。
-- `app_debug_get_stats(&stats)`：填入接收丢字节数、UART 错误数、发送中止次数，以及当前可读字节数和收发状态，无返回值。统计逐项读取，不关中断，不保证全部字段属于同一时刻。
+- `driver_uart_write()` / `puts()` / `printf()`：单缓冲 DMA 发送。最多一次发送 512 字节，`printf` 最多输出 255 字节。发送前会复制数据，调用后可以立即复用原缓冲区。返回 true 表示 DMA 已启动，不代表对端收到；忙时返回 false，由调用方在后续主循环重试或丢弃本次输出，不要忙等。没有发送队列。
+- `driver_uart_read()`：从 512 字节环形缓冲中读取原始字节，返回实际长度，不追加字符串结束符。接收使用 256 字节循环 DMA，保留半满/满和 IDLE 通知，支持连续流和短数据；不解析命令。
+- `driver_uart_get_stats(&stats)`：填入接收丢字节数、UART 错误数、发送中止次数，以及当前可读字节数和收发状态，无返回值。统计逐项读取，不关中断，不保证全部字段属于同一时刻。
 
 收发接口不再带端口参数，用法如下（分别在业务需要时调用，发送返回值由调用方处理）：
 
 ```c
-bool sent = app_debug_write(data, size);
-uint16_t received = app_debug_read(buffer, sizeof(buffer));
-bool text_sent = app_debug_printf("count=%lu\r\n", (unsigned long)count);
+bool sent = driver_uart_write(data, size);
+uint16_t received = driver_uart_read(buffer, sizeof(buffer));
+bool text_sent = driver_uart_printf("count=%lu\r\n", (unsigned long)count);
 ```
 
-接收缓冲满时保留旧数据、丢弃新数据并计数。UART 接收错误后，在接收中止完成回调中尝试一次非阻塞重启。若启动失败，统计中的 `rx_running` 为 false，可再次调用 `app_debug_init()` 重试；读写接口不附带重启操作。等待重启期间无法接收新数据；出错前已搬入环形缓冲的数据保留，尚未搬出的 DMA 数据可能丢失。DMA 错误会中止当前发送，可能已经发出部分字节，不自动重发。所选串口的 HAL 收发和中止调用统一由 `app_debug` 管理。
+接收缓冲满时保留旧数据、丢弃新数据并计数。UART 接收错误后，在接收中止完成回调中尝试一次非阻塞重启。若启动失败，统计中的 `rx_running` 为 false，可再次调用 `driver_uart_init()` 重试；读写接口不附带重启操作。等待重启期间无法接收新数据；出错前已搬入环形缓冲的数据保留，尚未搬出的 DMA 数据可能丢失。DMA 错误会中止当前发送，可能已经发出部分字节，不自动重发。所选串口的 HAL 收发和中止调用统一由 `driver_uart` 管理。
 
 连续满速接收时，应在约 44 ms 内读取环形缓冲，并保证 RX 中断服务延迟小于约 11 ms，避免 DMA 覆盖尚未搬走的数据。软件丢字节计数只覆盖环形缓冲溢出，无法统计中断长期被屏蔽导致的 DMA 覆盖。
 

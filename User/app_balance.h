@@ -11,6 +11,15 @@ extern pid_controller_t app_balance_speed_pid;
 extern pid_controller_t app_balance_roll_pid;
 extern pid_controller_t app_balance_rate_pid;
 
+/* Last computed references for recorder; valid only when update ran this tick.
+ * Owner: control interrupt. Not additional control state. */
+typedef struct {
+    float roll_ref_rad;
+    float rate_ref_rad_s;
+    bool valid;
+} app_balance_debug_t;
+extern app_balance_debug_t app_balance_debug;
+
 typedef struct {
     float roll_rad;
     float roll_rate_rad_s;
