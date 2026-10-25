@@ -35,8 +35,8 @@
 #define UI_STATE_FAULT  0xA145U
 
 typedef enum {
-    PAGE_HOME, PAGE_MENU, PAGE_PARAMS, PAGE_LOOP, PAGE_EDIT,
-    PAGE_DIAG, PAGE_SLOTS, PAGE_BALANCE, PAGE_CALIBRATION, PAGE_PROFILES
+    PAGE_HOME, PAGE_MENU, PAGE_PARAMS, PAGE_LOOP,
+    PAGE_DIAG, PAGE_SLOTS, PAGE_CALIBRATION, PAGE_PROFILES
 } ui_page_t;
 
 typedef tft_ui_band_t ui_row_t;
@@ -57,6 +57,9 @@ static unsigned int loop_index;
 static unsigned int field_index;
 static unsigned int step_index;
 static float edit_value;
+static float edit_original;
+static bool editing;
+static bool balance_start_armed;
 static app_balance_tuning_t draft;
 static bool modified;
 static bool loading_slot;
@@ -77,6 +80,43 @@ static uint32_t retry_since;
 static const char *const loop_names[] = {"Wheel", "Roll angle", "Roll rate"};
 static const char *const field_names[] = {"Kp", "Ki", "Kd", "Limit"};
 static const float steps[] = {0.0001f, 0.001f, 0.01f, 0.1f, 1.0f, 10.0f};
+
+/* Page content is kept as data wherever the navigation and the drawing use
+ * the same labels.  This avoids a second copy of the menu tree silently
+ * drifting away from the key handler. */
+typedef struct {
+    const char *label;
+    const char *description;
+} ui_list_item_t;
+
+typedef enum {
+    ROOT_PARAMS,
+    ROOT_STATUS,
+    ROOT_DIAGNOSTICS,
+    ROOT_PROFILES
+} ui_root_action_t;
+
+typedef struct {
+    ui_list_item_t item;
+    ui_root_action_t action;
+} ui_root_item_t;
+
+static const ui_root_item_t root_items[] = {
+    {{"TUNE", "Balance tuning"}, ROOT_PARAMS},
+    {{"STATUS", "Live measurements"}, ROOT_STATUS},
+    {{"DIAG", "Links and faults"}, ROOT_DIAGNOSTICS},
+    {{"PROFILE", "Save / load slots"}, ROOT_PROFILES}
+};
+
+/* TUNE lists the three loops directly, followed by calibration. */
+static const ui_list_item_t tune_items[] = {
+    {"Wheel speed  >", "Reaction wheel"},
+    {"Roll angle   >", "Body attitude"},
+    {"Roll rate    >", "Damping loop"},
+    {"Calib >", "Trim / ref limit"}
+};
+
+static const char *const calibration_items[] = {"Upright trim", "Roll ref max"};
 
 static void capture_snapshot(void)
 {
@@ -189,15 +229,6 @@ static void number(char *out, size_t capacity, float value, unsigned int decimal
     }
 }
 
-static void value_row(unsigned int index, const char *label, float value,
-                      unsigned int decimals, const char *unit, bool valid)
-{
-    char text[16];
-    number(text, sizeof(text), valid ? value : NAN, decimals);
-    row(index, valid && isfinite(value) ? UI_TEXT : TFT_YELLOW,
-        "%-5s%7s %3s", label, text, unit);
-}
-
 static void section(unsigned int index, const char *title, const char *detail)
 {
     row(index, UI_MUTED, "");
@@ -212,12 +243,10 @@ static const char *page_title(void)
     switch (page) {
     case PAGE_HOME: return "STATUS";
     case PAGE_MENU: return "MENU";
-    case PAGE_PARAMS: return "PARAMS";
+    case PAGE_PARAMS: return "TUNE";
     case PAGE_LOOP: return "LOOP";
-    case PAGE_EDIT: return "EDIT";
     case PAGE_DIAG: return "DIAGNOSTICS";
     case PAGE_SLOTS: return "SLOTS";
-    case PAGE_BALANCE: return "BALANCE";
     case PAGE_CALIBRATION: return "CALIB";
     case PAGE_PROFILES: return "PROFILES";
     default: return "NUIST";
@@ -259,8 +288,9 @@ static void footer(const char *left, const char *right)
 
 static void navigation_footer(void)
 {
-    footer(page == PAGE_EDIT ? "L/R STEP" : "< BACK",
-           page == PAGE_EDIT ? "OK SAVE" : "OK OPEN");
+    bool parameter_list = page == PAGE_LOOP || page == PAGE_CALIBRATION;
+    footer(editing ? "L/R STEP" : "< BACK",
+           editing ? "OK DONE" : parameter_list ? "OK EDIT" : "OK OPEN");
 }
 
 static void item(unsigned int index, unsigned int item_index, const char *text)
@@ -282,21 +312,23 @@ static void item(unsigned int index, unsigned int item_index, const char *text)
 static void go(ui_page_t next, unsigned int selected)
 {
     page = next;
-    selection = selected;
+    balance_start_armed = false;
+    editing = false;
+    selection = next == PAGE_MENU ? ROOT_PARAMS : selected;
     notice = NULL;
     refresh_needed = true;
 }
 
-static float *parameter(void)
+static float *parameter_at(unsigned int loop, unsigned int field)
 {
-    if (loop_index == 3U) {
+    if (loop == 3U) {
         return &draft.upright_rad;
     }
-    if (loop_index == 4U) {
+    if (loop == 4U) {
         return &draft.roll_reference_limit_rad;
     }
-    app_balance_pid_params_t *p = &draft.loop[loop_index];
-    switch (field_index) {
+    app_balance_pid_params_t *p = &draft.loop[loop];
+    switch (field) {
     case 0: return &p->kp;
     case 1: return &p->ki;
     case 2: return &p->kd;
@@ -304,28 +336,40 @@ static float *parameter(void)
     }
 }
 
-static float display_scale(void)
+static float *parameter(void)
 {
-    return loop_index >= 3U || (field_index == 3U && loop_index < 2U)
+    return parameter_at(loop_index, field_index);
+}
+
+static float display_scale_for(unsigned int loop, unsigned int field)
+{
+    return loop >= 3U || (field == 3U && loop < 2U)
         ? DEG_PER_RAD : 1.0f;
 }
 
-static const char *parameter_unit(void)
+static float display_scale(void)
 {
-    if (loop_index >= 3U) {
+    return display_scale_for(loop_index, field_index);
+}
+
+static const char *parameter_unit_for(unsigned int loop, unsigned int field)
+{
+    if (loop >= 3U) {
         return "deg";
     }
-    if (field_index != 3U) {
+    if (field != 3U) {
         return "SI gain";
     }
-    return loop_index == 0U ? "deg" : loop_index == 1U ? "deg/s" : "Nm";
+    return loop == 0U ? "deg" : loop == 1U ? "deg/s" : "Nm";
 }
 
 static void begin_edit(void)
 {
     edit_value = *parameter() * display_scale();
+    edit_original = edit_value;
     step_index = 1U;
-    go(PAGE_EDIT, 0U);
+    editing = true;
+    refresh_needed = true;
 }
 
 static const char *storage_error_text(app_storage_result_t result)
@@ -334,26 +378,210 @@ static const char *storage_error_text(app_storage_result_t result)
            result == APP_STORAGE_INVALID ? "INVALID PARAM" : "SAVE FAILED";
 }
 
-/* Category entries own their destination; add future settings categories
- * here once their contents have been agreed, without adding empty pages. */
-static const struct {
-    const char *label;
-    const char *description;
-    ui_page_t destination;
-} categories[] = {
-    {"Balance >", "3 PID loops", PAGE_BALANCE},
-    {"Calib >", "Trim / ref limit", PAGE_CALIBRATION}
-};
-
 static unsigned int menu_count(void)
 {
     switch (page) {
-    case PAGE_PARAMS: return sizeof(categories) / sizeof(categories[0]);
-    case PAGE_BALANCE: return 3U;
-    case PAGE_CALIBRATION: return 2U;
+    case PAGE_PARAMS: return sizeof(tune_items) / sizeof(tune_items[0]);
+    case PAGE_CALIBRATION: return sizeof(calibration_items) / sizeof(calibration_items[0]);
     case PAGE_PROFILES: return 2U;
     case PAGE_SLOTS: return APP_STORAGE_SLOTS;
-    default: return 4U;
+    case PAGE_LOOP: return 4U;
+    case PAGE_MENU: return sizeof(root_items) / sizeof(root_items[0]);
+    default: return 0U;
+    }
+}
+
+static void handle_edit_key(driver_key_t key)
+{
+    unsigned int step_count = sizeof(steps) / sizeof(steps[0]);
+    if (key == DRIVER_KEY_RIGHT) {
+        step_index = (step_index + step_count - 1U) % step_count;
+    } else if (key == DRIVER_KEY_LEFT) {
+        step_index = (step_index + 1U) % step_count;
+    } else if (key == DRIVER_KEY_UP || key == DRIVER_KEY_DOWN) {
+        float next = edit_value +
+            (key == DRIVER_KEY_UP ? steps[step_index] : -steps[step_index]);
+        /* UI numeric range only, not a validated actuator safety limit. */
+        float minimum = loop_index == 3U ? -180.0f : 0.0f;
+        float maximum = loop_index == 3U ? 180.0f : 999.0f;
+        edit_value = fminf(maximum, fmaxf(minimum, next));
+    } else if (key == DRIVER_KEY_CENTER) {
+        /* Avoid a degree/radian round trip modifying untouched values. */
+        if (edit_value != edit_original) {
+            *parameter() = edit_value / display_scale();
+            modified = true;
+        }
+        editing = false;
+    }
+}
+
+static void handle_home_key(driver_key_t key)
+{
+    if (key == DRIVER_KEY_CENTER) {
+        /* Read current control state, not the last 20 Hz UI snapshot.
+         * Stop/reset consumes this press; holding it cannot start again. */
+        balance_start_armed = false;
+        if (app_control_mode == APP_CONTROL_FAULT) {
+            app_control_request_balance(false);
+            (void)app_control_clear_fault();
+        } else if (app_control_balance_requested() ||
+                   app_control_mode == APP_CONTROL_BALANCE ||
+                   app_control_mode == APP_CONTROL_ARMING) {
+            app_control_request_balance(false);
+        } else if (app_control_mode == APP_CONTROL_STOP) {
+            balance_start_armed = true;
+        }
+    } else if (key == DRIVER_KEY_CENTER_LONG) {
+        bool start = balance_start_armed;
+        balance_start_armed = false;
+        if (start && app_control_mode == APP_CONTROL_STOP &&
+            !app_control_balance_requested()) {
+            app_control_request_balance(true);
+        }
+    } else if (key == DRIVER_KEY_LEFT) {
+        go(PAGE_MENU, ROOT_PARAMS);
+    } else if (key == DRIVER_KEY_RIGHT) {
+        go(PAGE_DIAG, 0U);
+    }
+}
+
+static void handle_diag_key(driver_key_t key)
+{
+    if (key == DRIVER_KEY_CENTER || key == DRIVER_KEY_LEFT) {
+        go(PAGE_MENU, ROOT_PARAMS);
+    } else if (key == DRIVER_KEY_RIGHT) {
+        go(PAGE_HOME, 0U);
+    }
+}
+
+static void leave_settings_root(void)
+{
+    /* Only leaving the entire settings tree commits the draft. */
+    if (!modified) {
+        go(PAGE_MENU, ROOT_PARAMS);
+        return;
+    }
+
+    app_storage_result_t result = app_storage_save(0U, &draft);
+    if (result == APP_STORAGE_OK) {
+        modified = false;
+        go(PAGE_MENU, ROOT_PARAMS);
+        notice = "DEFAULT SAVED";
+    } else {
+        notice = storage_error_text(result);
+    }
+}
+
+static void handle_back_key(void)
+{
+    switch (page) {
+    case PAGE_LOOP:
+        go(PAGE_PARAMS, loop_index);
+        break;
+    case PAGE_CALIBRATION:
+        go(PAGE_PARAMS, 3U);
+        break;
+    case PAGE_PARAMS:
+        leave_settings_root();
+        break;
+    case PAGE_SLOTS:
+        go(PAGE_PROFILES, loading_slot ? 1U : 0U);
+        break;
+    case PAGE_PROFILES:
+        go(PAGE_MENU, ROOT_PARAMS);
+        break;
+    default:
+        go(PAGE_HOME, 0U);
+        break;
+    }
+}
+
+static void activate_slot(void)
+{
+    app_balance_tuning_t tuning;
+    if (loading_slot) {
+        if (!app_storage_read_slot(selection, &tuning)) {
+            notice = "EMPTY SLOT";
+            return;
+        }
+    } else {
+        app_storage_get_tuning(&tuning);
+    }
+
+    /* Loading makes this configuration the durable default; saving copies
+     * current applied settings, never an abandoned draft. */
+    app_storage_result_t result =
+        app_storage_save(loading_slot ? 0U : selection, &tuning);
+    if (result == APP_STORAGE_OK) {
+        modified = false;
+        go(PAGE_PROFILES, loading_slot ? 1U : 0U);
+        notice = loading_slot ? "LOADED DEFAULT" : "SAVED";
+    } else {
+        notice = storage_error_text(result);
+    }
+}
+
+static void activate_selection(void)
+{
+    switch (page) {
+    case PAGE_MENU:
+        switch (root_items[selection].action) {
+        case ROOT_STATUS:
+            go(PAGE_HOME, 0U);
+            break;
+        case ROOT_PARAMS:
+            app_storage_get_tuning(&draft);
+            modified = false;
+            go(PAGE_PARAMS, 0U);
+            break;
+        case ROOT_DIAGNOSTICS:
+            go(PAGE_DIAG, 0U);
+            break;
+        case ROOT_PROFILES:
+            go(PAGE_PROFILES, 0U);
+            break;
+        }
+        break;
+    case PAGE_PARAMS:
+        if (selection < 3U) {
+            loop_index = selection;
+            go(PAGE_LOOP, 0U);
+        } else {
+            go(PAGE_CALIBRATION, 0U);
+        }
+        break;
+    case PAGE_CALIBRATION:
+        loop_index = 3U + selection;
+        begin_edit();
+        break;
+    case PAGE_PROFILES:
+        loading_slot = selection == 1U;
+        go(PAGE_SLOTS, 0U);
+        break;
+    case PAGE_LOOP:
+        field_index = selection;
+        begin_edit();
+        break;
+    case PAGE_SLOTS:
+        activate_slot();
+        break;
+    default:
+        break;
+    }
+}
+
+static void handle_list_key(driver_key_t key)
+{
+    unsigned int count = menu_count();
+    if (count == 0U) {
+        return;
+    }
+    if (key == DRIVER_KEY_UP) {
+        selection = (selection + count - 1U) % count;
+    } else if (key == DRIVER_KEY_DOWN) {
+        selection = (selection + 1U) % count;
+    } else if (key == DRIVER_KEY_CENTER || key == DRIVER_KEY_RIGHT) {
+        activate_selection();
     }
 }
 
@@ -362,144 +590,26 @@ static void handle_key(driver_key_t key)
     if (key == DRIVER_KEY_NONE) {
         return;
     }
+    /* A hold originating on another page must not operate the page opened
+     * by its initial short press. Only the home page consumes long presses. */
+    if (key == DRIVER_KEY_CENTER_LONG) {
+        if (page == PAGE_HOME) handle_home_key(key);
+        refresh_needed = true;
+        return;
+    }
     refresh_needed = true;
     notice = NULL;
-    if (page == PAGE_EDIT) {
-        if (key == DRIVER_KEY_LEFT && step_index > 0U) {
-            --step_index;
-        } else if (key == DRIVER_KEY_RIGHT && step_index + 1U < sizeof(steps) / sizeof(steps[0])) {
-            ++step_index;
-        } else if (key == DRIVER_KEY_UP || key == DRIVER_KEY_DOWN) {
-            float next = edit_value + (key == DRIVER_KEY_UP ? steps[step_index] : -steps[step_index]);
-            /* UI numeric range only, not a validated actuator safety limit. */
-            float minimum = loop_index == 3U ? -180.0f : 0.0f;
-            float maximum = loop_index == 3U ? 180.0f : 999.0f;
-            edit_value = fminf(maximum, fmaxf(minimum, next));
-        } else if (key == DRIVER_KEY_CENTER) {
-            /* Avoid a degree/radian round trip modifying untouched values. */
-            if (edit_value != *parameter() * display_scale()) {
-                *parameter() = edit_value / display_scale();
-                modified = true;
-            }
-            go(loop_index >= 3U ? PAGE_CALIBRATION : PAGE_LOOP,
-               loop_index >= 3U ? loop_index - 3U : field_index);
-        }
-        return;
-    }
-    if (page == PAGE_HOME) {
-        if (key == DRIVER_KEY_CENTER) {
-            /* Read current control state, not the last 20 Hz UI snapshot.
-             * Reset is a separate press; it never also requests a start. */
-            if (app_control_mode == APP_CONTROL_FAULT) {
-                app_control_request_balance(false);
-                (void)app_control_clear_fault();
-            } else {
-                app_control_request_balance(!app_control_balance_requested());
-            }
-        } else if (key == DRIVER_KEY_LEFT) {
-            go(PAGE_MENU, 0U);
-        } else if (key == DRIVER_KEY_RIGHT) {
-            go(PAGE_DIAG, 0U);
-        }
-        return;
-    }
-    if (page == PAGE_DIAG) {
-        if (key == DRIVER_KEY_CENTER || key == DRIVER_KEY_LEFT) {
-            go(PAGE_MENU, 2U);
-        } else if (key == DRIVER_KEY_RIGHT) {
-            go(PAGE_HOME, 0U);
-        }
-        return;
-    }
-    if (key == DRIVER_KEY_LEFT) {
-        if (page == PAGE_LOOP) {
-            go(PAGE_BALANCE, loop_index);
-        } else if (page == PAGE_BALANCE || page == PAGE_CALIBRATION) {
-            go(PAGE_PARAMS, page == PAGE_BALANCE ? 0U : 1U);
-        } else if (page == PAGE_PARAMS) {
-            /* Only leaving the entire settings tree commits the draft. */
-            if (!modified) {
-                go(PAGE_MENU, 1U);
-            } else {
-                app_storage_result_t result = app_storage_save(0U, &draft);
-                if (result == APP_STORAGE_OK) {
-                    modified = false;
-                    go(PAGE_MENU, 1U);
-                    notice = "DEFAULT SAVED";
-                } else {
-                    notice = storage_error_text(result);
-                }
-            }
-        } else if (page == PAGE_SLOTS) {
-            go(PAGE_PROFILES, loading_slot ? 1U : 0U);
-        } else if (page == PAGE_PROFILES) {
-            go(PAGE_MENU, 3U);
-        } else {
-            go(PAGE_HOME, 0U);
-        }
-        return;
-    }
-    unsigned int count = menu_count();
-    if (key == DRIVER_KEY_UP) {
-        selection = (selection + count - 1U) % count;
-    } else if (key == DRIVER_KEY_DOWN) {
-        selection = (selection + 1U) % count;
-    } else if (key == DRIVER_KEY_CENTER || key == DRIVER_KEY_RIGHT) {
-        switch (page) {
-        case PAGE_MENU:
-            if (selection == 1U) {
-                app_storage_get_tuning(&draft);
-                modified = false;
-                go(PAGE_PARAMS, 0U);
-            } else if (selection == 3U) {
-                go(PAGE_PROFILES, 0U);
-            } else {
-                go(selection == 2U ? PAGE_DIAG : PAGE_HOME, 0U);
-            }
-            break;
-        case PAGE_PARAMS:
-            go(categories[selection].destination, 0U);
-            break;
-        case PAGE_BALANCE:
-            loop_index = selection;
-            go(PAGE_LOOP, 0U);
-            break;
-        case PAGE_CALIBRATION:
-            loop_index = 3U + selection;
-            begin_edit();
-            break;
-        case PAGE_PROFILES:
-            loading_slot = selection == 1U;
-            go(PAGE_SLOTS, 0U);
-            break;
-        case PAGE_LOOP:
-            field_index = selection;
-            begin_edit();
-            break;
-        case PAGE_SLOTS: {
-            app_balance_tuning_t tuning;
-            if (loading_slot) {
-                if (!app_storage_read_slot(selection, &tuning)) {
-                    notice = "EMPTY SLOT";
-                    break;
-                }
-            } else {
-                app_storage_get_tuning(&tuning);
-            }
-            /* Loading makes this configuration the durable default; saving
-             * copies current applied settings, never an abandoned draft. */
-            app_storage_result_t result = app_storage_save(loading_slot ? 0U : selection, &tuning);
-            if (result == APP_STORAGE_OK) {
-                modified = false;
-                go(PAGE_PROFILES, loading_slot ? 1U : 0U);
-                notice = loading_slot ? "LOADED DEFAULT" : "SAVED";
-            } else {
-                notice = storage_error_text(result);
-            }
-            break;
-        }
-        default: break;
-        }
+
+    if (editing) {
+        handle_edit_key(key);
+    } else if (page == PAGE_HOME) {
+        handle_home_key(key);
+    } else if (page == PAGE_DIAG) {
+        handle_diag_key(key);
+    } else if (key == DRIVER_KEY_LEFT) {
+        handle_back_key();
+    } else {
+        handle_list_key(key);
     }
 }
 
@@ -584,118 +694,128 @@ static void diag_page(void)
     section(12U, "FAULTS", snapshot.faults ? "ACTIVE" : "CLEAR");
     unsigned int fault_row = 13U;
     if (snapshot.faults == 0U) row(fault_row++, UI_GOOD, "No active faults");
-    for (unsigned int i = 0; i < 4U; ++i) {
+    for (unsigned int i = 0; i < sizeof(faults) / sizeof(faults[0]) && fault_row < UI_ROWS; ++i) {
         if ((snapshot.faults & (1UL << i)) != 0U) row(fault_row++, TFT_RED, "%s", faults[i]);
     }
     footer("< MENU", "HOME >");
 }
 
+static void root_menu_page(void)
+{
+    for (unsigned int i = 0U; i < sizeof(root_items) / sizeof(root_items[0]); ++i) {
+        unsigned int r = 3U + i * 4U;
+        item(r, i, root_items[i].item.label);
+        row(r + 1U, UI_MUTED, "%s", root_items[i].item.description);
+        field(r, 1U, 216U, 12U, UI_ACCENT, TFT_UI_RIGHT, ">");
+        wanted[r].spans[0].width = 192U;
+        wanted[r + 1U].selected = wanted[r].selected;
+        wanted[r + 1U].rule_color = UI_ACCENT;
+    }
+}
+
+static void params_page(void)
+{
+    section(2U, "SETTINGS", modified ? "DRAFT" : "DEFAULT");
+    for (unsigned int i = 0U; i < sizeof(tune_items) / sizeof(tune_items[0]); ++i) {
+        unsigned int r = 4U + i * 3U;
+        item(r, i, tune_items[i].label);
+        row(r + 1U, UI_MUTED, "%s", tune_items[i].description);
+    }
+}
+
+/* The value stays in its list row during editing. Four decimals preserve
+ * the smallest selectable step; the caption carries units or edit step. */
+static void parameter_value(unsigned int index, unsigned int item_index,
+                            unsigned int loop, unsigned int parameter_field)
+{
+    bool active = editing && selection == item_index;
+    char text[16];
+    float value = active ? edit_value :
+        *parameter_at(loop, parameter_field) * display_scale_for(loop, parameter_field);
+    number(text, sizeof(text), value, 4U);
+    field(index, 1U, 72U, 156U, active ? UI_ACCENT : UI_TEXT, TFT_UI_RIGHT, text);
+    wanted[index].spans[1].bold = selection == item_index;
+    if (active) {
+        number(text, sizeof(text), steps[step_index], 4U);
+        row(index + 1U, UI_MUTED, "Step %s", text + 1U);
+    } else {
+        row(index + 1U, UI_MUTED, "%s", parameter_unit_for(loop, parameter_field));
+    }
+}
+
+static void calibration_page(void)
+{
+    section(2U, "CALIB", editing ? "EDIT" : modified ? "DRAFT" : "READY");
+    for (unsigned int i = 0U; i < sizeof(calibration_items) / sizeof(calibration_items[0]); ++i) {
+        unsigned int r = 4U + i * 6U;
+        item(r, i, calibration_items[i]);
+        parameter_value(r + 1U, i, 3U + i, 0U);
+    }
+}
+
+static void profiles_page(void)
+{
+    section(2U, "PROFILES", "6");
+    item(4U, 0U, "Save slot    >");
+    row(5U, UI_MUTED, "Copy current");
+    item(8U, 1U, "Load slot    >");
+    row(9U, UI_MUTED, "Apply default");
+}
+
+static void loop_page(void)
+{
+    section(2U, loop_names[loop_index], editing ? "EDIT" : modified ? "DRAFT" : "ACTIVE");
+    for (unsigned int i = 0U; i < 4U; ++i) {
+        unsigned int r = 4U + i * 3U;
+        item(r, i, field_names[i]);
+        wanted[r].spans[0].width = 60U;
+        parameter_value(r, i, loop_index, i);
+    }
+}
+
+static void slots_page(void)
+{
+    section(2U, loading_slot ? "LOAD" : "SAVE", "PROFILE");
+    for (unsigned int i = 0U; i < APP_STORAGE_SLOTS; ++i) {
+        app_balance_tuning_t saved;
+        bool exists = app_storage_read_slot(i, &saved);
+        char label[19];
+        if (i == 0U) {
+            (void)snprintf(label, sizeof(label), "Default %s", exists ? "OK" : "EMPTY");
+        } else {
+            (void)snprintf(label, sizeof(label), "Slot %u %s", i + 1U,
+                           exists ? "SAVED" : "EMPTY");
+        }
+        item(4U + 2U * i, i, label);
+    }
+    row(16U, UI_MUTED, "%s", loading_slot ? "Updates default" : "Copy current");
+}
+
+static void edit_change(void)
+{
+    /* Compare in display units against the value captured on entry. */
+    float change = edit_value - edit_original;
+    if (fabsf(change) < 0.00005f) change = 0.0f;
+    char text[16];
+    number(text, sizeof(text), change, 4U);
+    /* Leave one blank strip after the final parameter panel and before
+     * the navigation footer. */
+    field(16U, 0U, 12U, 72U, UI_MUTED, TFT_UI_LEFT, "Change");
+    field(16U, 1U, 84U, 144U, UI_ACCENT, TFT_UI_RIGHT, text);
+}
+
 static void menu_page(void)
 {
-    char text[16];
     switch (page) {
-    case PAGE_MENU:
-        item(3U, 0U, "Status");
-        row(4U, UI_MUTED, "Live measurements");
-        item(7U, 1U, "Params");
-        row(8U, UI_MUTED, "Balance tuning");
-        item(11U, 2U, "Diagnostics");
-        row(12U, UI_MUTED, "Links and faults");
-        item(15U, 3U, "Profiles");
-        row(16U, UI_MUTED, "Save / load slots");
-        for (unsigned int i = 0U; i < 4U; ++i) {
-            unsigned int r = 3U + i * 4U;
-            field(r, 1U, 216U, 12U, UI_ACCENT, TFT_UI_RIGHT, ">");
-            wanted[r].spans[0].width = 192U;
-            wanted[r + 1U].selected = wanted[r].selected;
-            wanted[r + 1U].rule_color = UI_ACCENT;
-        }
-        break;
-    case PAGE_PARAMS:
-        section(2U, "SETTINGS", modified ? "DRAFT" : "DEFAULT");
-        for (unsigned int i = 0U; i < menu_count(); ++i) {
-            item(4U + i * 4U, i, categories[i].label);
-            row(5U + i * 4U, UI_MUTED, "%.16s", categories[i].description);
-        }
-        break;
-    case PAGE_BALANCE:
-        section(2U, "BALANCE", modified ? "DRAFT" : "READY");
-        item(4U, 0U, "Wheel speed  >");
-        row(5U, UI_MUTED, "Reaction wheel");
-        item(7U, 1U, "Roll angle   >");
-        row(8U, UI_MUTED, "Body attitude");
-        item(10U, 2U, "Roll rate    >");
-        row(11U, UI_MUTED, "Damping loop");
-        break;
-    case PAGE_CALIBRATION:
-        section(2U, "CALIB", modified ? "DRAFT" : "READY");
-        item(4U, 0U, "Upright trim >");
-        row(5U, UI_MUTED, "Reference angle");
-        value_row(7U, "Trim", draft.upright_rad * DEG_PER_RAD, 2U, "deg", true);
-        item(10U, 1U, "Roll ref max >");
-        row(11U, UI_MUTED, "Total reference");
-        value_row(13U, "Max", draft.roll_reference_limit_rad * DEG_PER_RAD, 2U, "deg", true);
-        break;
-    case PAGE_PROFILES:
-        section(2U, "PROFILES", "6");
-        item(4U, 0U, "Save slot    >");
-        row(5U, UI_MUTED, "Copy current");
-        item(8U, 1U, "Load slot    >");
-        row(9U, UI_MUTED, "Apply default");
-        break;
-    case PAGE_LOOP:
-        section(2U, loop_names[loop_index], modified ? "DRAFT" : "ACTIVE");
-        /* Drawing must not change which parameter a key event will edit. */
-        unsigned int saved_field = field_index;
-        for (unsigned int i = 0; i < 4U; ++i) {
-            field_index = i;
-            number(text, sizeof(text), *parameter() * display_scale(), 2U);
-            char label[UI_COLS + 1U];
-            (void)snprintf(label, sizeof(label), "%-5s %8.8s", field_names[i], text);
-            item(4U + i * 2U, i, label);
-        }
-        row(11U, UI_MUTED, "%s in %s", loop_index == 0U ? "Trim max" : "Limit", parameter_unit());
-        field_index = saved_field;
-        break;
-    case PAGE_EDIT:
-        section(2U, loop_index == 3U ? "UPRIGHT" :
-                loop_index == 4U ? "ROLL REF" : loop_names[loop_index],
-                loop_index == 3U ? "TRIM" : "EDIT");
-        row(4U, UI_MUTED, "EDIT %s", loop_index == 3U ? "Trim" :
-            loop_index == 4U ? "Max" : field_names[field_index]);
-        row(5U, UI_MUTED, "UP/DOWN value");
-        metric(6U, 0U, 12U, 216U, edit_value, 4U, true, UI_ACCENT);
-        row(8U, UI_MUTED, "Unit: %s", parameter_unit());
-        number(text, sizeof(text), steps[step_index], 4U);
-        row(9U, UI_MUTED, "Step %11s", text);
-        number(text, sizeof(text), *parameter() * display_scale(), 4U);
-        row(11U, UI_MUTED, "Prev %11s", text);
-        break;
-    case PAGE_SLOTS:
-        section(2U, loading_slot ? "LOAD" : "SAVE", "PROFILE");
-        for (unsigned int i = 0; i < APP_STORAGE_SLOTS; ++i) {
-            app_balance_tuning_t saved;
-            bool exists = app_storage_read_slot(i, &saved);
-            char label[19];
-            if (i == 0U) {
-                (void)snprintf(label, sizeof(label), "Default %s", exists ? "OK" : "EMPTY");
-            } else {
-                (void)snprintf(label, sizeof(label), "Slot %u %s", i + 1U,
-                    exists ? "SAVED" : "EMPTY");
-            }
-            item(4U + 2U * i, i, label);
-        }
-        row(16U, UI_MUTED, "%s", loading_slot ? "Updates default" : "Copy current");
-        break;
+    case PAGE_MENU: root_menu_page(); break;
+    case PAGE_PARAMS: params_page(); break;
+    case PAGE_CALIBRATION: calibration_page(); break;
+    case PAGE_PROFILES: profiles_page(); break;
+    case PAGE_LOOP: loop_page(); break;
+    case PAGE_SLOTS: slots_page(); break;
     default: break;
     }
-    if (page == PAGE_LOOP || page == PAGE_EDIT) {
-        section(14U, "LIVE", "NOW");
-        bool imu_ok = fresh(snapshot.imu.valid, snapshot.imu.timestamp_ms, IMU_TIMEOUT_MS);
-        value_row(15U, "Roll", snapshot.imu.roll_rad * DEG_PER_RAD, 2U, "deg", imu_ok);
-        value_row(16U, "Fly", snapshot.motor[0].speed_rpm, 0U, "rpm",
-                  fresh(snapshot.motor[0].valid, snapshot.motor[0].timestamp_ms, MOTOR_TIMEOUT_MS));
-    }
+    if (editing) edit_change();
     if (notice != NULL) {
         row(18U, TFT_YELLOW, " %s", notice);
     } else if (snapshot.faults != 0U) {
@@ -719,51 +839,62 @@ static void panel(unsigned int first, unsigned int last, bool paired, bool focus
     }
 }
 
+static void home_layout(void)
+{
+    panel(0U, 0U, false, false);
+    wanted[0].surface_x = 140U;
+    wanted[0].surface_width = 92U;
+    wanted[0].surface_color = snapshot.mode == APP_CONTROL_BALANCE
+        ? UI_STATE_ON : UI_STATE_OFF;
+    panel(2U, 3U, false, false);
+    panel(5U, 6U, false, false);
+    panel(9U, 11U, true, false);
+    panel(13U, 15U, true, false);
+    /* Row 16 is a full 16px gap between host values and state panels. */
+    panel(17U, 17U, true, false);
+    wanted[17].surface_color = snapshot.balance_requested ? UI_STATE_ON : UI_STATE_OFF;
+    wanted[17].surface_split_color = true;
+    wanted[17].surface_right_color =
+        snapshot.mode == APP_CONTROL_BALANCE ? UI_STATE_ON :
+        snapshot.mode == APP_CONTROL_ARMING ? UI_STATE_WAIT :
+        snapshot.mode == APP_CONTROL_FAULT ? UI_STATE_FAULT : UI_STATE_OFF;
+}
+
+static void list_layout(unsigned int count, unsigned int first, unsigned int stride,
+                        unsigned int last_offset)
+{
+    for (unsigned int i = 0U; i < count; ++i) {
+        unsigned int first_row = first + stride * i;
+        panel(first_row, first_row + last_offset, false, selection == i);
+    }
+}
+
+static void diagnostics_layout(void)
+{
+    panel(3U, 6U, false, false);
+    panel(8U, 10U, false, false);
+    panel(13U, snapshot.faults == 0U ? 14U : 17U, false, false);
+}
+
 static void finish_layout(void)
 {
     if (page == PAGE_HOME) {
-        panel(0U, 0U, false, false);
-        wanted[0].surface_x = 140U;
-        wanted[0].surface_width = 92U;
-        wanted[0].surface_color = snapshot.mode == APP_CONTROL_BALANCE
-            ? UI_STATE_ON : UI_STATE_OFF;
-        panel(2U, 3U, false, false);
-        panel(5U, 6U, false, false);
-        panel(9U, 11U, true, false);
-        panel(13U, 15U, true, false);
-        /* Row 16 is a full 16px gap between host values and state panels. */
-        panel(17U, 17U, true, false);
-        wanted[17].surface_color = snapshot.balance_requested ? UI_STATE_ON : UI_STATE_OFF;
-        wanted[17].surface_split_color = true;
-        wanted[17].surface_right_color =
-            snapshot.mode == APP_CONTROL_BALANCE ? UI_STATE_ON :
-            snapshot.mode == APP_CONTROL_ARMING ? UI_STATE_WAIT :
-            snapshot.mode == APP_CONTROL_FAULT ? UI_STATE_FAULT : UI_STATE_OFF;
+        home_layout();
     } else if (page == PAGE_MENU) {
-        for (unsigned int i = 0U; i < 4U; ++i)
-            panel(3U + 4U * i, 4U + 4U * i, false, selection == i);
+        list_layout(sizeof(root_items) / sizeof(root_items[0]), 3U, 4U, 1U);
     } else if (page == PAGE_DIAG) {
-        panel(3U, 6U, false, false);
-        panel(8U, 10U, false, false);
-        if (snapshot.faults == 0U) panel(13U, 14U, false, false);
-        else panel(13U, 17U, false, false);
-    } else if (page == PAGE_PARAMS || page == PAGE_PROFILES) {
-        for (unsigned int i = 0U; i < 2U; ++i)
-            panel(4U + 4U * i, 5U + 4U * i, false, selection == i);
-    } else if (page == PAGE_BALANCE) {
-        for (unsigned int i = 0U; i < 3U; ++i)
-            panel(4U + 3U * i, 5U + 3U * i, false, selection == i);
+        diagnostics_layout();
+    } else if (page == PAGE_PARAMS) {
+        list_layout(sizeof(tune_items) / sizeof(tune_items[0]), 4U, 3U, 1U);
+    } else if (page == PAGE_PROFILES) {
+        list_layout(2U, 4U, 4U, 1U);
     } else if (page == PAGE_CALIBRATION) {
-        panel(4U, 5U, false, selection == 0U);
-        panel(10U, 11U, false, selection == 1U);
-    } else if (page == PAGE_LOOP || page == PAGE_SLOTS) {
-        unsigned int count = page == PAGE_LOOP ? 4U : APP_STORAGE_SLOTS;
-        for (unsigned int i = 0U; i < count; ++i)
-            panel(4U + 2U * i, 4U + 2U * i, false, selection == i);
-    } else if (page == PAGE_EDIT) {
-        panel(6U, 8U, false, false);
+        list_layout(2U, 4U, 6U, 2U);
+    } else if (page == PAGE_LOOP) {
+        list_layout(4U, 4U, 3U, 1U);
+    } else if (page == PAGE_SLOTS) {
+        list_layout(APP_STORAGE_SLOTS, 4U, 2U, 0U);
     }
-    if (page == PAGE_LOOP || page == PAGE_EDIT) panel(15U, 16U, false, false);
 }
 
 static void compose(void)
@@ -783,42 +914,55 @@ static void compose(void)
     finish_layout();
 }
 
+static void retire_row(uint32_t now_ms)
+{
+    if (!drawing) {
+        return;
+    }
+    drawing = false;
+    if (driver_tft_failed()) {
+        displayed_valid[submitted_row] = false;
+        retry_wait = true;
+        retry_since = now_ms;
+    } else {
+        displayed[submitted_row] = submitted;
+        displayed_valid[submitted_row] = true;
+    }
+}
+
+static bool submit_next_row(void)
+{
+    for (unsigned int i = 0U; i < UI_ROWS; ++i) {
+        unsigned int index = (scan_row + i) % UI_ROWS;
+        if (!displayed_valid[index] ||
+            memcmp(&wanted[index], &displayed[index], sizeof(wanted[index])) != 0) {
+            if (!driver_tft_ui_strip((uint16_t)(UI_TOP + index * TFT_FONT_HEIGHT),
+                                     &wanted[index])) {
+                return false;
+            }
+            submitted = wanted[index];
+            submitted_row = index;
+            scan_row = (index + 1U) % UI_ROWS;
+            drawing = true;
+            return true;
+        }
+    }
+    return true;
+}
+
 static void render(uint32_t now_ms)
 {
     if (driver_tft_busy()) {
         return;
     }
-    if (drawing) {
-        drawing = false;
-        if (driver_tft_failed()) {
-            displayed_valid[submitted_row] = false;
-            retry_wait = true;
-            retry_since = now_ms;
-        } else {
-            displayed[submitted_row] = submitted;
-            displayed_valid[submitted_row] = true;
-        }
-    }
+    retire_row(now_ms);
     if (retry_wait && (uint32_t)(now_ms - retry_since) < UI_RETRY_MS) {
         return;
     }
     retry_wait = false;
-    for (unsigned int i = 0; i < UI_ROWS; ++i) {
-        unsigned int index = (scan_row + i) % UI_ROWS;
-        if (!displayed_valid[index] ||
-            memcmp(&wanted[index], &displayed[index], sizeof(wanted[index])) != 0) {
-            if (driver_tft_ui_strip((uint16_t)(UI_TOP + index * TFT_FONT_HEIGHT),
-                                    &wanted[index])) {
-                submitted = wanted[index];
-                submitted_row = index;
-                scan_row = (index + 1U) % UI_ROWS;
-                drawing = true;
-            } else {
-                retry_wait = true;
-                retry_since = now_ms;
-            }
-            return;
-        }
+    if (!submit_next_row()) {
+        retry_wait = true;
+        retry_since = now_ms;
     }
 }
 
