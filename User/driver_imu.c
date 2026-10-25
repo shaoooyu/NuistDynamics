@@ -25,8 +25,6 @@
 
 #define IMU_DEG_TO_RAD           0.01745329251994329577f
 
-/* The CH040 Euler convention calls rotation around its forward Y axis Roll;
- * that is the bicycle body X roll axis used by the application. */
 typedef struct {
     uint8_t dma[IMU_DMA_SIZE];
     uint16_t dma_pos;
@@ -110,8 +108,12 @@ static void parse_imusol(const uint8_t *payload, uint16_t payload_size)
     }
 
     driver_imu_data_t sample = {
-        .roll_rad = eul[0] * IMU_DEG_TO_RAD,
-        .roll_rate_rad_s = gyr[1] * IMU_DEG_TO_RAD,
+        /* Body roll follows sensor Pitch (eul[1]), near zero when upright.
+         * CH0X0 datasheet 1.6, section 7.1: Pitch rotates about sensor X.
+         * Sensor Roll is near +/-180 deg in this mounting, so near upright
+         * increasing Pitch corresponds to negative sensor-X angular rate. */
+        .roll_rad = eul[1] * IMU_DEG_TO_RAD,
+        .roll_rate_rad_s = -gyr[0] * IMU_DEG_TO_RAD,
         .timestamp_ms = HAL_GetTick(),
         .sequence = valid_frames + 1U,
         .publish_cycles = DWT->CYCCNT,

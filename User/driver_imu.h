@@ -5,7 +5,9 @@
 #include <stdint.h>
 
 typedef struct {
+    /* Body roll from sensor Pitch (eul[1]); upright is near zero. */
     float roll_rad;
+    /* Negative sensor-X gyro for the current upside-down mounting. */
     float roll_rate_rad_s;
     uint32_t timestamp_ms;
     /* Valid-frame publication metadata, not sensor sampling time. */
