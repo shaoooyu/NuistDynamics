@@ -11,8 +11,12 @@
  * Boot automatically schedules QUERY -> INIT -> idle, without ARM/current.
  * Initialization is asynchronous; true means CAN started, not calibration done.
  * MCU debug UART: i = QUERY, INIT (reuse valid calibration), then remain idle;
- * g = QUERY, INIT if unaligned, ARM and one fixed pulse;
- * c = explicit CAN CLEAR; s = STOP; ! = ESTOP; ? = status.
+ * 1..6 select +/-3 A short, +/-4 A short/long profiles (see config.h);
+ * g = QUERY, INIT if unaligned, ARM, zero/current/zero sequence, STOP, CSV;
+ * c = explicit CAN CLEAR; s = STOP; ! = ESTOP; ? = status; d = CSV again.
+ * Select and run in separate UART batches. Capture/export blocks a new run.
+ * Requires fresh valid near-zero speed before starting; all powered stages
+ * enforce the bench speed limit. Zero Iq is powered operation, not STOP.
  * All MCU-to-FOC operations use 1 Mbit/s classic extended CAN, protocol v2
  * (motion-v22d). RX assembles 0x281..0x283; no FOC UART is needed. */
 bool app_foc_test_init(void);

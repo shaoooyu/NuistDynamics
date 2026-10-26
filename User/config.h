@@ -18,7 +18,7 @@
 
 /* Run current limit; INIT calibration uses its own current limits. */
 #ifndef MOTOR_RUN_ILIMIT_MA
-#define MOTOR_RUN_ILIMIT_MA       2000U
+#define MOTOR_RUN_ILIMIT_MA       4000U
 #endif
 
 /* Standalone FOC test: boot prepares automatically; g requests a pulse.
@@ -26,8 +26,26 @@
 #ifndef APP_FOC_CURRENT_TEST
 #define APP_FOC_CURRENT_TEST     1U
 #endif
-#define FOC_TEST_CURRENT_MA      2000
-#define FOC_TEST_DURATION_MS     3000U
+#ifndef MOTOR_IQ_MA_PER_NM
+/* X6215 KV330, 2026-10-26: Kt ~= 0.032 N*m/A, hence 1000/Kt mA/N*m.
+ * Repeated +/-4 A tests; J=0.006632096 kg*m^2 includes the flywheel only.
+ * Initial low-speed calibration: see reports/torque_20261026/repeatability.
+ * The 4000 mA run limit corresponds to about +/-0.128 N*m. */
+#define MOTOR_IQ_MA_PER_NM       31250.0f
+#endif
+
+/* Torque calibration profiles: +/-3 A short, +/-4 A short/long. Selection
+ * never starts output. Default profile 1 is +3 A for 500 ms. */
+#define FOC_TEST_CURRENT_MA          3000
+#define FOC_TEST_HIGH_CURRENT_MA     4000
+#define FOC_TEST_DURATION_MS          500U
+#define FOC_TEST_LONG_DURATION_MS    1000U
+#define FOC_TEST_BASELINE_MS          300U
+#define FOC_TEST_COAST_MS            2000U /* Powered zero-Iq observation. */
+#define FOC_TEST_SLEW_MA_S              0U /* Same reference step as proven test. */
+#define FOC_TEST_START_RPM_X10         50  /* <=5 rpm before any target stream. */
+#define FOC_TEST_TRIP_RPM_X10        3000  /* 300 rpm, provisional bench bound. */
+#define FOC_TEST_SAMPLES            2048U /* 24 bytes/sample = 48 KiB. */
 
 /* Debug byte transport: 3 = wireless (default), 1 = wired DAPLink.
  * Only the selected UART starts debug DMA reception. Rebuild to switch. */

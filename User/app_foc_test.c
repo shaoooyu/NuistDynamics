@@ -30,6 +30,7 @@
 #define FAULT_FLAG                   0x08U
 #define REJECTED_FLAG                0x10U
 #define SEQUENCE_FLAG                0x20U
+#define SPEED_FLAG                   0x40U
 #define POWERED_FLAG                 0x80U
 #define FAULT_CODE_MASK              0xFF00U
 
@@ -44,12 +45,24 @@
 #define SETUP_REJECTED               4U
 
 _Static_assert(CONTROL_PERIOD_MS == 2U, "FOC test requires a 2 ms TIM7 tick");
-_Static_assert(FOC_TEST_CURRENT_MA > 0 && FOC_TEST_CURRENT_MA <= 2000,
-               "Bench current must be 1..2000 mA");
-_Static_assert(FOC_TEST_DURATION_MS > 0U && FOC_TEST_DURATION_MS <= 3000U,
-               "Bench pulse must be 1..3000 ms");
-_Static_assert(MOTOR_RUN_ILIMIT_MA >= FOC_TEST_CURRENT_MA && MOTOR_RUN_ILIMIT_MA <= 15000U,
+_Static_assert(FOC_TEST_CURRENT_MA > 0 && FOC_TEST_CURRENT_MA <= FOC_TEST_HIGH_CURRENT_MA,
+               "Invalid calibration currents");
+_Static_assert(FOC_TEST_HIGH_CURRENT_MA <= 6000, "Calibration bench ceiling is 6 A");
+_Static_assert(FOC_TEST_DURATION_MS > 0U && FOC_TEST_DURATION_MS <= FOC_TEST_LONG_DURATION_MS &&
+               FOC_TEST_LONG_DURATION_MS <= 3000U, "Bench pulse must be 1..3000 ms");
+_Static_assert(MOTOR_RUN_ILIMIT_MA >= FOC_TEST_HIGH_CURRENT_MA && MOTOR_RUN_ILIMIT_MA <= 15000U,
                "Run limit must include the test current");
+_Static_assert(FOC_TEST_BASELINE_MS >= FEEDBACK_TIMEOUT_MS && FOC_TEST_COAST_MS > 0U,
+               "Baseline and coast must be bounded nonzero stages");
+_Static_assert(FOC_TEST_BASELINE_MS + FOC_TEST_LONG_DURATION_MS + FOC_TEST_COAST_MS <= 6000U,
+               "Calibration total must be <=6 seconds");
+_Static_assert(FOC_TEST_SAMPLES >=
+               (FOC_TEST_BASELINE_MS + FOC_TEST_LONG_DURATION_MS + FOC_TEST_COAST_MS) / CONTROL_PERIOD_MS + 16U,
+               "Capture must cover the longest nominal 500 Hz run");
+_Static_assert(FOC_TEST_START_RPM_X10 >= 0 && FOC_TEST_TRIP_RPM_X10 > FOC_TEST_START_RPM_X10,
+               "Invalid bench speed limits");
+_Static_assert(FOC_TEST_SLEW_MA_S == 0U ||
+               (FOC_TEST_SLEW_MA_S >= 100U && FOC_TEST_SLEW_MA_S <= 250000U), "Invalid slew");
 
 /* Numeric values are part of the can_first diagnostic output. */
 typedef enum {
@@ -87,6 +100,78 @@ static uint32_t tx_mask, tx_started_ms;
 static uint16_t next_sequence, first_sequence, sent_count, ack_sequence;
 static bool pulse_started, ack_seen, running_seen;
 
+enum { STAGE_BASELINE, STAGE_DRIVE, STAGE_COAST, STAGE_UNKNOWN = 255 };
+typedef struct {
+    uint32_t ms, rx_count;
+    int32_t rpm_x10;
+    int16_t target_ma, iq_ma, id_ma;
+    uint16_t sequence, flags;
+    uint8_t stage, reserved;
+} calibration_sample_t;
+_Static_assert(sizeof(calibration_sample_t) == 24U, "Recheck calibration RAM budget");
+static calibration_sample_t capture[FOC_TEST_SAMPLES];
+static volatile uint32_t capture_count;
+static volatile bool capture_active, export_pending;
+static const char *volatile capture_trip;
+static volatile uint8_t selected_profile, run_profile;
+static int16_t run_current_ma;
+static uint32_t run_duration_ms;
+/* Offsets in this run's sequence range, set only after successful enqueue.
+ * A late feedback is labelled with its accepted command, not today's stage. */
+static uint16_t stage_offset[3];
+static uint32_t export_index;
+static uint8_t export_header;
+static const char *volatile capture_reason;
+static volatile bool capture_stop_ok, capture_finished;
+
+static int16_t profile_current(uint8_t profile)
+{
+    int16_t ma = profile % 3U == 0U ? FOC_TEST_CURRENT_MA : FOC_TEST_HIGH_CURRENT_MA;
+    return profile < 3U ? ma : (int16_t)-ma;
+}
+
+static uint32_t profile_duration(uint8_t profile)
+{
+    return profile % 3U == 2U ? FOC_TEST_LONG_DURATION_MS : FOC_TEST_DURATION_MS;
+}
+
+static bool near_stopped(const feedback_t *f)
+{
+    return (f->flags & SPEED_FLAG) && f->rpm_x10 >= -FOC_TEST_START_RPM_X10 &&
+           f->rpm_x10 <= FOC_TEST_START_RPM_X10;
+}
+
+/* Called with IRQs masked from the complete-feedback publisher. No UART or
+ * fitting here. Latch violations so a later valid sample cannot hide one. */
+static void capture_feedback(const feedback_t *f)
+{
+    if (!capture_active || !pulse_started) return;
+    uint16_t offset = (uint16_t)(f->sequence - first_sequence);
+    uint8_t stage = STAGE_UNKNOWN;
+    if ((f->flags & SEQUENCE_FLAG) && offset < sent_count) {
+        stage = offset >= stage_offset[STAGE_COAST] ? STAGE_COAST :
+                offset >= stage_offset[STAGE_DRIVE] ? STAGE_DRIVE : STAGE_BASELINE;
+    }
+    if (capture_count < FOC_TEST_SAMPLES) {
+        capture[capture_count++] = (calibration_sample_t){
+            .ms = f->timestamp_ms - started_ms, .rx_count = f->count,
+            .rpm_x10 = f->rpm_x10, .target_ma = stage == STAGE_DRIVE ? run_current_ma : 0,
+            .iq_ma = (int16_t)f->iq_ma, .id_ma = (int16_t)f->id_ma,
+            .sequence = f->sequence, .flags = f->flags, .stage = stage
+        };
+    } else if (!capture_trip) capture_trip = "capture_full";
+    if (capture_trip) return;
+    if ((f->flags & (FAULT_FLAG | REJECTED_FLAG | FAULT_CODE_MASK)) ||
+        (f->flags & (SESSION_FLAG | ALIGNED_FLAG)) != (SESSION_FLAG | ALIGNED_FLAG))
+        capture_trip = "foc_rejected_or_fault";
+    else if (running_seen && (f->flags & (RUN_FLAG | POWERED_FLAG)) != (RUN_FLAG | POWERED_FLAG))
+        capture_trip = "foc_output_lost";
+    else if (!(f->flags & SPEED_FLAG)) capture_trip = "speed_invalid";
+    else if (f->rpm_x10 >= FOC_TEST_TRIP_RPM_X10 || f->rpm_x10 <= -FOC_TEST_TRIP_RPM_X10)
+        capture_trip = "overspeed";
+    else if (stage == STAGE_BASELINE && !near_stopped(f)) capture_trip = "baseline_moving";
+}
+
 /* STOP requires both a bus ACK and a new output-off feedback sample. */
 static uint32_t stop_started_ms;
 static bool stop_inflight, abort_requested, emergency_stop;
@@ -102,7 +187,7 @@ static uint32_t setup_started_ms, setup_tx_ms, setup_feedback_count;
 static bool arm_rx_glitch_seen;
 
 /* Main-loop UART output and IRQ diagnostics. */
-static bool prompt_pending, status_pending;
+static bool prompt_pending, status_pending, selection_pending;
 static uint32_t print_ms, uart_errors_seen, uart_dropped_seen;
 /* Frozen before STOP/ESTOP changes the peer state or bus error registers. */
 typedef struct {
@@ -120,7 +205,7 @@ static bool setup_active(void)
 
 static bool busy(void)
 {
-    return mode == TEST_ACTIVE || mode == TEST_STOPPING || setup_active();
+    return mode == TEST_ACTIVE || mode == TEST_STOPPING || setup_active() || export_pending;
 }
 
 static uint8_t setup_opcode(void)
@@ -171,6 +256,7 @@ static bool transmit(uint32_t id, const uint8_t *data, bool has_payload, uint32_
 
 static void begin_stop(uint32_t now, bool emergency, const char *why)
 {
+    capture_active = false;
     mode = TEST_STOPPING;
     reason = why;
     emergency_stop = emergency;
@@ -202,6 +288,15 @@ static void begin_pulse(uint32_t now)
     first_sequence = next_sequence;
     seen_feedback = feedback.count;
     started_ms = progress_ms = last_tick_ms = now;
+    run_profile = selected_profile;
+    run_current_ma = profile_current(run_profile);
+    run_duration_ms = profile_duration(run_profile);
+    stage_offset[STAGE_BASELINE] = 0U;
+    stage_offset[STAGE_DRIVE] = stage_offset[STAGE_COAST] = UINT16_MAX;
+    capture_count = export_index = export_header = 0U;
+    capture_trip = NULL;
+    capture_finished = false;
+    export_pending = capture_active = true;
 }
 
 static void handle_query_feedback(const feedback_t *f, uint32_t now)
@@ -254,7 +349,8 @@ static void handle_setup_feedback(const feedback_t *f, uint32_t now)
             begin_setup(TEST_ARM, now);
         }
     } else {
-        begin_pulse(now);
+        if (!near_stopped(f)) begin_stop(now, false, "start_speed_invalid_or_moving");
+        else begin_pulse(now);
     }
 }
 
@@ -340,6 +436,10 @@ bool app_foc_test_init(void)
     first_can_error = (can_error_diag_t){0};
     can_diag_pending = false;
     can_diag_generation = 0U;
+    selected_profile = 0U;
+    capture_count = export_index = export_header = 0U;
+    capture_active = export_pending = capture_finished = false;
+    capture_trip = NULL;
     /* MX_FDCAN1_Init() owns all peripheral configuration and HAL init.
      * Here we only install protocol filters/notifications and start CAN. */
     memset(&assembler, 0, sizeof(assembler));
@@ -363,7 +463,7 @@ bool app_foc_test_init(void)
     setup_goal = OP_INIT_ONLY;
     begin_setup(TEST_QUERY, HAL_GetTick());
     initialized = true;
-    prompt_pending = true;
+    prompt_pending = selection_pending = true;
     return true;
 }
 
@@ -397,6 +497,7 @@ void app_foc_test_rx(uint32_t flags)
         uint32_t mask = lock();
         f.count = feedback.count + 1U;
         feedback = f; /* TIM7 cannot observe a partially published frame. */
+        capture_feedback(&f);
         __set_PRIMASK(mask);
     }
 }
@@ -477,17 +578,22 @@ static void service_pulse(uint32_t now)
         begin_stop(now, true, "feedback_or_ack_timeout");
     }
     if (mode == TEST_ACTIVE && pulse_started &&
-        (uint32_t)(now - started_ms) >= FOC_TEST_DURATION_MS) {
+        (uint32_t)(now - started_ms) >= FOC_TEST_BASELINE_MS + run_duration_ms + FOC_TEST_COAST_MS) {
         bool executed = ack_seen && running_seen;
         begin_stop(now, !executed, executed ? "completed" : "execution_unconfirmed");
     }
     if (mode == TEST_ACTIVE) {
-        /* Fixed current pulse, no software reference ramp or command queue. */
-        uint16_t current = (uint16_t)FOC_TEST_CURRENT_MA;
-        uint8_t data[8] = {(uint8_t)current, (uint8_t)(current >> 8), 0, 0, 0, 0,
+        uint32_t elapsed = (uint32_t)(now - started_ms);
+        uint8_t stage = elapsed < FOC_TEST_BASELINE_MS ? STAGE_BASELINE :
+                        elapsed < FOC_TEST_BASELINE_MS + run_duration_ms ? STAGE_DRIVE : STAGE_COAST;
+        uint16_t current = stage == STAGE_DRIVE ? (uint16_t)run_current_ma : 0U;
+        uint8_t data[8] = {(uint8_t)current, (uint8_t)(current >> 8),
+                          (uint8_t)FOC_TEST_SLEW_MA_S, (uint8_t)(FOC_TEST_SLEW_MA_S >> 8),
+                          (uint8_t)(FOC_TEST_SLEW_MA_S >> 16), (uint8_t)(FOC_TEST_SLEW_MA_S >> 24),
                           (uint8_t)next_sequence, (uint8_t)(next_sequence >> 8)};
         if (!transmit(COMMAND_ID, data, true, now)) begin_stop(now, true, "tx_full");
         else {
+            if (stage_offset[stage] == UINT16_MAX) stage_offset[stage] = sent_count;
             ++next_sequence;
             ++sent_count;
             if (!pulse_started) {
@@ -507,6 +613,7 @@ void app_foc_test_tick(void)
         stop_requested = 0U;
         begin_stop(now, request == 2U, request == 2U ? "manual_estop" : "manual_stop");
     }
+    if (mode == TEST_ACTIVE && capture_trip) begin_stop(now, true, capture_trip);
     if (requested_operation != OP_NONE && !busy()) {
         test_operation_t operation = requested_operation;
         requested_operation = OP_NONE;
@@ -534,13 +641,19 @@ void app_foc_test_tick(void)
     if (setup_active()) service_setup(now);
     if (mode == TEST_ACTIVE) service_pulse(now);
     if (mode == TEST_STOPPING) service_stop(now);
+    if (export_pending && !capture_finished && (mode == TEST_DONE || mode == TEST_FAILED)) {
+        capture_reason = reason;
+        capture_stop_ok = stop_confirmed;
+        capture_finished = true;
+    }
 }
 
 static void receive_commands(void)
 {
     uint8_t commands[DRIVER_UART_RX_CAPACITY];
     uint16_t n = driver_uart_read(commands, sizeof(commands));
-    bool go = false, prepare_only = false, clear = false, stop = false, emergency = false;
+    bool go = false, prepare_only = false, clear = false, stop = false, emergency = false, dump = false;
+    uint8_t selection = 0U;
     driver_uart_stats_t uart;
     driver_uart_get_stats(&uart);
     if (uart.uart_errors != uart_errors_seen || uart.rx_dropped_bytes != uart_dropped_seen ||
@@ -555,23 +668,74 @@ static void receive_commands(void)
         if (commands[i] == 'c') clear = true;
         if (commands[i] == 's') stop = true;
         if (commands[i] == '!') emergency = true;
-        if (commands[i] == '?') status_pending = true;
+        if (commands[i] == '?') status_pending = selection_pending = true;
+        if (commands[i] >= '1' && commands[i] <= '6') selection = commands[i] - '0';
+        if (commands[i] == 'd') dump = true;
     }
     uint32_t mask = lock();
     if (stop || emergency) {
         stop_requested = emergency ? 2U : 1U;
         requested_operation = OP_NONE;
         status_pending = true;
-    } else if (go || clear || prepare_only) {
-        if (!busy() && !stop_requested && !link_error && !uart_error && !tx_mask &&
+    } else if (go || clear || prepare_only || selection || dump) {
+        if (dump && !go && !clear && !prepare_only && !selection && !busy() &&
+            !stop_requested && requested_operation == OP_NONE && capture_finished) {
+            /* Reading the frozen record remains possible after a latched
+             * CAN/UART error; it cannot arm or clear the motor. */
+            export_index = export_header = 0U;
+            export_pending = true;
+        } else if (!busy() && !stop_requested && !link_error && !uart_error && !tx_mask &&
             requested_operation == OP_NONE) {
             /* One pending operation; CLEAR then init-only win over a run
              * request in the same input batch. Busy requests are not queued. */
-            requested_operation = clear ? OP_CLEAR : prepare_only ? OP_INIT_ONLY : OP_PULSE;
+            if (clear || prepare_only) requested_operation = clear ? OP_CLEAR : OP_INIT_ONLY;
+            else if (selection) {
+                selected_profile = selection - 1U;
+                selection_pending = true;
+                /* A batch containing selection cannot also start output. */
+            } else if (go && !dump) requested_operation = OP_PULSE;
         }
         status_pending = true; /* Repeated g never extends an active pulse. */
     }
     __set_PRIMASK(mask);
+}
+
+/* Main loop only, immutable buffer after the timer finalizes STOP. Advance
+ * only when DMA accepts a line; no formatting in the control/RX interrupts. */
+static void export_capture(void)
+{
+    if (!capture_finished || capture_active || mode == TEST_STOPPING || setup_active()) return;
+    if (export_header == 0U) {
+        if (driver_uart_printf("# foc_cal_v1 samples=%lu profile=%u current_ma=%d drive_ms=%lu baseline_ms=%lu coast_ms=%lu slew_ma_s=%lu\r\n",
+            (unsigned long)capture_count, (unsigned)run_profile + 1U, (int)run_current_ma,
+            (unsigned long)run_duration_ms, (unsigned long)FOC_TEST_BASELINE_MS,
+            (unsigned long)FOC_TEST_COAST_MS, (unsigned long)FOC_TEST_SLEW_MA_S)) ++export_header;
+    } else if (export_header == 1U) {
+        if (driver_uart_printf("# result reason=%s stop_ok=%u limit_ma=%u trip_rpm_x10=%ld time=host_complete_rx_ms\r\n",
+            capture_reason, capture_stop_ok ? 1U : 0U, (unsigned)MOTOR_RUN_ILIMIT_MA,
+            (long)FOC_TEST_TRIP_RPM_X10)) ++export_header;
+    } else if (export_header == 2U) {
+        if (driver_uart_printf("ms,rx_count,stage,target_ma,iq_ma,id_ma,rpm_x10,sequence,flags\r\n")) ++export_header;
+    } else if (export_index < capture_count) {
+        const calibration_sample_t *s = &capture[export_index];
+        if (driver_uart_printf("%lu,%lu,%u,%d,%d,%d,%ld,%u,%u\r\n",
+            (unsigned long)s->ms, (unsigned long)s->rx_count, (unsigned)s->stage,
+            (int)s->target_ma, (int)s->iq_ma, (int)s->id_ma, (long)s->rpm_x10,
+            (unsigned)s->sequence, (unsigned)s->flags)) ++export_index;
+    } else if (driver_uart_printf("# foc_cal_end samples=%lu\r\n", (unsigned long)capture_count)) {
+        export_pending = false;
+        status_pending = true;
+    }
+}
+
+static void print_selection(void)
+{
+    if (driver_uart_printf("FOC profile=%u current_ma=%d drive_ms=%lu baseline_ms=%lu coast_ms=%lu limit_ma=%u slew_ma_s=%lu start_rpm_x10=%ld trip_rpm_x10=%ld\r\n",
+        (unsigned)selected_profile + 1U, (int)profile_current(selected_profile),
+        (unsigned long)profile_duration(selected_profile), (unsigned long)FOC_TEST_BASELINE_MS,
+        (unsigned long)FOC_TEST_COAST_MS, (unsigned)MOTOR_RUN_ILIMIT_MA,
+        (unsigned long)FOC_TEST_SLEW_MA_S, (long)FOC_TEST_START_RPM_X10, (long)FOC_TEST_TRIP_RPM_X10))
+        selection_pending = false;
 }
 
 static void print_can_diagnostic(void)
@@ -624,13 +788,14 @@ void app_foc_test_process(void)
     receive_commands();
 
     if (prompt_pending) {
-        if (driver_uart_printf("FOC classic CAN 1M EXT v2/v22d: boot=auto-init; +%d mA, %lu ms; i=init-only, g=prepare/pulse, c=CLEAR, s=STOP, !=ESTOP, ?=status. INIT may calibrate at 8 A.\r\n",
-                               FOC_TEST_CURRENT_MA, (unsigned long)FOC_TEST_DURATION_MS)) {
+        if (driver_uart_printf("FOC calibration CAN 1M EXT v2: boot=auto-init; 1..6=select, g=run, i=init, c=CLEAR, s=STOP, !=ESTOP, ?=status, d=CSV again. Selection does not run. INIT may use 8 A.\r\n")) {
             prompt_pending = false;
         }
         return;
     }
     if (can_diag_pending) print_can_diagnostic();
+    else if (export_pending && capture_finished) export_capture();
+    else if (selection_pending) print_selection();
     else print_status();
 }
 #endif
