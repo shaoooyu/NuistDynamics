@@ -29,6 +29,7 @@
 /* USER CODE BEGIN Includes */
 #include "app_control.h"
 #include "app_debug.h"
+#include "app_foc_test.h"
 #include "driver_uart.h"
 #include "app_ui.h"
 #include "app_storage.h"
@@ -109,6 +110,19 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM7_Init();
   /* USER CODE BEGIN 2 */
+
+#if APP_FOC_CURRENT_TEST
+  if (!driver_uart_init() || !app_foc_test_init() ||
+      HAL_TIM_Base_Start_IT(&htim7) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* Standalone mode owns TIM7 and the debug UART. Boot calibrates; run current waits for a command. */
+  while (1)
+  {
+    app_foc_test_process();
+  }
+#endif
 
 #if APP_CONTROL_ENABLE
   static const driver_motor_config_t motor_config[DRIVER_MOTOR_COUNT] = {

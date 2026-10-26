@@ -1,5 +1,8 @@
 #include "app_control.h"
 #include "app_debug.h"
+#include "app_foc_test.h"
+#include "config.h"
+#include "fdcan.h"
 #include "driver_uart.h"
 #include "driver_imu.h"
 #include "driver_tft.h"
@@ -46,17 +49,46 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
         driver_imu_rx_error();
     } else {
         driver_uart_error(uart);
+#if APP_FOC_CURRENT_TEST
+#if APP_DEBUG_UART == 3U
+        if (uart == &huart3) app_foc_test_uart_error();
+#else
+        if (uart == &huart1) app_foc_test_uart_error();
+#endif
+#endif
     }
 }
 
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *tim)
 {
     if (tim == &htim7) {
+#if APP_FOC_CURRENT_TEST
+        app_foc_test_tick();
+#else
         app_debug_control_begin();
         app_control_tick();
         app_debug_control_end();
+#endif
     }
 }
+
+#if APP_FOC_CURRENT_TEST
+void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *can, uint32_t flags)
+{
+    if (can == &hfdcan1) app_foc_test_rx(flags);
+}
+
+void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *can, uint32_t flags)
+{
+    if (can == &hfdcan1) app_foc_test_error(flags);
+}
+
+void HAL_FDCAN_ErrorCallback(FDCAN_HandleTypeDef *can)
+{
+    if (can == &hfdcan1) app_foc_test_error(0U);
+}
+
+#endif
 
 void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *spi)
 {

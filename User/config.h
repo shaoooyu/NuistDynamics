@@ -16,6 +16,19 @@
 #define APP_CONTROL_ENABLE      1U
 #endif
 
+/* Run current limit; INIT calibration uses its own current limits. */
+#ifndef MOTOR_RUN_ILIMIT_MA
+#define MOTOR_RUN_ILIMIT_MA       2000U
+#endif
+
+/* Standalone FOC test: boot prepares automatically; g requests a pulse.
+ * Default remains the bench test. See FOC_CURRENT_TEST.md for build modes. */
+#ifndef APP_FOC_CURRENT_TEST
+#define APP_FOC_CURRENT_TEST     1U
+#endif
+#define FOC_TEST_CURRENT_MA      2000
+#define FOC_TEST_DURATION_MS     3000U
+
 /* Debug byte transport: 3 = wireless (default), 1 = wired DAPLink.
  * Only the selected UART starts debug DMA reception. Rebuild to switch. */
 #ifndef APP_DEBUG_UART

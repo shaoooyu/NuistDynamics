@@ -6,6 +6,8 @@ Debug acquisition: see [DEBUG.md](DEBUG.md). `app_debug` now owns capture/timing
 
 当前版本用于确定模块边界和调度流程。平衡控制已实现基础串级控制，尚未进行实车调参；屏幕已实现运行首页、多级参数菜单和诊断页。通信协议、FDCAN 电机协议、舵机机械端点标定仍待完善，不能作为已完成的整车控制程序使用。
 
+当前可单独验证经典 CAN FOC 测试，操作与构建方式见 [FOC_CURRENT_TEST.md](FOC_CURRENT_TEST.md)。`APP_FOC_CURRENT_TEST=1` 时上电自动初始化，串口 `g` 启动定时电流测试；此模式独占 CAN、TIM7 和调试串口，不进入正常应用调度。正常电机驱动与整车流程仍待后续接入。
+
 ## 模块职责
 
 | 模块 | 职责 |

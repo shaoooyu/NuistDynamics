@@ -53,6 +53,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/pid.c
     User/app_task.c
     User/app_debug.c
+    User/app_foc_test.c
     User/driver_uart.c
     User/hal_callbacks.c
     User/driver_tft.c
@@ -74,6 +75,11 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
 )
 
+option(APP_FOC_CURRENT_TEST "Standalone classic extended CAN FOC current test" OFF)
+if(APP_FOC_CURRENT_TEST)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE APP_FOC_CURRENT_TEST=1)
+endif()
+
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 
@@ -81,6 +87,10 @@ list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 # Debug CSV exports physical floating-point measurements with newlib-nano.
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -u _printf_float)
+    add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${CMAKE_PROJECT_NAME}>
+                ${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.hex
+        COMMENT "Generating firmware HEX")
 endif()
 target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx

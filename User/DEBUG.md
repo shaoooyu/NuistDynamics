@@ -1,6 +1,8 @@
 # 调试采集
 
-`driver_uart.c/.h` 接管原有 DMA 字节收发，API 前缀改为 `driver_uart_`，端口仍由 `APP_DEBUG_UART` 选择。`app_debug` 负责有限长度采集、时序测量和 CSV 导出，不使能电机，不注入测试力矩。
+本文适用于 `APP_FOC_CURRENT_TEST=0` 的正常应用。当前独立 FOC 测试使用另一套命令，见 [FOC_CURRENT_TEST.md](FOC_CURRENT_TEST.md)。
+
+`driver_uart.c/.h` 负责 DMA 字节收发，端口由 `APP_DEBUG_UART` 选择。`app_debug` 只负责有限采集、时序统计和 CSV 导出，支持 `i/c/l/s/x`，不接受电机启停、复位或 FOC 诊断命令。正常应用的平衡启停和故障复位使用首页按键。FOC 初始化、电流测试和停止确认统一由 `app_foc_test` 完成。
 
 ## 使用
 
