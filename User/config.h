@@ -11,30 +11,53 @@
 #define MOTOR_TIMEOUT_MS       50U
 #define COMMAND_TIMEOUT_MS    200U
 
+#define WHEEL_ARM_SPEED_RPM         100.0f
+#define WHEEL_TRIP_SPEED_RPM        3000.0f /* Provisional; flywheel not speed-qualified. */
+
+/* Protocol v2 over classic extended CAN. */
+#ifndef MOTOR_RUN_ILIMIT_MA
+/* Vehicle run limit; independent of the 4 A calibration profile. */
+#define MOTOR_RUN_ILIMIT_MA      28000U
+#endif
+#ifndef MOTOR_IQ_MA_PER_NM
+/* X6215 KV330, 2026-10-26: Kt ~= 0.032 N*m/A, hence 1000/Kt mA/N*m.
+ * Repeated +/-4 A tests; J=0.006632096 kg*m^2 includes the flywheel only.
+ * Initial low-speed calibration: see reports/torque_20261026/repeatability.
+ * The 28000 mA limit extrapolates to +/-0.896 N*m; verify above 4 A. */
+#define MOTOR_IQ_MA_PER_NM       31250.0f
+#endif
+#ifndef MOTOR_IQ_SLEW_MA_S
+/* Protocol v2: 0 applies the current reference directly, without a slew ramp.
+ * The FOC current regulator and current/fault limits remain active. */
+#define MOTOR_IQ_SLEW_MA_S             0U
+#endif
+#define MOTOR_TORQUE_LIMIT_NM ((float)MOTOR_RUN_ILIMIT_MA / MOTOR_IQ_MA_PER_NM)
+/* Same axis mapping for commanded wheel torque and measured wheel speed. */
+#ifndef MOTOR_REACTION_SIGN
+#define MOTOR_REACTION_SIGN 1
+#endif
+#if MOTOR_REACTION_SIGN != 1 && MOTOR_REACTION_SIGN != -1
+#error "MOTOR_REACTION_SIGN must be +1 or -1"
+#endif
+#define MOTOR_ACK_TIMEOUT_MS 20U
+/* v22d enables its power stage 20 ms after the first accepted target. */
+#define MOTOR_START_TIMEOUT_MS 50U
+#define MOTOR_STOP_TIMEOUT_MS 200U
+
 /* Enable the application skeleton. Drivers and algorithms still contain stubs. */
 #ifndef APP_CONTROL_ENABLE
 #define APP_CONTROL_ENABLE      1U
-#endif
-
-/* Run current limit; INIT calibration uses its own current limits. */
-#ifndef MOTOR_RUN_ILIMIT_MA
-#define MOTOR_RUN_ILIMIT_MA       4000U
 #endif
 
 /* Select here: 1 = standalone FOC test, 0 = balance application. */
 #ifndef APP_FOC_CURRENT_TEST
 #define APP_FOC_CURRENT_TEST     1U
 #endif
-#ifndef MOTOR_IQ_MA_PER_NM
-/* X6215 KV330, 2026-10-26: Kt ~= 0.032 N*m/A, hence 1000/Kt mA/N*m.
- * Repeated +/-4 A tests; J=0.006632096 kg*m^2 includes the flywheel only.
- * Initial low-speed calibration: see reports/torque_20261026/repeatability.
- * The 4000 mA run limit corresponds to about +/-0.128 N*m. */
-#define MOTOR_IQ_MA_PER_NM       31250.0f
-#endif
-
 /* Torque calibration profiles: +/-3 A short, +/-4 A short/long. Selection
  * never starts output. Default profile 1 is +3 A for 500 ms. */
+#ifndef FOC_TEST_ILIMIT_MA
+#define FOC_TEST_ILIMIT_MA          4000U /* Independent of the vehicle run limit. */
+#endif
 #define FOC_TEST_CURRENT_MA          3000
 #define FOC_TEST_HIGH_CURRENT_MA     4000
 #define FOC_TEST_DURATION_MS          500U

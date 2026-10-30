@@ -50,7 +50,7 @@ _Static_assert(FOC_TEST_CURRENT_MA > 0 && FOC_TEST_CURRENT_MA <= FOC_TEST_HIGH_C
 _Static_assert(FOC_TEST_HIGH_CURRENT_MA <= 6000, "Calibration bench ceiling is 6 A");
 _Static_assert(FOC_TEST_DURATION_MS > 0U && FOC_TEST_DURATION_MS <= FOC_TEST_LONG_DURATION_MS &&
                FOC_TEST_LONG_DURATION_MS <= 3000U, "Bench pulse must be 1..3000 ms");
-_Static_assert(MOTOR_RUN_ILIMIT_MA >= FOC_TEST_HIGH_CURRENT_MA && MOTOR_RUN_ILIMIT_MA <= 15000U,
+_Static_assert(FOC_TEST_ILIMIT_MA >= FOC_TEST_HIGH_CURRENT_MA && FOC_TEST_ILIMIT_MA <= 15000U,
                "Run limit must include the test current");
 _Static_assert(FOC_TEST_BASELINE_MS >= FEEDBACK_TIMEOUT_MS && FOC_TEST_COAST_MS > 0U,
                "Baseline and coast must be bounded nonzero stages");
@@ -64,7 +64,6 @@ _Static_assert(FOC_TEST_START_RPM_X10 >= 0 && FOC_TEST_TRIP_RPM_X10 > FOC_TEST_S
 _Static_assert(FOC_TEST_SLEW_MA_S == 0U ||
                (FOC_TEST_SLEW_MA_S >= 100U && FOC_TEST_SLEW_MA_S <= 250000U), "Invalid slew");
 
-/* Numeric values are part of the can_first diagnostic output. */
 typedef enum {
     TEST_IDLE, TEST_ACTIVE, TEST_STOPPING, TEST_DONE, TEST_FAILED,
     TEST_QUERY, TEST_INIT, TEST_ARM, TEST_CLEAR
@@ -186,18 +185,9 @@ static uint16_t setup_sequence;
 static uint32_t setup_started_ms, setup_tx_ms, setup_feedback_count;
 static bool arm_rx_glitch_seen;
 
-/* Main-loop UART output and IRQ diagnostics. */
+/* Main-loop UART output. */
 static bool prompt_pending, status_pending, selection_pending;
 static uint32_t print_ms, uart_errors_seen, uart_dropped_seen;
-/* Frozen before STOP/ESTOP changes the peer state or bus error registers. */
-typedef struct {
-    uint32_t tick_ms, state, flags, hal_error, psr, ecr;
-    bool wait_arm;
-} can_error_diag_t;
-static volatile can_error_diag_t first_can_error;
-static volatile bool can_diag_pending;
-static volatile uint32_t can_diag_generation;
-
 static bool setup_active(void)
 {
     return mode == TEST_QUERY || mode == TEST_INIT || mode == TEST_ARM || mode == TEST_CLEAR;
@@ -332,7 +322,7 @@ static void handle_setup_feedback(const feedback_t *f, uint32_t now)
     if (mode == TEST_CLEAR) {
         valid = valid && !(f->flags & SESSION_FLAG);
     } else {
-        valid = valid && (f->flags & ALIGNED_FLAG) && f->ilimit_ma == MOTOR_RUN_ILIMIT_MA &&
+        valid = valid && (f->flags & ALIGNED_FLAG) && f->ilimit_ma == FOC_TEST_ILIMIT_MA &&
                 ((mode == TEST_ARM) == ((f->flags & SESSION_FLAG) != 0U));
     }
     if (!valid) {
@@ -378,7 +368,7 @@ static void service_setup(uint32_t now)
     if (!setup_sent || (mode == TEST_QUERY && (uint32_t)(now - setup_tx_ms) >= QUERY_RETRY_MS)) {
         uint8_t op = setup_opcode();
         uint16_t seq = op == SETUP_QUERY ? 0U : setup_sequence;
-        uint32_t limit = op == SETUP_INIT || op == SETUP_ARM ? MOTOR_RUN_ILIMIT_MA : 0U;
+        uint32_t limit = op == SETUP_INIT || op == SETUP_ARM ? FOC_TEST_ILIMIT_MA : 0U;
         uint8_t data[8] = {op, 2U, (uint8_t)seq, (uint8_t)(seq >> 8),
             (uint8_t)limit, (uint8_t)(limit >> 8), (uint8_t)(limit >> 16), (uint8_t)(limit >> 24)};
         if (!transmit(SETUP_ID, data, true, now)) begin_stop(now, true, "tx_full");
@@ -433,9 +423,6 @@ static void service_stop(uint32_t now)
 bool app_foc_test_init(void)
 {
     FDCAN_FilterTypeDef filter = {0};
-    first_can_error = (can_error_diag_t){0};
-    can_diag_pending = false;
-    can_diag_generation = 0U;
     selected_profile = 0U;
     capture_count = export_index = export_header = 0U;
     capture_active = export_pending = capture_finished = false;
@@ -457,7 +444,7 @@ bool app_foc_test_init(void)
             FDCAN_IT_BUS_OFF | FDCAN_IT_ERROR_PASSIVE | FDCAN_IT_ARB_PROTOCOL_ERROR |
             FDCAN_IT_DATA_PROTOCOL_ERROR | FDCAN_IT_RAM_ACCESS_FAILURE, 0U) != HAL_OK ||
         HAL_FDCAN_Start(&hfdcan1) != HAL_OK) return false;
-    /* Prepare once at boot, asynchronously in TIM7. INIT also applies our
+    /* Calibration mode prepares once at boot, asynchronously in TIM7. INIT applies our
      * run limit when the peer can reuse an existing calibration. Never ARM
      * until a separate user request arrives after preparation has finished. */
     setup_goal = OP_INIT_ONLY;
@@ -506,25 +493,18 @@ void app_foc_test_error(uint32_t flags)
 {
     uint32_t mask = lock();
     if (!link_error) {
-        can_error_diag_t d = {
-            .tick_ms = HAL_GetTick(), .state = (uint32_t)mode, .flags = flags,
-            .hal_error = hfdcan1.ErrorCode,
-            .psr = hfdcan1.Instance->PSR, .ecr = hfdcan1.Instance->ECR
-        };
+        uint32_t psr = hfdcan1.Instance->PSR, ecr = hfdcan1.Instance->ECR;
         /* v22d resets its CAN peripheral during ARM. Allow one isolated RX
          * stuff error immediately after that request, while output is still
          * prohibited. Require a new complete, matching ARM OK afterwards.
          * Repeated errors, TX errors and faults in every other stage remain
          * fatal. Never retry ARM or extend the setup/heartbeat deadlines. */
-        d.wait_arm = mode == TEST_ARM && setup_sent && !arm_rx_glitch_seen &&
-            (uint32_t)(d.tick_ms - setup_tx_ms) <= ARM_CAN_RESET_WINDOW_MS &&
-            flags == 0U && d.hal_error == HAL_FDCAN_ERROR_PROTOCOL_ARBT &&
-            (d.psr & 7U) == 1U && !(d.psr & (FDCAN_PSR_EP | FDCAN_PSR_BO)) &&
-            (d.ecr & 0xFFU) == 0U && ((d.ecr >> 8) & 0x7FU) <= 1U;
-        first_can_error = d;
-        ++can_diag_generation;
-        can_diag_pending = true;
-        if (d.wait_arm) {
+        bool wait_arm = mode == TEST_ARM && setup_sent && !arm_rx_glitch_seen &&
+            (uint32_t)(HAL_GetTick() - setup_tx_ms) <= ARM_CAN_RESET_WINDOW_MS &&
+            flags == 0U && hfdcan1.ErrorCode == HAL_FDCAN_ERROR_PROTOCOL_ARBT &&
+            (psr & 7U) == 1U && !(psr & (FDCAN_PSR_EP | FDCAN_PSR_BO)) &&
+            (ecr & 0xFFU) == 0U && ((ecr >> 8) & 0x7FU) <= 1U;
+        if (wait_arm) {
             arm_rx_glitch_seen = true;
             /* HAL retains ErrorCode and would repeat the callback on later
              * healthy RX interrupts unless this handled bit is consumed. */
@@ -668,7 +648,9 @@ static void receive_commands(void)
         if (commands[i] == 'c') clear = true;
         if (commands[i] == 's') stop = true;
         if (commands[i] == '!') emergency = true;
-        if (commands[i] == '?') status_pending = selection_pending = true;
+        if (commands[i] == '?') {
+            status_pending = selection_pending = true;
+        }
         if (commands[i] >= '1' && commands[i] <= '6') selection = commands[i] - '0';
         if (commands[i] == 'd') dump = true;
     }
@@ -712,7 +694,7 @@ static void export_capture(void)
             (unsigned long)FOC_TEST_COAST_MS, (unsigned long)FOC_TEST_SLEW_MA_S)) ++export_header;
     } else if (export_header == 1U) {
         if (driver_uart_printf("# result reason=%s stop_ok=%u limit_ma=%u trip_rpm_x10=%ld time=host_complete_rx_ms\r\n",
-            capture_reason, capture_stop_ok ? 1U : 0U, (unsigned)MOTOR_RUN_ILIMIT_MA,
+            capture_reason, capture_stop_ok ? 1U : 0U, (unsigned)FOC_TEST_ILIMIT_MA,
             (long)FOC_TEST_TRIP_RPM_X10)) ++export_header;
     } else if (export_header == 2U) {
         if (driver_uart_printf("ms,rx_count,stage,target_ma,iq_ma,id_ma,rpm_x10,sequence,flags\r\n")) ++export_header;
@@ -733,28 +715,9 @@ static void print_selection(void)
     if (driver_uart_printf("FOC profile=%u current_ma=%d drive_ms=%lu baseline_ms=%lu coast_ms=%lu limit_ma=%u slew_ma_s=%lu start_rpm_x10=%ld trip_rpm_x10=%ld\r\n",
         (unsigned)selected_profile + 1U, (int)profile_current(selected_profile),
         (unsigned long)profile_duration(selected_profile), (unsigned long)FOC_TEST_BASELINE_MS,
-        (unsigned long)FOC_TEST_COAST_MS, (unsigned)MOTOR_RUN_ILIMIT_MA,
+        (unsigned long)FOC_TEST_COAST_MS, (unsigned)FOC_TEST_ILIMIT_MA,
         (unsigned long)FOC_TEST_SLEW_MA_S, (long)FOC_TEST_START_RPM_X10, (long)FOC_TEST_TRIP_RPM_X10))
         selection_pending = false;
-}
-
-static void print_can_diagnostic(void)
-{
-    uint32_t mask = lock();
-    can_error_diag_t d = first_can_error;
-    uint32_t generation = can_diag_generation;
-    __set_PRIMASK(mask);
-    if (driver_uart_printf("FOC can_first ms=%lu state=%lu irq=0x%08lX hal=0x%08lX psr=0x%08lX ecr=0x%08lX lec=%lu dlec=%lu tec=%lu rec=%lu ep=%lu bo=%lu action=%s\r\n",
-        (unsigned long)d.tick_ms, (unsigned long)d.state, (unsigned long)d.flags,
-        (unsigned long)d.hal_error, (unsigned long)d.psr, (unsigned long)d.ecr,
-        (unsigned long)(d.psr & 7U), (unsigned long)((d.psr >> 8) & 7U),
-        (unsigned long)(d.ecr & 0xFFU), (unsigned long)((d.ecr >> 8) & 0x7FU),
-        (unsigned long)((d.psr >> 5) & 1U), (unsigned long)((d.psr >> 7) & 1U),
-        d.wait_arm ? "wait_arm" : "estop")) {
-        mask = lock();
-        if (generation == can_diag_generation) can_diag_pending = false;
-        __set_PRIMASK(mask);
-    }
 }
 
 static void print_status(void)
@@ -793,8 +756,7 @@ void app_foc_test_process(void)
         }
         return;
     }
-    if (can_diag_pending) print_can_diagnostic();
-    else if (export_pending && capture_finished) export_capture();
+    if (export_pending && capture_finished) export_capture();
     else if (selection_pending) print_selection();
     else print_status();
 }

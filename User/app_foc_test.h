@@ -4,16 +4,18 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Standalone CAN current test. No balance controller, IMU or motor-speed claim.
+/* Standalone CAN current calibration selected by APP_FOC_CURRENT_TEST.
+ * No balance controller, IMU or motor-speed claim.
  * Init after MX_FDCAN1_Init and driver_uart_init, before starting TIM7.
  * CubeMX owns peripheral settings and HAL initialization; the test installs
  * CAN filters/notifications and starts the already initialized peripheral.
- * Boot automatically schedules QUERY -> INIT -> idle, without ARM/current.
+ * Boot schedules QUERY -> INIT -> idle, without ARM/current.
  * Initialization is asynchronous; true means CAN started, not calibration done.
  * MCU debug UART: i = QUERY, INIT (reuse valid calibration), then remain idle;
  * 1..6 select +/-3 A short, +/-4 A short/long profiles (see config.h);
  * g = QUERY, INIT if unaligned, ARM, zero/current/zero sequence, STOP, CSV;
- * c = explicit CAN CLEAR; s = STOP; ! = ESTOP; ? = status; d = CSV again.
+ * c = explicit CAN CLEAR; s = STOP; ! = ESTOP; ? = status and profile;
+ * d = CSV again.
  * Select and run in separate UART batches. Capture/export blocks a new run.
  * Requires fresh valid near-zero speed before starting; all powered stages
  * enforce the bench speed limit. Zero Iq is powered operation, not STOP.

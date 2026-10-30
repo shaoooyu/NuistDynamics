@@ -2,6 +2,7 @@
 #include "app_debug.h"
 #include "app_foc_test.h"
 #include "config.h"
+#include "driver_motor.h"
 #include "fdcan.h"
 #include "driver_uart.h"
 #include "driver_imu.h"
@@ -67,6 +68,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *tim)
 #else
         app_debug_control_begin();
         app_control_tick();
+        driver_motor_tick();
         app_debug_control_end();
 #endif
     }
@@ -87,7 +89,21 @@ void HAL_FDCAN_ErrorCallback(FDCAN_HandleTypeDef *can)
 {
     if (can == &hfdcan1) app_foc_test_error(0U);
 }
+#else
+void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *can, uint32_t flags)
+{
+    if (can == &hfdcan1) driver_motor_rx(flags);
+}
 
+void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *can, uint32_t flags)
+{
+    if (can == &hfdcan1) driver_motor_can_error(flags);
+}
+
+void HAL_FDCAN_ErrorCallback(FDCAN_HandleTypeDef *can)
+{
+    if (can == &hfdcan1) driver_motor_can_error(0U);
+}
 #endif
 
 void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *spi)
