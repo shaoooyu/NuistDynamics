@@ -11,6 +11,12 @@
 #define MOTOR_TIMEOUT_MS       50U
 #define COMMAND_TIMEOUT_MS    200U
 
+/* Initial vehicle tuning: 10 kg, 0.3 m CoM, direct drive; NOT validated ratings.
+ * Roll is relative to the calibrated upright trim; speed is encoder motor rpm.
+ * Hard trips submit zero torque + disable, not active braking. */
+#define ARMING_TIMEOUT_MS           2000U
+#define BALANCE_ARM_ROLL_RAD       0.0872664626f /* 5 deg */
+#define BALANCE_FALL_ROLL_RAD       0.2617993878f /* 15 deg; shutdown, not recoverability */
 #define WHEEL_ARM_SPEED_RPM         100.0f
 #define WHEEL_TRIP_SPEED_RPM        3000.0f /* Provisional; flywheel not speed-qualified. */
 
@@ -44,14 +50,14 @@
 #define MOTOR_START_TIMEOUT_MS 50U
 #define MOTOR_STOP_TIMEOUT_MS 200U
 
-/* Enable the application skeleton. Drivers and algorithms still contain stubs. */
+/* Enable the balance application; host communication and rear drive are pending. */
 #ifndef APP_CONTROL_ENABLE
 #define APP_CONTROL_ENABLE      1U
 #endif
 
 /* Select here: 1 = standalone FOC test, 0 = balance application. */
 #ifndef APP_FOC_CURRENT_TEST
-#define APP_FOC_CURRENT_TEST     1U
+#define APP_FOC_CURRENT_TEST     0U
 #endif
 /* Torque calibration profiles: +/-3 A short, +/-4 A short/long. Selection
  * never starts output. Default profile 1 is +3 A for 500 ms. */

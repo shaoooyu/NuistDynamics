@@ -7,16 +7,19 @@
 #include "driver_motor.h"
 #include "driver_servo.h"
 #include "main.h"
+#include <math.h>
 
 volatile app_control_mode_t app_control_mode;
 volatile float app_control_torque_nm;
 static bool initialized;
 static volatile bool parameter_update_active;
 static volatile bool balance_requested;
-/* Local submission state, not acknowledgement from the FOC. */
-static bool reaction_enable_submitted;
+static volatile bool preparation_requested;
+static uint32_t arming_started_ms;
+/* INIT/enable was accepted: submit a stop when leaving the active operation.
+ * Clear after stop submission; the driver owns the physical stop handshake. */
+static bool reaction_stop_required;
 static bool rear_enable_submitted;
-
 static void stop_rear_outputs(void)
 {
     if (rear_enable_submitted &&
@@ -28,26 +31,27 @@ static void stop_rear_outputs(void)
 }
 
 /* Called repeatedly while stopped/faulted so failed submissions are retried.
- * Return value covers only the reaction wheel; rear shutdown is independent. */
-static bool stop_balance_output(void)
+ * True means the driver accepted the requests, not that the FOC is stopped.
+ * Rear shutdown is independent. */
+static bool request_balance_stop(void)
 {
-    bool disabled = true;
-    if (reaction_enable_submitted) {
-        disabled = driver_motor_enable(DRIVER_MOTOR_REACTION_WHEEL, false);
-        if (disabled) reaction_enable_submitted = false;
+    bool disable_accepted = true;
+    if (reaction_stop_required) {
+        disable_accepted = driver_motor_enable(DRIVER_MOTOR_REACTION_WHEEL, false);
+        if (disable_accepted) reaction_stop_required = false;
     }
-    bool zero_sent = driver_motor_set_torque(DRIVER_MOTOR_REACTION_WHEEL, 0.0f);
+    bool zero_accepted = driver_motor_set_torque(DRIVER_MOTOR_REACTION_WHEEL, 0.0f);
     app_control_torque_nm = 0.0f;
-    return disabled && zero_sent;
+    return disable_accepted && zero_accepted;
 }
 
 static bool enable_reaction_wheel(void)
 {
-    if (!reaction_enable_submitted) {
-        reaction_enable_submitted =
+    if (!reaction_stop_required) {
+        reaction_stop_required =
             driver_motor_enable(DRIVER_MOTOR_REACTION_WHEEL, true);
     }
-    return reaction_enable_submitted;
+    return reaction_stop_required;
 }
 
 static void update_rear_outputs(uint32_t now_ms)
@@ -79,7 +83,7 @@ static void enter_fault(uint32_t fault)
 {
     app_fault_raise(fault);
     change_mode(APP_CONTROL_FAULT);
-    (void)stop_balance_output();
+    (void)request_balance_stop();
     stop_rear_outputs();
 }
 
@@ -87,43 +91,117 @@ void app_control_init(void)
 {
     app_control_mode = APP_CONTROL_STOP;
     app_control_torque_nm = 0.0f;
-    reaction_enable_submitted = false;
+    reaction_stop_required = false;
     rear_enable_submitted = false;
     parameter_update_active = false;
     balance_requested = false;
+    preparation_requested = false;
     app_fault_clear();
     app_balance_init();
     initialized = true;
 }
 
-void app_control_request_balance(bool enable)
+/* Shared admission for preparation/start. Caller holds the short lock. */
+static app_control_request_result_t start_request_status(bool require_prepared)
+{
+    if (!initialized) return APP_REQUEST_NOT_INITIALIZED;
+    if (parameter_update_active) return APP_REQUEST_PARAMETER_UPDATE;
+    if (balance_requested) return APP_REQUEST_RUN_ACTIVE;
+    if (app_control_mode != APP_CONTROL_STOP) return APP_REQUEST_WRONG_MODE;
+    if (driver_motor_busy()) return APP_REQUEST_MOTOR_BUSY;
+    if (!driver_motor_stopped()) return APP_REQUEST_NOT_STOPPED;
+    if (require_prepared && !driver_motor_prepared()) return APP_REQUEST_NOT_PREPARED;
+    return APP_REQUEST_OK;
+}
+
+app_control_request_result_t app_control_request_balance(bool enable)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    if (!enable || (initialized && !parameter_update_active &&
-                    app_control_mode != APP_CONTROL_FAULT)) {
+    app_control_request_result_t result = enable ? start_request_status(true) : APP_REQUEST_OK;
+    if (result == APP_REQUEST_OK) {
         balance_requested = enable;
+        if (!enable) preparation_requested = false;
     }
     __set_PRIMASK(mask);
+    return result;
 }
 
-bool app_control_balance_requested(void)
-{
-    return balance_requested;
-}
-
-bool app_control_clear_fault(void)
+app_control_request_result_t app_control_request_prepare(void)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    bool allowed = initialized && app_control_mode == APP_CONTROL_FAULT &&
-                   !balance_requested;
-    if (allowed) {
+    app_control_request_result_t result = start_request_status(false);
+    if (result == APP_REQUEST_OK) {
+        if (!driver_motor_prepare()) result = APP_REQUEST_DRIVER_REJECTED;
+        else {
+            preparation_requested = true;
+            reaction_stop_required = true;
+            change_mode(APP_CONTROL_PREPARING);
+        }
+    }
+    __set_PRIMASK(mask);
+    return result;
+}
+
+bool app_control_balance_requested(void) { return balance_requested; }
+
+app_control_request_result_t app_control_clear_fault(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    app_control_request_result_t result;
+    if (!initialized) result = APP_REQUEST_NOT_INITIALIZED;
+    else if (parameter_update_active) result = APP_REQUEST_PARAMETER_UPDATE;
+    else if (balance_requested) result = APP_REQUEST_RUN_ACTIVE;
+    else if (app_control_mode != APP_CONTROL_STOP && app_control_mode != APP_CONTROL_FAULT)
+        result = APP_REQUEST_WRONG_MODE;
+    else if (!driver_motor_clear_fault()) result = APP_REQUEST_DRIVER_REJECTED;
+    else {
         app_fault_clear();
         change_mode(APP_CONTROL_STOP);
+        result = APP_REQUEST_OK;
     }
     __set_PRIMASK(mask);
-    return allowed;
+    return result;
+}
+
+void app_control_check_start(app_control_start_check_t *check)
+{
+    if (check == NULL) return;
+    /* Copy only the inputs needed for readiness; no CAN registers, UART stats,
+     * log buffers or full diagnostic reports in this critical section. */
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    uint32_t now = HAL_GetTick();
+    app_control_mode_t mode = app_control_mode;
+    bool requested = balance_requested, prepared = driver_motor_prepared();
+    bool stopped = driver_motor_stopped();
+    uint32_t faults = app_fault_flags;
+    driver_imu_data_t imu = driver_imu_data;
+    driver_motor_feedback_t motor = driver_motor_feedback[0];
+    float upright = app_balance_current_tuning()->upright_rad;
+    check->request_result = start_request_status(true);
+    __set_PRIMASK(mask);
+
+    uint32_t blocks = 0U;
+    if (mode != APP_CONTROL_STOP) blocks |= APP_START_MODE;
+    if (requested) blocks |= APP_START_REQUEST;
+    if (!prepared) blocks |= APP_START_PREPARED;
+    if (!stopped) blocks |= APP_START_OUTPUT;
+    if (!imu.valid || (uint32_t)(now - imu.timestamp_ms) > IMU_TIMEOUT_MS ||
+        !isfinite(imu.roll_rad) || !isfinite(imu.roll_rate_rad_s)) blocks |= APP_START_IMU;
+    /* The driver publishes NAN when its protocol speed-valid bit is absent. */
+    if (!motor.valid || (uint32_t)(now - motor.timestamp_ms) > MOTOR_TIMEOUT_MS ||
+        !isfinite(motor.speed_rpm)) blocks |= APP_START_FEEDBACK;
+    if (motor.fault) blocks |= APP_START_MOTOR_FAULT;
+    check->roll_error_rad = imu.roll_rad - upright;
+    check->wheel_rpm = motor.speed_rpm;
+    if (!isfinite(check->roll_error_rad) || fabsf(check->roll_error_rad) >= BALANCE_ARM_ROLL_RAD)
+        blocks |= APP_START_ANGLE;
+    if (!isfinite(motor.speed_rpm) || fabsf(motor.speed_rpm) >= WHEEL_ARM_SPEED_RPM) blocks |= APP_START_SPEED;
+    if (faults) blocks |= APP_START_FAULT;
+    check->blockers = blocks;
 }
 
 bool app_control_begin_parameter_update(void)
@@ -131,16 +209,17 @@ bool app_control_begin_parameter_update(void)
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
     if (!initialized || parameter_update_active ||
-        app_control_mode != APP_CONTROL_STOP || balance_requested) {
+        app_control_mode != APP_CONTROL_STOP || balance_requested ||
+        !driver_motor_stopped()) {
         __set_PRIMASK(mask);
         return false;
     }
     parameter_update_active = true;
     __set_PRIMASK(mask);
-    bool stopped = stop_balance_output();
+    bool stop_request_accepted = request_balance_stop();
     stop_rear_outputs();
-    if (!stopped) parameter_update_active = false;
-    return stopped;
+    if (!stop_request_accepted) parameter_update_active = false;
+    return stop_request_accepted;
 }
 
 void app_control_end_parameter_update(void)
@@ -151,6 +230,10 @@ void app_control_end_parameter_update(void)
 void app_control_publish_status(void)
 {
     if (!initialized) return;
+    /* Capture and publish one consistent snapshot across control/IMU IRQs.
+     * Only fixed-size field copies belong in this short critical section. */
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
     driver_comm_status.run = app_control_mode == APP_CONTROL_BALANCE;
     driver_comm_status.roll_rad = driver_imu_data.roll_rad;
     driver_comm_status.reaction_wheel_speed_rpm =
@@ -160,6 +243,7 @@ void app_control_publish_status(void)
     driver_comm_status.reaction_wheel_torque_nm = app_control_torque_nm;
     driver_comm_status.fault_flags = app_fault_flags;
     driver_comm_status.mode = (uint8_t)app_control_mode;
+    __set_PRIMASK(mask);
 }
 
 void app_control_tick(void)
@@ -175,23 +259,58 @@ void app_control_tick(void)
 
     switch (app_control_mode) {
     case APP_CONTROL_STOP: {
-        bool stopped = stop_balance_output();
+        bool stop_request_accepted = request_balance_stop();
         stop_rear_outputs();
-        if (stopped && balance_requested) change_mode(APP_CONTROL_ARMING);
+        if (!driver_motor_busy() &&
+            driver_motor_feedback[DRIVER_MOTOR_REACTION_WHEEL].fault) {
+            enter_fault(APP_FAULT_MOTOR_ERROR);
+        } else if (stop_request_accepted && balance_requested) {
+            arming_started_ms = now_ms;
+            change_mode(APP_CONTROL_ARMING);
+        }
         break;
     }
+    case APP_CONTROL_PREPARING:
+        stop_rear_outputs();
+        if (!preparation_requested) {
+            (void)request_balance_stop();
+            change_mode(APP_CONTROL_STOP);
+        } else if (driver_motor_feedback[DRIVER_MOTOR_REACTION_WHEEL].fault) {
+            preparation_requested = false;
+            enter_fault(APP_FAULT_MOTOR_ERROR);
+        } else if (!driver_motor_busy()) {
+            preparation_requested = false;
+            if (driver_motor_prepared()) {
+                reaction_stop_required = false;
+                change_mode(APP_CONTROL_STOP);
+            } else enter_fault(APP_FAULT_CONTROL);
+        }
+        break;
     case APP_CONTROL_ARMING: {
         uint32_t fault = app_fault_check(now_ms, false);
         if (fault != APP_FAULT_NONE) {
             enter_fault(fault);
             break;
         }
+        if ((uint32_t)(now_ms - arming_started_ms) >= ARMING_TIMEOUT_MS) {
+            enter_fault(APP_FAULT_ARMING_TIMEOUT);
+            break;
+        }
+        /* Never arm against an unknown wheel speed. Keep the command zero
+         * until fresh feedback and the FOC enable acknowledgement arrive. */
+        if (!driver_motor_set_torque(DRIVER_MOTOR_REACTION_WHEEL, 0.0f)) {
+            enter_fault(APP_FAULT_CONTROL);
+            break;
+        }
+        stop_rear_outputs();
+        if (!app_fault_motor_feedback_fresh(now_ms)) break;
         if (!enable_reaction_wheel()) {
             enter_fault(APP_FAULT_CONTROL);
             break;
         }
-        if (app_fault_reaction_wheel_ready(now_ms)) change_mode(APP_CONTROL_BALANCE);
-        stop_rear_outputs();
+        if (app_fault_reaction_wheel_ready(now_ms)) {
+            change_mode(APP_CONTROL_BALANCE);
+        }
         break;
     }
     case APP_CONTROL_BALANCE: {
@@ -223,7 +342,7 @@ void app_control_tick(void)
     }
     case APP_CONTROL_FAULT:
     default:
-        (void)stop_balance_output();
+        (void)request_balance_stop();
         stop_rear_outputs();
         break;
     }

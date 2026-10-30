@@ -7,7 +7,8 @@
 #include <string.h>
 
 #define STORAGE_MAGIC 0x4E445031UL
-#define STORAGE_VERSION 3UL
+/* Vehicle tuning defaults changed; deliberately discard earlier profiles. */
+#define STORAGE_VERSION 4UL
 #define STORAGE_COMMIT UINT64_C(0x53A6C901B24E7D08)
 typedef struct {
     uint32_t magic, version, sequence, active, occupied;
@@ -95,7 +96,9 @@ void app_storage_init(void)
             stored_area = (int)area;
         }
     }
-    if (stored_area >= 0) (void)app_storage_apply_tuning(&stored_record.slots[stored_record.active]);
+    /* Boot only, before TIM7 starts. Loading RAM parameters must not depend on
+     * a CAN stop handshake that has not run yet. Saves still require STOP ACK. */
+    if (stored_area >= 0) app_balance_configure(&stored_record.slots[stored_record.active]);
 }
 
 unsigned int app_storage_active_slot(void) { return stored_record.active; }

@@ -93,7 +93,8 @@ typedef enum {
     ROOT_PARAMS,
     ROOT_STATUS,
     ROOT_DIAGNOSTICS,
-    ROOT_PROFILES
+    ROOT_PROFILES,
+    ROOT_FOC_PREPARE
 } ui_root_action_t;
 
 typedef struct {
@@ -105,7 +106,8 @@ static const ui_root_item_t root_items[] = {
     {{"TUNE", "Balance tuning"}, ROOT_PARAMS},
     {{"STATUS", "Live measurements"}, ROOT_STATUS},
     {{"DIAG", "Links and faults"}, ROOT_DIAGNOSTICS},
-    {{"PROFILE", "Save / load slots"}, ROOT_PROFILES}
+    {{"PROFILE", "Save / load slots"}, ROOT_PROFILES},
+    {{"FOC INIT", "Wheel calibration"}, ROOT_FOC_PREPARE}
 };
 
 /* TUNE lists the three loops directly, followed by calibration. */
@@ -153,6 +155,7 @@ static const char *mode_name(void)
     case APP_CONTROL_ARMING: return "ARMING";
     case APP_CONTROL_BALANCE: return "BALANCE";
     case APP_CONTROL_FAULT: return "FAULT";
+    case APP_CONTROL_PREPARING: return "FOC INIT";
     default: return "UNKNOWN";
     }
 }
@@ -422,12 +425,13 @@ static void handle_home_key(driver_key_t key)
          * Stop/reset consumes this press; holding it cannot start again. */
         balance_start_armed = false;
         if (app_control_mode == APP_CONTROL_FAULT) {
-            app_control_request_balance(false);
+            (void)app_control_request_balance(false);
             (void)app_control_clear_fault();
         } else if (app_control_balance_requested() ||
                    app_control_mode == APP_CONTROL_BALANCE ||
-                   app_control_mode == APP_CONTROL_ARMING) {
-            app_control_request_balance(false);
+                   app_control_mode == APP_CONTROL_ARMING ||
+                   app_control_mode == APP_CONTROL_PREPARING) {
+            (void)app_control_request_balance(false);
         } else if (app_control_mode == APP_CONTROL_STOP) {
             balance_start_armed = true;
         }
@@ -436,7 +440,7 @@ static void handle_home_key(driver_key_t key)
         balance_start_armed = false;
         if (start && app_control_mode == APP_CONTROL_STOP &&
             !app_control_balance_requested()) {
-            app_control_request_balance(true);
+            if (app_control_request_balance(true) != APP_REQUEST_OK) notice = "START NOT READY";
         }
     } else if (key == DRIVER_KEY_LEFT) {
         go(PAGE_MENU, ROOT_PARAMS);
@@ -540,6 +544,10 @@ static void activate_selection(void)
         case ROOT_PROFILES:
             go(PAGE_PROFILES, 0U);
             break;
+        case ROOT_FOC_PREPARE:
+            if (app_control_request_prepare() == APP_REQUEST_OK) go(PAGE_HOME, 0U);
+            else notice = "FOC NOT STOPPED";
+            break;
         }
         break;
     case PAGE_PARAMS:
@@ -617,7 +625,8 @@ static void home_page(void)
 {
     bool imu_ok = fresh(snapshot.imu.valid, snapshot.imu.timestamp_ms, IMU_TIMEOUT_MS);
     bool host_ok = fresh(snapshot.command.valid, snapshot.command.timestamp_ms, COMMAND_TIMEOUT_MS);
-    bool fly_ok = fresh(snapshot.motor[0].valid, snapshot.motor[0].timestamp_ms, MOTOR_TIMEOUT_MS);
+    bool fly_ok = fresh(snapshot.motor[0].valid, snapshot.motor[0].timestamp_ms, MOTOR_TIMEOUT_MS) &&
+                  isfinite(snapshot.motor[0].speed_rpm);
     bool rear_ok = fresh(snapshot.motor[1].valid, snapshot.motor[1].timestamp_ms, MOTOR_TIMEOUT_MS);
 
     /* Two full-width attitude instruments, then two pairs of measurements.
@@ -689,7 +698,8 @@ static void diag_page(void)
     field(10U, 1U, 132U, 96U, UI_TEXT, TFT_UI_RIGHT,
           !host_ok ? "--" : snapshot.command.run ? "ON" : "OFF");
     static const char *const faults[] = {
-        "IMU TIMEOUT", "MOTOR TIMEOUT", "MOTOR ERROR", "CONTROL OUTPUT"
+        "IMU TIMEOUT", "MOTOR TIMEOUT", "MOTOR ERROR", "CONTROL OUTPUT",
+        "FALL / ARM ANGLE", "WHEEL OVERSPEED", "ARMING TIMEOUT"
     };
     section(12U, "FAULTS", snapshot.faults ? "ACTIVE" : "CLEAR");
     unsigned int fault_row = 13U;
@@ -703,7 +713,7 @@ static void diag_page(void)
 static void root_menu_page(void)
 {
     for (unsigned int i = 0U; i < sizeof(root_items) / sizeof(root_items[0]); ++i) {
-        unsigned int r = 3U + i * 4U;
+        unsigned int r = 3U + i * 3U;
         item(r, i, root_items[i].item.label);
         row(r + 1U, UI_MUTED, "%s", root_items[i].item.description);
         field(r, 1U, 216U, 12U, UI_ACCENT, TFT_UI_RIGHT, ">");
@@ -856,7 +866,7 @@ static void home_layout(void)
     wanted[17].surface_split_color = true;
     wanted[17].surface_right_color =
         snapshot.mode == APP_CONTROL_BALANCE ? UI_STATE_ON :
-        snapshot.mode == APP_CONTROL_ARMING ? UI_STATE_WAIT :
+        (snapshot.mode == APP_CONTROL_ARMING || snapshot.mode == APP_CONTROL_PREPARING) ? UI_STATE_WAIT :
         snapshot.mode == APP_CONTROL_FAULT ? UI_STATE_FAULT : UI_STATE_OFF;
 }
 
@@ -881,7 +891,7 @@ static void finish_layout(void)
     if (page == PAGE_HOME) {
         home_layout();
     } else if (page == PAGE_MENU) {
-        list_layout(sizeof(root_items) / sizeof(root_items[0]), 3U, 4U, 1U);
+        list_layout(sizeof(root_items) / sizeof(root_items[0]), 3U, 3U, 1U);
     } else if (page == PAGE_DIAG) {
         diagnostics_layout();
     } else if (page == PAGE_PARAMS) {

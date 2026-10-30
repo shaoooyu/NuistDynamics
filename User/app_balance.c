@@ -1,4 +1,5 @@
 #include "app_balance.h"
+#include "config.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -24,9 +25,9 @@ void app_balance_init(void)
 {
     const app_balance_tuning_t defaults = {
         .loop = {
-            {0.0f, 0.0f, 0.0f, 0.0523598776f},
+            {0.0f, 0.0f, 0.0f, 0.0523598776f}, /* Wheel-speed correction: 3 deg. */
             {0.0f, 0.0f, 0.0f, 0.5f},
-            {0.0f, 0.0f, 0.0f, 0.0f}
+            {0.0f, 0.0f, 0.0f, MOTOR_TORQUE_LIMIT_NM}
         },
         .upright_rad = 0.0f,
         .roll_reference_limit_rad = 0.0523598776f
@@ -42,12 +43,16 @@ const app_balance_tuning_t *app_balance_current_tuning(void)
 void app_balance_configure(const app_balance_tuning_t *tuning)
 {
     current_tuning = *tuning;
+    /* Match anti-windup to the actual calibrated actuator limit, including
+     * profiles saved before the FOC current limit was known. */
+    current_tuning.loop[2].output_limit =
+        fminf(current_tuning.loop[2].output_limit, MOTOR_TORQUE_LIMIT_NM);
     app_balance_debug = (app_balance_debug_t){0};
     pid_controller_t *const loops[] = {
         &app_balance_speed_pid, &app_balance_roll_pid, &app_balance_rate_pid
     };
     for (unsigned int i = 0; i < 3U; ++i) {
-        const app_balance_pid_params_t *p = &tuning->loop[i];
+        const app_balance_pid_params_t *p = &current_tuning.loop[i];
         pid_init(loops[i], p->kp, p->ki, p->kd, p->output_limit);
     }
 }
