@@ -75,11 +75,6 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
 )
 
-option(APP_FOC_CURRENT_TEST "Standalone classic extended CAN FOC current test" OFF)
-if(APP_FOC_CURRENT_TEST)
-    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE APP_FOC_CURRENT_TEST=1)
-endif()
-
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 

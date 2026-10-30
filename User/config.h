@@ -21,8 +21,7 @@
 #define MOTOR_RUN_ILIMIT_MA       4000U
 #endif
 
-/* Standalone FOC test: boot prepares automatically; g requests a pulse.
- * Default remains the bench test. See FOC_CURRENT_TEST.md for build modes. */
+/* Select here: 1 = standalone FOC test, 0 = balance application. */
 #ifndef APP_FOC_CURRENT_TEST
 #define APP_FOC_CURRENT_TEST     1U
 #endif
