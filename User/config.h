@@ -81,8 +81,8 @@
 #define APP_DEBUG_UART          3U
 #endif
 
-/* Finite capture: 68 bytes/sample (512 = 34 KiB).
- * At 500 Hz: i/c ~1.024 s; l ~10.24 s with divider 10.
+/* Finite capture: 104 bytes/sample (512 = 52 KiB).
+ * At 500 Hz: capture imu/control ~1.024 s; capture long ~10.24 s.
  * Long mode is unfiltered trend snapshots, not noise/PSD acquisition. */
 #ifndef APP_DEBUG_SAMPLES
 #define APP_DEBUG_SAMPLES       512U

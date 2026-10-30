@@ -29,6 +29,7 @@
 /* USER CODE BEGIN Includes */
 #include "app_control.h"
 #include "app_debug.h"
+#include "app_capture.h"
 #include "app_foc_test.h"
 #include "driver_uart.h"
 #include "app_ui.h"
@@ -158,6 +159,7 @@ int main(void)
 
   if (!driver_uart_init() ||
       !app_debug_init() ||
+      !app_capture_init() ||
       !driver_imu_init() ||
       !driver_motor_init(motor_config) ||
       !driver_servo_init() ||

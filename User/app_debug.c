@@ -1,5 +1,6 @@
 #include "app_debug.h"
 #include "app_balance.h"
+#include "app_capture.h"
 #include "app_control.h"
 #include "app_fault.h"
 #include "config.h"
@@ -9,226 +10,684 @@
 #include "main.h"
 
 #include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
+#include <math.h>
 
-#ifndef APP_DEBUG_SAMPLES
-#define APP_DEBUG_SAMPLES 512U
-#endif
-_Static_assert(APP_DEBUG_SAMPLES > 0U, "Debug capture must have storage");
-_Static_assert(APP_DEBUG_LONG_DIVIDER > 0U, "Capture divider must be positive");
+/* All formatting and UART ownership is in the main loop. IRQ writers only
+ * copy bounded records under a short PRIMASK critical section. */
+#define COMMAND_SIZE 128U
+#define REPLY_COUNT 8U
+#define REPLY_SIZE 160U
+#define EVENT_COUNT 64U
+#define INPUT_TIMEOUT_MS 2000U
+#define REPORT_ROWS 6U
+#define FAULT_META_ROWS 5U
+
+typedef enum { JOB_NONE, JOB_HELP, JOB_STATUS, JOB_FAULT, JOB_CHECK, JOB_LOG, JOB_CAPTURE } job_t;
+typedef enum { LOG_INFO, LOG_WARN, LOG_ERROR } level_t;
+typedef enum { EV_BOOT, EV_MODE, EV_FAULT, EV_MOTOR_STOP,
+    EV_REQUEST, EV_UART, EV_CAPTURE, EV_INPUT, EV_TX_ABORT } event_kind_t;
 
 typedef struct {
-    uint32_t tick, ms, cycles, period, work, imu_seq, imu_age, motor_age;
-    uint32_t mode, faults, flags;
-    float roll, rate, wheel_rpm, torque, roll_ref, rate_ref;
-} debug_sample_t;
-_Static_assert(sizeof(debug_sample_t) == 68U, "Update RAM budget if changed");
+    uint32_t sequence, ms, a, b;
+    event_kind_t kind;
+    level_t level;
+} event_t;
+typedef struct {
+    uint32_t ms, mode, faults, flags, motor_age;
+    float roll, rate, wheel_rpm, torque, roll_ref;
+    driver_motor_protocol_feedback_t foc;
+    driver_motor_diag_t can;
+    uint32_t imu_age_ms;
+    bool prepared, stopped, requested;
+    driver_uart_stats_t uart;
+    uint32_t log_count, log_overwritten;
+} report_t;
+typedef struct {
+    bool valid;
+    uint32_t source, cause;
+    report_t report;
+    app_balance_tuning_t tuning;
+} fault_record_t;
 
-typedef enum { IDLE, CAPTURING, READY, EXPORTING } debug_phase_t;
-static debug_sample_t samples[APP_DEBUG_SAMPLES];
-static debug_sample_t pending;
-static volatile debug_phase_t phase;
-static volatile uint32_t count;
-static bool initialized, imu_only, have_tick, have_imu;
-static uint32_t tick, previous_cycles, start_cycles, last_imu_seq;
-static uint32_t period_min, period_max, work_max, overruns, repeated, skipped;
-static uint32_t exported;
-static uint32_t sample_divider, divider_count;
-static uint8_t header_stage;
-static char line[DRIVER_UART_TX_CAPACITY];
+/* IRQ writers and main-loop history readers use bounded locked copies. */
+static struct {
+    event_t entries[EVENT_COUNT];
+    uint32_t next, count, overwritten, follow_cursor;
+    bool following;
+    level_t level;
+} history;
+static fault_record_t first_fault;
+static bool initialized;
 
-bool app_debug_init(void)
+/* Main-loop-owned parser and ordinary replies. No executable command queue. */
+static struct {
+    char input[COMMAND_SIZE], replies[REPLY_COUNT][REPLY_SIZE];
+    uint16_t length;
+    bool discard, tx_resync;
+    uint32_t head, tail, lost, input_ms, recovery_ms;
+    uint32_t rejected, rejection_ms;
+    driver_uart_stats_t previous_uart;
+} console;
+
+/* One bulk output at a time; formatters never change this cursor. */
+static struct {
+    job_t kind;
+    uint32_t id, row, log_cursor, log_end;
+    unsigned stage;
+    char line[DRIVER_UART_TX_CAPACITY];
+    report_t report;
+    fault_record_t fault;
+    app_control_start_check_t check;
+} output;
+
+/* Events and first-fault snapshot: bounded writes, no UART dependency. */
+static void event_push(event_kind_t kind, level_t level, uint32_t a, uint32_t b)
 {
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-    /* Do not reset CYCCNT: IMU publication uses the same free-running clock. */
-    initialized = (DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0U;
-    phase = IDLE;
-    return initialized;
+    if (!initialized) return;
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    history.entries[history.next % EVENT_COUNT] = (event_t){history.next, HAL_GetTick(), a, b, kind, level};
+    ++history.next;
+    if (history.count < EVENT_COUNT) ++history.count;
+    else ++history.overwritten;
+    __set_PRIMASK(mask);
 }
 
-static bool start_capture(bool new_imu_only, uint32_t divider)
+static void take_report(report_t *r)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    if (!initialized || phase != IDLE) {
-        __set_PRIMASK(mask);
+    r->ms = HAL_GetTick();
+    r->mode = (uint32_t)app_control_mode; r->faults = app_fault_flags;
+    driver_imu_data_t imu = driver_imu_data;
+    driver_motor_feedback_t motor = driver_motor_feedback[0];
+    r->imu_age_ms = imu.valid ? (uint32_t)(r->ms - imu.timestamp_ms) : UINT32_MAX;
+    r->motor_age = motor.valid ? (uint32_t)(r->ms - motor.timestamp_ms) : UINT32_MAX;
+    r->flags = (imu.valid ? 1U : 0U) | (motor.valid ? 2U : 0U) |
+        ((imu.valid && r->imu_age_ms <= IMU_TIMEOUT_MS) ? 4U : 0U) |
+        ((motor.valid && r->motor_age <= MOTOR_TIMEOUT_MS) ? 8U : 0U) |
+        (motor.enabled ? 16U : 0U) | (motor.fault ? 32U : 0U);
+    r->roll = imu.roll_rad; r->rate = imu.roll_rate_rad_s;
+    r->wheel_rpm = motor.speed_rpm;
+    r->torque = app_control_torque_nm;
+    r->roll_ref = app_balance_current_tuning()->upright_rad;
+    r->foc = driver_motor_protocol_feedback[0];
+    driver_motor_get_diag(&r->can);
+    r->prepared = driver_motor_prepared(); r->stopped = driver_motor_stopped();
+    r->requested = app_control_balance_requested();
+    driver_uart_get_stats(&r->uart);
+    r->log_count = history.count; r->log_overwritten = history.overwritten;
+    __set_PRIMASK(mask);
+}
+
+static void capture_fault(uint32_t source, uint32_t cause)
+{
+    if (!initialized) return;
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    if (!first_fault.valid) {
+        take_report(&first_fault.report);
+        first_fault.tuning = *app_balance_current_tuning();
+        first_fault.source = source;
+        first_fault.cause = cause;
+        /* Publication comes last. Runtime clear never clears this record. */
+        first_fault.valid = true;
+    }
+    __set_PRIMASK(mask);
+}
+
+void app_debug_mode_changed(uint32_t from, uint32_t to)
+{
+    event_push(EV_MODE, LOG_INFO, from, to);
+}
+void app_debug_fault(uint32_t faults)
+{
+    capture_fault(0U, faults);
+    event_push(EV_FAULT, LOG_ERROR, faults, 0U);
+}
+void app_debug_motor_stop(void)
+{
+    capture_fault(1U, (uint32_t)driver_motor_diag.first_stop.reason);
+    event_push(EV_MOTOR_STOP, LOG_ERROR, (uint32_t)driver_motor_diag.first_stop.reason, 0U);
+}
+void app_debug_control_request(app_debug_operation_t op, app_debug_source_t source,
+    uint32_t id, app_control_request_result_t result)
+{
+    event_push(EV_REQUEST, result == APP_REQUEST_OK ? LOG_INFO : LOG_WARN,
+               id, (uint32_t)op | ((uint32_t)source << 8) | ((uint32_t)result << 16));
+}
+
+void app_debug_capture_ready(uint32_t count)
+{
+    event_push(EV_CAPTURE, LOG_INFO, count, 0U);
+}
+
+/* Main-loop output helpers. No formatting runs in interrupt context. */
+static void reply(uint32_t id, const char *format, ...)
+{
+    if (console.head - console.tail == REPLY_COUNT) { ++console.lost; return; }
+    char *dst = console.replies[console.head % REPLY_COUNT];
+    int prefix = snprintf(dst, REPLY_SIZE, "# R id=%lu ", (unsigned long)id);
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(dst + prefix, REPLY_SIZE - (size_t)prefix - 2U, format, args);
+    va_end(args);
+    if (n < 0 || (size_t)n >= REPLY_SIZE - (size_t)prefix - 2U) {
+        snprintf(dst, REPLY_SIZE, "# R id=%lu result=error code=REPLY_TOO_LONG\r\n", (unsigned long)id);
+    } else {
+        memcpy(dst + prefix + n, "\r\n", 3U);
+    }
+    ++console.head;
+}
+
+static void finish_job(void)
+{
+    reply(output.id, "result=end");
+    output.kind = JOB_NONE;
+}
+static bool send_line(int length)
+{
+    return length > 0 && (size_t)length < sizeof(output.line) &&
+        driver_uart_write((const uint8_t *)output.line, (uint16_t)length);
+}
+
+static const char *mode_name(uint32_t mode)
+{
+    switch (mode) {
+    case APP_CONTROL_STOP: return "STOP";
+    case APP_CONTROL_ARMING: return "ARMING";
+    case APP_CONTROL_BALANCE: return "BALANCE";
+    case APP_CONTROL_FAULT: return "FAULT";
+    case APP_CONTROL_PREPARING: return "PREPARING";
+    default: return "UNKNOWN";
+    }
+}
+
+static const char *stop_reason_name(driver_motor_stop_reason_t reason)
+{
+    switch (reason) {
+    case MOTOR_STOP_CAN_ERROR: return "CAN_ERROR";
+    case MOTOR_STOP_SCHEDULER_GAP: return "SCHEDULER_GAP";
+    case MOTOR_STOP_TX_TIMEOUT: return "TX_TIMEOUT";
+    case MOTOR_STOP_FEEDBACK_TIMEOUT: return "FEEDBACK_TIMEOUT";
+    case MOTOR_STOP_ACK_TIMEOUT: return "ACK_TIMEOUT";
+    case MOTOR_STOP_START_TIMEOUT: return "START_TIMEOUT";
+    case MOTOR_STOP_OVERSPEED: return "OVERSPEED";
+    case MOTOR_STOP_TX_REJECTED: return "TX_REJECTED";
+    case MOTOR_STOP_CONFIRM_TIMEOUT: return "STOP_CONFIRM_TIMEOUT";
+    default: return "OTHER";
+    }
+}
+
+static const char *fault_name(uint32_t faults)
+{
+    switch (faults) {
+    case APP_FAULT_IMU_TIMEOUT: return "IMU_TIMEOUT";
+    case APP_FAULT_MOTOR_TIMEOUT: return "MOTOR_TIMEOUT";
+    case APP_FAULT_MOTOR_ERROR: return "MOTOR_ERROR";
+    case APP_FAULT_CONTROL: return "CONTROL";
+    case APP_FAULT_FALL: return "FALL";
+    case APP_FAULT_OVERSPEED: return "OVERSPEED";
+    case APP_FAULT_ARMING_TIMEOUT: return "ARMING_TIMEOUT";
+    default: return "MULTIPLE_OR_UNKNOWN";
+    }
+}
+
+static const char *operation_name(app_debug_operation_t op)
+{
+    static const char *const names[] = {"none", "motor.init", "balance.start", "balance.stop", "fault.clear"};
+    return (unsigned)op < sizeof(names) / sizeof(names[0]) ? names[op] : "unknown";
+}
+
+static const char *request_name(app_control_request_result_t code)
+{
+    static const char *const names[] = {
+        "OK", "NOT_INITIALIZED", "PARAMETER_UPDATE", "RUN_REQUEST_ACTIVE", "WRONG_MODE",
+        "MOTOR_BUSY", "MOTOR_NOT_STOPPED", "MOTOR_NOT_PREPARED", "DRIVER_REJECTED"
+    };
+    return (unsigned)code < sizeof(names) / sizeof(names[0]) ? names[code] : "UNKNOWN";
+}
+
+static int format_report(const report_t *r, unsigned stage)
+{
+    int length;
+    if (stage == 0U) {
+        length = snprintf(output.line, sizeof(output.line),
+            "# S status ms=%lu mode=%s faults=0x%08lX requested=%u prepared=%u stopped=%u flags=0x%02lX imu_age_ms=%lu motor_age_ms=%lu roll_deg=%.6g roll_error_deg=%.6g rate_deg_s=%.6g wheel_rpm=%.6g torque_nm=%.6g\r\n",
+            (unsigned long)r->ms, mode_name(r->mode), (unsigned long)r->faults,
+            r->requested ? 1U : 0U, r->prepared ? 1U : 0U, r->stopped ? 1U : 0U,
+            (unsigned long)r->flags, (unsigned long)r->imu_age_ms, (unsigned long)r->motor_age,
+            (double)r->roll * 57.2957795, (double)(r->roll - r->roll_ref) * 57.2957795,
+            (double)r->rate * 57.2957795, (double)r->wheel_rpm, (double)r->torque);
+    } else if (stage == 1U) {
+        length = snprintf(output.line, sizeof(output.line),
+            "# S foc state=%u status=0x%04X fault_code=%u iq_cmd_ma=%d iq_ma=%d id_ma=%d ilimit_ma=%u tx_seq=%u ack_seq=%u setup_op=%u setup_result=%u init_phase=%u req_op=%u req_seq=%u\r\n",
+            (unsigned)r->can.setup_state, (unsigned)r->foc.status, (unsigned)(r->foc.status >> 8),
+            (int)r->can.last_control_iq_ma, (int)r->foc.iq_ma, (int)r->foc.id_ma, (unsigned)r->foc.ilimit_ma,
+            (unsigned)r->can.last_control_sequence, (unsigned)r->foc.applied_control_sequence, (unsigned)r->foc.setup_operation,
+            (unsigned)r->foc.setup_result, (unsigned)r->foc.init_phase,
+            (unsigned)r->can.request_operation, (unsigned)r->can.request_sequence);
+    } else if (stage == 2U) {
+        length = snprintf(output.line, sizeof(output.line),
+            "# S can tx_control=%lu tx_setup=%lu tx_stop=%lu tx_fail=%lu rx_valid=%lu rx_bad=%lu errors=%lu psr=0x%08lX ecr=0x%08lX pending=0x%08lX hal_error=0x%08lX\r\n",
+            (unsigned long)r->can.tx_control, (unsigned long)r->can.tx_setup,
+            (unsigned long)r->can.tx_stop, (unsigned long)r->can.tx_fail,
+            (unsigned long)r->can.rx_valid, (unsigned long)r->can.rx_bad,
+            (unsigned long)r->can.can_errors, (unsigned long)r->can.protocol_status,
+            (unsigned long)r->can.error_counters, (unsigned long)r->can.tx_pending,
+            (unsigned long)r->can.hal_error);
+    } else if (stage == 3U) {
+        const driver_motor_stop_diag_t *f = &r->can.first_stop;
+        length = snprintf(output.line, sizeof(output.line),
+            "# S motor_stop valid=%lu ms=%lu state=%lu state_age_ms=%lu feedback_age_ms=%lu req_op=%u req_seq=%u goal=%u peer_status=0x%04X peer_op=%u peer_result=%u peer_seq=%u peer_phase=%u peer_limit_ma=%u expected_limit_ma=%u\r\n",
+            (unsigned long)f->valid, (unsigned long)f->timestamp_ms, (unsigned long)f->state,
+            (unsigned long)f->state_age_ms, (unsigned long)f->feedback_age_ms,
+            (unsigned)f->request_operation, (unsigned)f->request_sequence, (unsigned)f->goal,
+            (unsigned)f->peer.status, (unsigned)f->peer.setup_operation,
+            (unsigned)f->peer.setup_result, (unsigned)f->peer.setup_sequence,
+            (unsigned)f->peer.init_phase, (unsigned)f->peer.ilimit_ma, (unsigned)MOTOR_RUN_ILIMIT_MA);
+    } else if (stage == 4U) {
+        const driver_motor_stop_diag_t *f = &r->can.first_stop;
+        length = snprintf(output.line, sizeof(output.line),
+            "# S motor_stop_detail valid=%lu reason=%s peer_rpm=%.1f trip_rpm=%.1f ack_age_ms=%lu tx_seq=%u ack_seq=%u iq_cmd_ma=%d iq_ma=%d\r\n",
+            (unsigned long)f->valid, stop_reason_name(f->reason),
+            (double)f->peer.rpm_x10 * 0.1, (double)WHEEL_TRIP_SPEED_RPM,
+            (unsigned long)f->ack_age_ms, (unsigned)f->tx_sequence,
+            (unsigned)f->peer.applied_control_sequence, (int)f->iq_cmd_ma, (int)f->peer.iq_ma);
+    } else {
+        length = snprintf(output.line, sizeof(output.line),
+            "# S uart rx_running=%u tx_busy=%u errors=%lu rx_dropped=%lu tx_aborts=%lu log_count=%lu log_overwritten=%lu\r\n",
+            r->uart.rx_running ? 1U : 0U, r->uart.tx_busy ? 1U : 0U,
+            (unsigned long)r->uart.uart_errors, (unsigned long)r->uart.rx_dropped_bytes,
+            (unsigned long)r->uart.tx_aborts, (unsigned long)r->log_count,
+            (unsigned long)r->log_overwritten);
+    }
+    return length;
+}
+
+/* Emits at most one line, with explicit gaps when history was overwritten.
+ * Unsigned distances make sequence rollover work with a bounded queue. */
+static bool emit_event(uint32_t *cursor, uint32_t end)
+{
+    if (*cursor == end) return true;
+    event_t event;
+    uint32_t mask = __get_PRIMASK(); __disable_irq();
+    uint32_t oldest = history.next - history.count;
+    uint32_t distance = history.next - *cursor;
+    bool lost = distance > history.count;
+    if (!lost) event = history.entries[*cursor % EVENT_COUNT];
+    __set_PRIMASK(mask);
+    if (lost) {
+        uint32_t gap = oldest - *cursor;
+        uint32_t remaining = end - *cursor;
+        if (gap > remaining) gap = remaining;
+        int length = snprintf(output.line, sizeof(output.line), "# E gap=%lu\r\n", (unsigned long)gap);
+        if (send_line(length)) *cursor += gap;
         return false;
     }
-    count = 0U;
-    tick = 0U;
-    sample_divider = divider;
-    divider_count = 0U;
-    imu_only = new_imu_only;
-    have_tick = have_imu = false;
-    period_min = UINT32_MAX;
-    period_max = work_max = overruns = repeated = skipped = 0U;
-    __DMB();
-    phase = CAPTURING;
-    __set_PRIMASK(mask);
+    if (event.level < history.level) { ++*cursor; return *cursor == end; }
+    static const char *const names[] = {"boot", "mode", "fault", "motor_stop",
+        "request", "uart", "capture_ready", "input_rejected", "tx_abort"};
+    static const char *const levels[] = {"INFO", "WARN", "ERROR"};
+    int length;
+    if (event.kind == EV_MODE) {
+        length = snprintf(output.line, sizeof(output.line), "# E seq=%lu ms=%lu level=%s event=mode from=%s to=%s\r\n",
+            (unsigned long)event.sequence, (unsigned long)event.ms, levels[event.level], mode_name(event.a), mode_name(event.b));
+    } else if (event.kind == EV_MOTOR_STOP) {
+        length = snprintf(output.line, sizeof(output.line), "# E seq=%lu ms=%lu level=ERROR event=motor_stop reason=%s\r\n",
+            (unsigned long)event.sequence, (unsigned long)event.ms, stop_reason_name((driver_motor_stop_reason_t)event.a));
+    } else if (event.kind == EV_FAULT) {
+        length = snprintf(output.line, sizeof(output.line), "# E seq=%lu ms=%lu level=ERROR event=fault cause=0x%lX reason=%s\r\n",
+            (unsigned long)event.sequence, (unsigned long)event.ms, (unsigned long)event.a, fault_name(event.a));
+    } else if (event.kind == EV_REQUEST) {
+        app_debug_operation_t op = (app_debug_operation_t)(event.b & 0xFFU);
+        const char *source = ((event.b >> 8) & 0xFFU) == APP_SOURCE_UI ? "ui" : "console";
+        uint32_t code = event.b >> 16;
+        const char *value = request_name((app_control_request_result_t)code);
+        length = snprintf(output.line, sizeof(output.line), "# E seq=%lu ms=%lu level=%s event=%s id=%lu source=%s operation=%s result=%s\r\n",
+            (unsigned long)event.sequence, (unsigned long)event.ms, levels[event.level], names[event.kind],
+            (unsigned long)event.a, source, operation_name(op), value);
+    } else {
+        length = snprintf(output.line, sizeof(output.line), "# E seq=%lu ms=%lu level=%s event=%s a=%lu b=%lu\r\n",
+            (unsigned long)event.sequence, (unsigned long)event.ms, levels[event.level], names[event.kind],
+            (unsigned long)event.a, (unsigned long)event.b);
+    }
+    if (send_line(length)) ++*cursor;
+    return *cursor == end;
+}
+
+static void export_fault(void)
+{
+    int length;
+    if (output.stage == 0U) {
+        length = snprintf(output.line, sizeof(output.line), "# F valid=%u source=%s cause=0x%lX ms=%lu reason=%s\r\n",
+            output.fault.valid ? 1U : 0U, output.fault.source ? "motor" : "control",
+            (unsigned long)output.fault.cause, (unsigned long)output.fault.report.ms,
+            output.fault.source ? stop_reason_name((driver_motor_stop_reason_t)output.fault.cause) : fault_name(output.fault.cause));
+        if (send_line(length)) { ++output.stage; if (!output.fault.valid) finish_job(); }
+    } else if (output.stage <= 3U) {
+        const app_balance_pid_params_t *p = &output.fault.tuning.loop[output.stage - 1U];
+        length = snprintf(output.line, sizeof(output.line), "# F loop=%u kp=%.9g ki=%.9g kd=%.9g limit=%.9g\r\n",
+            output.stage - 1U, (double)p->kp, (double)p->ki, (double)p->kd, (double)p->output_limit);
+        if (send_line(length)) ++output.stage;
+    } else if (output.stage == 4U) {
+        length = snprintf(output.line, sizeof(output.line), "# F upright_rad=%.9g ref_limit_rad=%.9g\r\n",
+            (double)output.fault.tuning.upright_rad, (double)output.fault.tuning.roll_reference_limit_rad);
+        if (send_line(length)) ++output.stage;
+    } else {
+        length = format_report(&output.fault.report, output.stage - FAULT_META_ROWS);
+        if (send_line(length) && ++output.stage == FAULT_META_ROWS + REPORT_ROWS) finish_job();
+    }
+}
+
+static void export_check(void)
+{
+    uint32_t blocks = output.check.blockers;
+    int length = snprintf(output.line, sizeof(output.line),
+        "# S check ready=%u request=%s blockers=0x%lX mode=%s run_request=%s prepared=%s output_off=%s imu=%s motor_data=%s motor_fault=%s angle=%s speed=%s faults=%s roll_error_deg=%.6g arm_deg=%.6g wheel_rpm=%.6g arm_rpm=%.6g\r\n",
+        blocks == 0U && output.check.request_result == APP_REQUEST_OK ? 1U : 0U,
+        request_name(output.check.request_result), (unsigned long)blocks,
+        blocks & APP_START_MODE ? "FAIL" : "OK", blocks & APP_START_REQUEST ? "FAIL" : "OK",
+        blocks & APP_START_PREPARED ? "FAIL" : "OK", blocks & APP_START_OUTPUT ? "FAIL" : "OK",
+        blocks & APP_START_IMU ? "FAIL" : "OK", blocks & APP_START_FEEDBACK ? "FAIL" : "OK",
+        blocks & APP_START_MOTOR_FAULT ? "FAIL" : "OK", blocks & APP_START_ANGLE ? "FAIL" : "OK",
+        blocks & APP_START_SPEED ? "FAIL" : "OK", blocks & APP_START_FAULT ? "FAIL" : "OK",
+        (double)output.check.roll_error_rad * 57.2957795,
+        (double)BALANCE_ARM_ROLL_RAD * 57.2957795,
+        (double)output.check.wheel_rpm, (double)WHEEL_ARM_SPEED_RPM);
+    if (send_line(length)) finish_job();
+}
+
+/* Console: exact commands, no prefix matching and no dynamic allocation. */
+static void control_reply(app_debug_operation_t op, uint32_t id, app_control_request_result_t result)
+{
+    app_debug_control_request(op, APP_SOURCE_CONSOLE, id, result);
+    if (result == APP_REQUEST_OK) {
+        reply(id, "result=accepted operation=%s", operation_name(op));
+    } else {
+        reply(id, "result=error code=%s operation=%s", request_name(result), operation_name(op));
+    }
+}
+
+typedef enum {
+    CMD_HELP, CMD_INFO, CMD_STATUS, CMD_CHECK, CMD_INIT, CMD_START, CMD_STOP,
+    CMD_FAULT_SHOW, CMD_FAULT_CLEAR, CMD_FAULT_FORGET, CMD_LOG_SHOW, CMD_LOG_CLEAR,
+    CMD_FOLLOW_ON, CMD_FOLLOW_OFF, CMD_LEVEL_INFO, CMD_LEVEL_WARN, CMD_LEVEL_ERROR,
+    CMD_CAPTURE_CONTROL, CMD_CAPTURE_IMU, CMD_CAPTURE_LONG, CMD_CAPTURE_STOP,
+    CMD_CAPTURE_STATUS, CMD_CAPTURE_FETCH, CMD_CAPTURE_CLEAR, CMD_CANCEL
+} command_t;
+static const struct { const char *name; command_t command; } commands[] = {
+    {"help", CMD_HELP}, {"info", CMD_INFO}, {"status", CMD_STATUS}, {"check", CMD_CHECK},
+    {"motor init", CMD_INIT}, {"balance start", CMD_START}, {"balance stop", CMD_STOP},
+    {"fault show", CMD_FAULT_SHOW}, {"fault clear", CMD_FAULT_CLEAR}, {"fault forget", CMD_FAULT_FORGET},
+    {"log show", CMD_LOG_SHOW}, {"log clear", CMD_LOG_CLEAR},
+    {"log follow on", CMD_FOLLOW_ON}, {"log follow off", CMD_FOLLOW_OFF},
+    {"log level info", CMD_LEVEL_INFO}, {"log level warn", CMD_LEVEL_WARN}, {"log level error", CMD_LEVEL_ERROR},
+    {"capture control", CMD_CAPTURE_CONTROL}, {"capture imu", CMD_CAPTURE_IMU}, {"capture long", CMD_CAPTURE_LONG},
+    {"capture stop", CMD_CAPTURE_STOP}, {"capture status", CMD_CAPTURE_STATUS},
+    {"capture fetch", CMD_CAPTURE_FETCH}, {"capture clear", CMD_CAPTURE_CLEAR}, {"output cancel", CMD_CANCEL}
+};
+
+static bool begin_job(job_t next, uint32_t id)
+{
+    if (output.kind != JOB_NONE) { reply(id, "result=error code=OUTPUT_BUSY hint=output_cancel"); return false; }
+    output.kind = next; output.id = id; output.stage = 0U;
+    reply(id, "result=ok");
     return true;
 }
 
-bool app_debug_start(bool new_imu_only)
+static void dispatch(char *input)
 {
-    return start_capture(new_imu_only, 1U);
-}
-
-bool app_debug_start_long(void)
-{
-    return start_capture(false, APP_DEBUG_LONG_DIVIDER);
-}
-
-void app_debug_finish(void)
-{
-    uint32_t mask = __get_PRIMASK();
-    __disable_irq();
-    if (phase == CAPTURING) {
-        __DMB();
-        phase = count != 0U ? READY : IDLE;
+    /* Normalize whitespace in place, preserving token boundaries. */
+    char *out = input;
+    bool space = false;
+    for (char *p = input; *p; ++p) {
+        if (*p == ' ' || *p == '\t') { space = out != input; continue; }
+        if (space) *out++ = ' ';
+        *out++ = *p; space = false;
     }
-    __set_PRIMASK(mask);
-}
-
-void app_debug_cancel(void)
-{
-    uint32_t mask = __get_PRIMASK();
-    __disable_irq();
-    phase = IDLE;
-    __set_PRIMASK(mask);
-    /* An already submitted UART DMA packet may still finish. */
-}
-
-void app_debug_control_begin(void)
-{
-    /* Main-loop commands cannot run between begin/end in TIM7. No snapshots,
-     * timestamps or balance debug writes when idle/ready/exporting. */
-    if (!initialized || phase != CAPTURING) return;
-    uint32_t now = DWT->CYCCNT;
-    pending.tick = ++tick;
-    pending.ms = HAL_GetTick();
-    pending.cycles = now;
-    pending.period = have_tick ? (uint32_t)(now - previous_cycles) : 0U;
-    previous_cycles = now;
-    have_tick = true;
-    /* TIM7 priority 1 cannot be preempted by IMU/CAN publishers. */
-    driver_imu_data_t imu = driver_imu_data;
-    driver_motor_feedback_t motor = driver_motor_feedback[DRIVER_MOTOR_REACTION_WHEEL];
-    pending.imu_seq = imu.sequence;
-    pending.imu_age = imu.valid ? (uint32_t)(now - imu.publish_cycles) : UINT32_MAX;
-    pending.motor_age = motor.valid ? (uint32_t)(pending.ms - motor.timestamp_ms) : UINT32_MAX;
-    pending.roll = imu.roll_rad;
-    pending.rate = imu.roll_rate_rad_s;
-    pending.wheel_rpm = motor.speed_rpm;
-    /* Bits 0/1: validity, 2/3: fresh, 4/5: motor enabled/fault.
-     * Bit 6 means a new IMU frame in this capture; bit 7 controller ran. */
-    pending.flags = (imu.valid ? 1U : 0U) | (motor.valid ? 2U : 0U) |
-        ((imu.valid && (uint32_t)(pending.ms - imu.timestamp_ms) <= IMU_TIMEOUT_MS) ? 4U : 0U) |
-        ((motor.valid && pending.motor_age <= MOTOR_TIMEOUT_MS) ? 8U : 0U) |
-        (motor.enabled ? 16U : 0U) | (motor.fault ? 32U : 0U);
-    app_balance_debug.valid = false;
-    start_cycles = DWT->CYCCNT;
-}
-
-void app_debug_control_end(void)
-{
-    if (!initialized || phase != CAPTURING) return;
-    pending.work = (uint32_t)(DWT->CYCCNT - start_cycles);
-    if (pending.period != 0U) {
-        if (pending.period < period_min) period_min = pending.period;
-        if (pending.period > period_max) period_max = pending.period;
+    *out = '\0';
+    if (!*input) return;
+    uint32_t id = 0U;
+    if (*input == '@') {
+        ++input;
+        if (*input < '0' || *input > '9') { reply(0U, "result=error code=BAD_ID"); return; }
+        while (*input >= '0' && *input <= '9') {
+            uint32_t digit = (uint32_t)(*input++ - '0');
+            if (id > (UINT32_MAX - digit) / 10U) { reply(0U, "result=error code=BAD_ID"); return; }
+            id = id * 10U + digit;
+        }
+        if (*input++ != ' ') { reply(id, "result=error code=BAD_COMMAND"); return; }
     }
-    if (pending.work > work_max) work_max = pending.work;
-    if (pending.work >= (SystemCoreClock / 1000U) * CONTROL_PERIOD_MS) ++overruns;
-    bool new_imu = (pending.flags & 1U) && (!have_imu || pending.imu_seq != last_imu_seq);
-    if (new_imu) {
-        if (have_imu) skipped += (uint32_t)(pending.imu_seq - last_imu_seq) - 1U;
-        last_imu_seq = pending.imu_seq;
-        have_imu = true;
-        pending.flags |= 64U;
-    } else if (pending.flags & 1U) {
-        ++repeated;
-    }
-    if (imu_only && !new_imu) return;
-    /* Timing/IMU counters above still cover every control tick. Long mode
-     * retains instantaneous snapshots, not averages or anti-aliased data. */
-    if (divider_count != 0U) {
-        --divider_count;
+    const size_t n = sizeof(commands) / sizeof(commands[0]);
+    size_t index;
+    for (index = 0U; index < n; ++index) if (strcmp(input, commands[index].name) == 0) break;
+    if (index == n) { reply(id, "result=error code=UNKNOWN_COMMAND hint=help"); return; }
+    command_t cmd = commands[index].command;
+    /* Never execute an ordinary command whose reply cannot be queued. STOP
+     * remains actionable during TX congestion; a loss counter exposes replies
+     * that cannot be retained. No deferred executable command queue exists. */
+    if (console.head - console.tail >= REPLY_COUNT - 1U && cmd != CMD_STOP) {
+        ++console.lost;
+        ++console.rejected;
         return;
     }
-    divider_count = sample_divider - 1U;
-    pending.mode = (uint32_t)app_control_mode;
-    pending.faults = app_fault_flags;
-    pending.torque = app_control_torque_nm;
-    pending.roll_ref = app_balance_debug.roll_ref_rad;
-    pending.rate_ref = app_balance_debug.rate_ref_rad_s;
-    if (app_balance_debug.valid) pending.flags |= 128U;
-    samples[count] = pending;
-    ++count;
-    if (count == APP_DEBUG_SAMPLES) {
-        __DMB();
-        phase = READY;
+    switch (cmd) {
+    case CMD_HELP: (void)begin_job(JOB_HELP, id); break;
+    case CMD_INFO:
+        reply(id, "result=ok protocol=2 app=balance uart=%u period_ms=%u build=\"%s %s\"",
+              APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
+        reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
+              MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
+        break;
+    case CMD_STATUS:
+        if (begin_job(JOB_STATUS, id)) take_report(&output.report);
+        break;
+    case CMD_CHECK:
+        if (begin_job(JOB_CHECK, id)) app_control_check_start(&output.check);
+        break;
+    case CMD_INIT: control_reply(APP_OP_INIT, id, app_control_request_prepare()); break;
+    case CMD_START: control_reply(APP_OP_START, id, app_control_request_balance(true)); break;
+    case CMD_STOP: control_reply(APP_OP_STOP, id, app_control_request_balance(false)); break;
+    case CMD_FAULT_CLEAR: control_reply(APP_OP_CLEAR, id, app_control_clear_fault()); break;
+    case CMD_FAULT_SHOW:
+        if (begin_job(JOB_FAULT, id)) {
+            uint32_t mask = __get_PRIMASK(); __disable_irq();
+            output.fault = first_fault;
+            __set_PRIMASK(mask);
+        }
+        break;
+    case CMD_FAULT_FORGET: {
+        uint32_t mask = __get_PRIMASK(); __disable_irq();
+        bool allowed = app_control_mode == APP_CONTROL_STOP && !app_fault_flags &&
+                       !app_control_balance_requested() && !driver_motor_feedback[0].fault && driver_motor_stopped();
+        if (allowed) first_fault.valid = false;
+        __set_PRIMASK(mask);
+        reply(id, allowed ? "result=ok" : "result=error code=STOP_AND_CLEAR_FIRST");
+        break;
+    }
+    case CMD_LOG_SHOW:
+        if (begin_job(JOB_LOG, id)) {
+            uint32_t mask = __get_PRIMASK(); __disable_irq();
+            output.log_cursor = history.next - history.count; output.log_end = history.next;
+            __set_PRIMASK(mask);
+        }
+        break;
+    case CMD_LOG_CLEAR: {
+        uint32_t mask = __get_PRIMASK(); __disable_irq();
+        history.count = 0U; history.overwritten = 0U; history.follow_cursor = history.next;
+        __set_PRIMASK(mask);
+        reply(id, "result=ok fault_record=retained"); break;
+    }
+    case CMD_FOLLOW_ON:
+        history.following = true;
+        { uint32_t mask = __get_PRIMASK(); __disable_irq(); history.follow_cursor = history.next; __set_PRIMASK(mask); }
+        reply(id, "result=ok follow=on"); break;
+    case CMD_FOLLOW_OFF: history.following = false; reply(id, "result=ok follow=off"); break;
+    case CMD_LEVEL_INFO: case CMD_LEVEL_WARN: case CMD_LEVEL_ERROR:
+        history.level = (level_t)(cmd - CMD_LEVEL_INFO); reply(id, "result=ok"); break;
+    case CMD_CAPTURE_CONTROL: case CMD_CAPTURE_IMU: case CMD_CAPTURE_LONG: {
+        bool ok = output.kind != JOB_CAPTURE && app_capture_start(cmd == CMD_CAPTURE_IMU,
+                                cmd == CMD_CAPTURE_LONG ? APP_DEBUG_LONG_DIVIDER : 1U);
+        reply(id, ok ? "result=ok capture=running" : "result=error code=CAPTURE_BUSY"); break;
+    }
+    case CMD_CAPTURE_STOP:
+        app_capture_stop(); reply(id, "result=ok samples=%lu", (unsigned long)app_capture_status().count); break;
+    case CMD_CAPTURE_STATUS: {
+        app_capture_status_t status = app_capture_status();
+        reply(id, "result=ok state=%s samples=%lu capacity=%u",
+              status.state == APP_CAPTURE_RUNNING ? "running" : status.state == APP_CAPTURE_READY ? "ready" : "empty",
+              (unsigned long)status.count, APP_DEBUG_SAMPLES); break;
+    }
+    case CMD_CAPTURE_FETCH:
+        if (app_capture_status().state != APP_CAPTURE_READY) reply(id, "result=error code=NO_FROZEN_CAPTURE");
+        else if (begin_job(JOB_CAPTURE, id)) output.row = 0U;
+        break;
+    case CMD_CAPTURE_CLEAR:
+        if (output.kind == JOB_CAPTURE) reply(id, "result=error code=OUTPUT_BUSY");
+        else { app_capture_clear(); reply(id, "result=ok"); }
+        break;
+    case CMD_CANCEL:
+        if (output.kind != JOB_NONE) reply(output.id, "result=cancelled");
+        output.kind = JOB_NONE; reply(id, "result=ok"); break;
     }
 }
 
-static bool send_line(int length)
+static bool input_transport_changed(const driver_uart_stats_t *uart)
 {
-    return length > 0 && (size_t)length < sizeof(line) &&
-        driver_uart_write((const uint8_t *)line, (uint16_t)length);
+    return uart->uart_errors != console.previous_uart.uart_errors ||
+           uart->rx_dropped_bytes != console.previous_uart.rx_dropped_bytes;
+}
+
+static void input_corrupt(const driver_uart_stats_t *uart)
+{
+    if (uart->tx_aborts != console.previous_uart.tx_aborts) {
+        event_push(EV_TX_ABORT, LOG_WARN, uart->tx_aborts, 0U);
+        console.tx_resync = true;
+    }
+    console.length = 0U; console.discard = true;
+    driver_uart_discard_rx();
+    event_push(EV_UART, LOG_WARN, uart->uart_errors, uart->rx_dropped_bytes);
+    reply(0U, "result=error code=RX_LOSS send=newline_then_command");
+    console.previous_uart = *uart;
+}
+
+static void process_input(void)
+{
+    uint32_t now = HAL_GetTick();
+    driver_uart_stats_t uart;
+    driver_uart_get_stats(&uart);
+    if (input_transport_changed(&uart)) { input_corrupt(&uart); return; }
+    if (uart.tx_aborts != console.previous_uart.tx_aborts) {
+        event_push(EV_TX_ABORT, LOG_WARN, uart.tx_aborts, 0U);
+        console.tx_resync = true;
+    }
+    console.previous_uart = uart;
+    if (!uart.rx_running && (uint32_t)(now - console.recovery_ms) >= 1000U) {
+        console.recovery_ms = now;
+        (void)driver_uart_init();
+    }
+    if (console.length && (uint32_t)(now - console.input_ms) >= INPUT_TIMEOUT_MS) {
+        console.length = 0U; console.discard = true;
+        reply(0U, "result=error code=LINE_TIMEOUT");
+    }
+    uint8_t bytes[64];
+    uint16_t n = driver_uart_read(bytes, sizeof(bytes));
+    driver_uart_get_stats(&uart);
+    if (input_transport_changed(&uart)) { input_corrupt(&uart); return; }
+    for (uint16_t i = 0U; i < n; ++i) {
+        uint8_t ch = bytes[i];
+        if (ch == '\r' || ch == '\n') {
+            if (console.discard) { console.discard = false; console.length = 0U; continue; }
+            console.input[console.length] = '\0';
+            /* A reception error during parsing must not turn a truncated
+             * physical command into an executable command. */
+            driver_uart_get_stats(&uart);
+            if (input_transport_changed(&uart)) { input_corrupt(&uart); return; }
+            dispatch(console.input); console.length = 0U;
+        } else if (!console.discard) {
+            if ((ch < 32U && ch != '\t') || ch > 126U || console.length == COMMAND_SIZE - 1U) {
+                console.discard = true; console.length = 0U;
+                reply(0U, "result=error code=INVALID_LINE");
+            } else {
+                console.input[console.length++] = (char)ch; console.input_ms = now;
+            }
+        }
+    }
+}
+
+/* Public lifecycle: initialize once, then drain bounded work each loop. */
+bool app_debug_init(void)
+{
+    initialized = true;
+    output.kind = JOB_NONE;
+    console.rejected = console.rejection_ms = 0U;
+    console.head = console.tail = console.lost = 0U;
+    history.next = history.count = history.overwritten = 0U;
+    history.following = false; history.level = LOG_INFO;
+    console.length = 0U; console.discard = false;
+    console.tx_resync = false;
+    first_fault = (fault_record_t){0};
+    driver_uart_get_stats(&console.previous_uart);
+    console.recovery_ms = HAL_GetTick();
+    event_push(EV_BOOT, LOG_INFO, APP_DEBUG_UART, CONTROL_PERIOD_MS);
+    return initialized;
 }
 
 void app_debug_process(void)
 {
-    uint8_t commands[16];
-    uint16_t n = driver_uart_read(commands, sizeof(commands));
-    for (uint16_t i = 0U; i < n; ++i) {
-        switch (commands[i]) {
-        case 'i': (void)app_debug_start(true); break;
-        case 'c': (void)app_debug_start(false); break;
-        case 'l': (void)app_debug_start_long(); break;
-        case 's': app_debug_finish(); break;
-        case 'x': app_debug_cancel(); break;
-        default: break;
-        }
+    if (!initialized) return;
+    process_input();
+    /* Summarize input floods at most once a second, preserving event history. */
+    uint32_t now = HAL_GetTick();
+    if (console.rejected && (uint32_t)(now - console.rejection_ms) >= 1000U) {
+        event_push(EV_INPUT, LOG_WARN, console.rejected, 0U);
+        console.rejected = 0U; console.rejection_ms = now;
     }
-    if (phase == READY) {
-        __DMB();
-        exported = 0U;
-        header_stage = 0U;
-        phase = EXPORTING;
-    }
-    if (phase != EXPORTING) return;
     driver_uart_stats_t uart;
     driver_uart_get_stats(&uart);
     if (uart.tx_busy) return;
-    if (header_stage == 0U) {
-        int length = snprintf(line, sizeof(line),
-            "# debug_v1 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu\r\n",
-            (unsigned long)SystemCoreClock, (unsigned long)count, imu_only ? 1U : 0U,
-            (unsigned long)sample_divider, (unsigned long)CONTROL_PERIOD_MS,
-            (unsigned long)(period_min == UINT32_MAX ? 0U : period_min),
-            (unsigned long)period_max, (unsigned long)work_max, (unsigned long)overruns,
-            (unsigned long)repeated, (unsigned long)skipped,
-            (unsigned long)uart.uart_errors, (unsigned long)uart.tx_aborts,
-            (unsigned long)uart.rx_dropped_bytes);
-        if (send_line(length)) ++header_stage;
+    if (console.tx_resync) {
+        if (driver_uart_puts("\r\n")) console.tx_resync = false;
         return;
     }
-    if (header_stage == 1U) {
-        if (driver_uart_puts("tick,ms,cycles,period_cycles,work_cycles,imu_seq,imu_age_cycles,motor_age_ms,mode,faults,flags,roll_rad,rate_rad_s,wheel_rpm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s\r\n")) ++header_stage;
+    if (console.tail != console.head) {
+        if (driver_uart_puts(console.replies[console.tail % REPLY_COUNT])) ++console.tail;
         return;
     }
-    if (exported < count) {
-        const debug_sample_t *s = &samples[exported];
-        int length = snprintf(line, sizeof(line),
-            "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g\r\n",
-            (unsigned long)s->tick, (unsigned long)s->ms, (unsigned long)s->cycles,
-            (unsigned long)s->period, (unsigned long)s->work, (unsigned long)s->imu_seq,
-            (unsigned long)s->imu_age, (unsigned long)s->motor_age,
-            (unsigned long)s->mode, (unsigned long)s->faults, (unsigned long)s->flags,
-            (double)s->roll, (double)s->rate, (double)s->wheel_rpm, (double)s->torque,
-            (double)s->roll_ref, (double)s->rate_ref);
-        if (send_line(length)) ++exported;
-    } else if (driver_uart_puts("# end\r\n")) {
-        phase = IDLE;
+    if (console.lost) {
+        int length = snprintf(output.line, sizeof(output.line), "# R id=0 result=error code=TX_BACKLOG dropped=%lu\r\n", (unsigned long)console.lost);
+        if (send_line(length)) console.lost = 0U;
+        return;
+    }
+    switch (output.kind) {
+    case JOB_HELP:
+        if (output.stage < sizeof(commands) / sizeof(commands[0])) {
+            int length = snprintf(output.line, sizeof(output.line), "# H %s\r\n", commands[output.stage].name);
+            if (send_line(length)) ++output.stage;
+        } else finish_job();
+        break;
+    case JOB_STATUS:
+        if (send_line(format_report(&output.report, output.stage)) && ++output.stage == REPORT_ROWS) finish_job();
+        break;
+    case JOB_FAULT: export_fault(); break;
+    case JOB_CHECK: export_check(); break;
+    case JOB_CAPTURE: {
+        int length = app_capture_format_row(output.row, output.line, sizeof(output.line));
+        if (length == 0) finish_job();
+        else if (send_line(length)) ++output.row;
+        break;
+    }
+    case JOB_LOG:
+        if (emit_event(&output.log_cursor, output.log_end)) finish_job();
+        break;
+    default:
+        if (history.following) {
+            uint32_t mask = __get_PRIMASK(); __disable_irq(); uint32_t end = history.next; __set_PRIMASK(mask);
+            (void)emit_event(&history.follow_cursor, end);
+        }
+        break;
     }
 }

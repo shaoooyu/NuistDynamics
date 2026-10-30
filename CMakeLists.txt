@@ -53,6 +53,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/pid.c
     User/app_task.c
     User/app_debug.c
+    User/app_capture.c
     User/app_foc_test.c
     User/driver_uart.c
     User/hal_callbacks.c

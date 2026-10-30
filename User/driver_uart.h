@@ -38,6 +38,8 @@ bool driver_uart_puts(const char *text);
 bool driver_uart_printf(const char *format, ...);
 /* Nonblocking raw-byte read: no framing or trailing NUL. */
 uint16_t driver_uart_read(uint8_t *data, uint16_t capacity);
+/* Main-loop parser recovery after lost/corrupted input; drops buffered bytes. */
+void driver_uart_discard_rx(void);
 /* Diagnostic values sampled individually, not an atomic snapshot. */
 void driver_uart_get_stats(driver_uart_stats_t *stats);
 

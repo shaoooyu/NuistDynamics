@@ -1,5 +1,6 @@
 ﻿#include "driver_motor.h"
 #include "config.h"
+#include "app_debug.h"
 #include "fdcan.h"
 #include "foc_can_feedback.h"
 #include "main.h"
@@ -91,6 +92,7 @@ static void capture_first_stop(uint32_t now, driver_motor_stop_reason_t reason) 
         .request_operation = driver_motor_diag.request_operation,
         .goal = goal, .peer = peer
     };
+    app_debug_motor_stop();
 }
 static void begin_stop(bool emergency, uint32_t now) {
     if (emergency) capture_first_stop(now, MOTOR_STOP_OTHER);

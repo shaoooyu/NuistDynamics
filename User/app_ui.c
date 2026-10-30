@@ -1,6 +1,7 @@
 #include "app_ui.h"
 
 #include "app_control.h"
+#include "app_debug.h"
 #include "app_fault.h"
 #include "app_storage.h"
 #include "config.h"
@@ -20,6 +21,7 @@
 #define UI_TOP 8U
 #define UI_COLS 18U
 #define UI_RETRY_MS 100U
+#define UI_FAULT_PAGE_ROWS 5U
 #define DEG_PER_RAD 57.2957795131f
 /* One alignment grid across all pages; color carries focus and health only. */
 #define UI_MUTED       0xA535U
@@ -48,11 +50,16 @@ typedef struct {
     driver_imu_data_t imu;
     driver_motor_feedback_t motor[DRIVER_MOTOR_COUNT];
     driver_comm_command_t command;
+    bool motor_stop_valid;
+    driver_motor_stop_reason_t motor_stop_reason;
+    uint16_t motor_stop_status;
     uint32_t now;
 } ui_snapshot_t;
 
 static ui_page_t page;
 static unsigned int selection;
+static unsigned int fault_page;
+static unsigned int fault_pages;
 static unsigned int loop_index;
 static unsigned int field_index;
 static unsigned int step_index;
@@ -120,6 +127,19 @@ static const ui_list_item_t tune_items[] = {
 
 static const char *const calibration_items[] = {"Upright trim", "Roll ref max"};
 
+static const struct {
+    uint32_t mask;
+    const char *text;
+} fault_labels[] = {
+    {APP_FAULT_IMU_TIMEOUT, "IMU TIMEOUT"},
+    {APP_FAULT_MOTOR_TIMEOUT, "MOTOR TIMEOUT"},
+    {APP_FAULT_MOTOR_ERROR, "MOTOR ERROR"},
+    {APP_FAULT_CONTROL, "CONTROL OUTPUT"},
+    {APP_FAULT_FALL, "FALL / ARM ANGLE"},
+    {APP_FAULT_OVERSPEED, "WHEEL OVERSPEED"},
+    {APP_FAULT_ARMING_TIMEOUT, "ARMING TIMEOUT"}
+};
+
 static void capture_snapshot(void)
 {
     /* Only copy data while interrupts are masked. Sample time after copying
@@ -134,6 +154,10 @@ static void capture_snapshot(void)
         snapshot.motor[i] = driver_motor_feedback[i];
     }
     snapshot.command = driver_comm_command;
+    /* Copy only the frozen fields used on screen, not the full CAN report. */
+    snapshot.motor_stop_valid = driver_motor_diag.first_stop.valid != 0U;
+    snapshot.motor_stop_reason = driver_motor_diag.first_stop.reason;
+    snapshot.motor_stop_status = driver_motor_diag.first_stop.peer.status;
     snapshot.now = HAL_GetTick();
     __set_PRIMASK(irq_state);
 }
@@ -158,6 +182,43 @@ static const char *mode_name(void)
     case APP_CONTROL_PREPARING: return "FOC INIT";
     default: return "UNKNOWN";
     }
+}
+
+static bool has_fault(void)
+{
+    return snapshot.faults != 0U || snapshot.mode == APP_CONTROL_FAULT ||
+           snapshot.motor[DRIVER_MOTOR_REACTION_WHEEL].fault;
+}
+
+/* Screen labels fit one 18-character row; meanings match the UART reasons. */
+static const char *motor_stop_text(void)
+{
+    switch (snapshot.motor_stop_reason) {
+    case MOTOR_STOP_CAN_ERROR: return "CAN ERROR";
+    case MOTOR_STOP_SCHEDULER_GAP: return "CONTROL TICK GAP";
+    case MOTOR_STOP_TX_TIMEOUT: return "CAN TX TIMEOUT";
+    case MOTOR_STOP_FEEDBACK_TIMEOUT: return "M1 FEEDBACK LOST";
+    case MOTOR_STOP_ACK_TIMEOUT: return "M1 ACK TIMEOUT";
+    case MOTOR_STOP_START_TIMEOUT: return "M1 START TIMEOUT";
+    case MOTOR_STOP_OVERSPEED: return "WHEEL OVERSPEED";
+    case MOTOR_STOP_TX_REJECTED: return "CAN TX REJECTED";
+    case MOTOR_STOP_CONFIRM_TIMEOUT: return "M1 STOP TIMEOUT";
+    default: return "M1 STOP / OTHER";
+    }
+}
+
+static const char *fault_summary(void)
+{
+    for (unsigned int i = 0U; i < sizeof(fault_labels) / sizeof(fault_labels[0]); ++i) {
+        if (!(snapshot.faults & fault_labels[i].mask)) continue;
+        if ((fault_labels[i].mask == APP_FAULT_MOTOR_ERROR ||
+             fault_labels[i].mask == APP_FAULT_MOTOR_TIMEOUT) && snapshot.motor_stop_valid)
+            return motor_stop_text();
+        return fault_labels[i].text;
+    }
+    if (snapshot.motor[DRIVER_MOTOR_REACTION_WHEEL].fault)
+        return snapshot.motor_stop_valid ? motor_stop_text() : "MOTOR ERROR";
+    return "UNKNOWN FAULT";
 }
 
 /* Fields own pixel bounds and alignment, independently of DMA strip size. */
@@ -271,9 +332,9 @@ static void header(void)
     if (page == PAGE_HOME) {
         /* Report the actual controller state, using the same text treatment
          * as the rounded panels below. */
-        bool balancing = snapshot.mode == APP_CONTROL_BALANCE;
         field(0U, 1U, 144U, 84U, UI_TEXT, TFT_UI_CENTER,
-              balancing ? "BALANCE" : "OFF");
+              has_fault() ? "FAULT" : snapshot.mode == APP_CONTROL_STOP ? "OFF" :
+              snapshot.mode == APP_CONTROL_PREPARING ? "INIT" : mode_name());
         wanted[0].spans[1].bold = true;
         /* Both labels use the 12px bold font; BALANCE fits the 84px field. */
         wanted[0].spans[1].compact = false;
@@ -315,6 +376,8 @@ static void item(unsigned int index, unsigned int item_index, const char *text)
 static void go(ui_page_t next, unsigned int selected)
 {
     page = next;
+    fault_page = 0U;
+    fault_pages = 1U;
     balance_start_armed = false;
     editing = false;
     selection = next == PAGE_MENU ? ROOT_PARAMS : selected;
@@ -418,6 +481,30 @@ static void handle_edit_key(driver_key_t key)
     }
 }
 
+/* Request metadata belongs to the UI, not the control state machine. */
+static app_control_request_result_t log_request(app_debug_operation_t op,
+                                               app_control_request_result_t result)
+{
+    app_debug_control_request(op, APP_SOURCE_UI, 0U, result);
+    switch (result) {
+    case APP_REQUEST_OK:
+        if (op == APP_OP_CLEAR) notice = "CLEAR REQUESTED";
+        break;
+    case APP_REQUEST_NOT_INITIALIZED: notice = "CONTROL NOT READY"; break;
+    case APP_REQUEST_PARAMETER_UPDATE: notice = "PARAM UPDATE BUSY"; break;
+    case APP_REQUEST_RUN_ACTIVE: notice = "STOP BALANCE FIRST"; break;
+    case APP_REQUEST_WRONG_MODE: notice = "CHECK CONTROL MODE"; break;
+    case APP_REQUEST_MOTOR_BUSY: notice = "MOTOR BUSY"; break;
+    case APP_REQUEST_NOT_STOPPED: notice = "MOTOR NOT STOPPED"; break;
+    case APP_REQUEST_NOT_PREPARED: notice = "RUN FOC INIT FIRST"; break;
+    case APP_REQUEST_DRIVER_REJECTED:
+        notice = op == APP_OP_CLEAR ? "CLEAR REJECTED" : "MOTOR REJECTED";
+        break;
+    default: notice = "REQUEST FAILED"; break;
+    }
+    return result;
+}
+
 static void handle_home_key(driver_key_t key)
 {
     if (key == DRIVER_KEY_CENTER) {
@@ -425,13 +512,13 @@ static void handle_home_key(driver_key_t key)
          * Stop/reset consumes this press; holding it cannot start again. */
         balance_start_armed = false;
         if (app_control_mode == APP_CONTROL_FAULT) {
-            (void)app_control_request_balance(false);
-            (void)app_control_clear_fault();
+            (void)log_request(APP_OP_STOP, app_control_request_balance(false));
+            (void)log_request(APP_OP_CLEAR, app_control_clear_fault());
         } else if (app_control_balance_requested() ||
                    app_control_mode == APP_CONTROL_BALANCE ||
                    app_control_mode == APP_CONTROL_ARMING ||
                    app_control_mode == APP_CONTROL_PREPARING) {
-            (void)app_control_request_balance(false);
+            (void)log_request(APP_OP_STOP, app_control_request_balance(false));
         } else if (app_control_mode == APP_CONTROL_STOP) {
             balance_start_armed = true;
         }
@@ -440,7 +527,7 @@ static void handle_home_key(driver_key_t key)
         balance_start_armed = false;
         if (start && app_control_mode == APP_CONTROL_STOP &&
             !app_control_balance_requested()) {
-            if (app_control_request_balance(true) != APP_REQUEST_OK) notice = "START NOT READY";
+            (void)log_request(APP_OP_START, app_control_request_balance(true));
         }
     } else if (key == DRIVER_KEY_LEFT) {
         go(PAGE_MENU, ROOT_PARAMS);
@@ -455,6 +542,10 @@ static void handle_diag_key(driver_key_t key)
         go(PAGE_MENU, ROOT_PARAMS);
     } else if (key == DRIVER_KEY_RIGHT) {
         go(PAGE_HOME, 0U);
+    } else if (key == DRIVER_KEY_UP) {
+        fault_page = (fault_page + fault_pages - 1U) % fault_pages;
+    } else if (key == DRIVER_KEY_DOWN) {
+        fault_page = (fault_page + 1U) % fault_pages;
     }
 }
 
@@ -545,8 +636,7 @@ static void activate_selection(void)
             go(PAGE_PROFILES, 0U);
             break;
         case ROOT_FOC_PREPARE:
-            if (app_control_request_prepare() == APP_REQUEST_OK) go(PAGE_HOME, 0U);
-            else notice = "FOC NOT STOPPED";
+            if (log_request(APP_OP_INIT, app_control_request_prepare()) == APP_REQUEST_OK) go(PAGE_HOME, 0U);
             break;
         }
         break;
@@ -660,6 +750,13 @@ static void home_page(void)
     wanted[17U].spans[0].bold = true;
     wanted[17U].spans[1].bold = true;
     footer("", "L:M R:D");
+    if (has_fault()) {
+        row(16U, UI_WARNING, "%s", fault_summary());
+        wanted[16U].bg = UI_STATE_FAULT;
+        wanted[16U].spans[0].bold = true;
+        footer("OK CLEAR", "R:DETAIL");
+    }
+    if (notice != NULL) row(18U, TFT_YELLOW, "%s", notice);
 }
 
 static void age_row(unsigned int index, const char *label, bool valid,
@@ -677,6 +774,43 @@ static void age_row(unsigned int index, const char *label, bool valid,
           TFT_UI_RIGHT, link_state(valid, timestamp, timeout));
 }
 
+/* Keep fault rows out of the navigation footer. UP/DOWN pages through all
+ * flags and the driver's frozen first-stop record, even if feedback is stale. */
+static void diag_faults(void)
+{
+    const char *lines[sizeof(fault_labels) / sizeof(fault_labels[0]) + 5U];
+    char unknown[UI_COLS + 1U], code[UI_COLS + 1U], status[UI_COLS + 1U];
+    unsigned int count = 0U;
+    uint32_t known = 0U;
+    for (unsigned int i = 0U; i < sizeof(fault_labels) / sizeof(fault_labels[0]); ++i) {
+        known |= fault_labels[i].mask;
+        if (snapshot.faults & fault_labels[i].mask) lines[count++] = fault_labels[i].text;
+    }
+    if (snapshot.faults & ~known) {
+        (void)snprintf(unknown, sizeof(unknown), "UNKNOWN 0x%08lX",
+                       (unsigned long)(snapshot.faults & ~known));
+        lines[count++] = unknown;
+    }
+    if (count == 0U && has_fault()) lines[count++] = fault_summary();
+    if (snapshot.motor_stop_valid) {
+        lines[count++] = "M1 FIRST STOP";
+        lines[count++] = motor_stop_text();
+        (void)snprintf(code, sizeof(code), "FOC CODE %u", (unsigned)(snapshot.motor_stop_status >> 8));
+        (void)snprintf(status, sizeof(status), "FOC STATUS 0x%04X", (unsigned)snapshot.motor_stop_status);
+        lines[count++] = code;
+        lines[count++] = status;
+    }
+    fault_pages = count == 0U ? 1U : (count + UI_FAULT_PAGE_ROWS - 1U) / UI_FAULT_PAGE_ROWS;
+    if (fault_page >= fault_pages) fault_page = 0U;
+    section(12U, "FAULTS", has_fault() ? "ACTIVE" : snapshot.motor_stop_valid ? "RECORD" : "CLEAR");
+    if (fault_pages > 1U) row(11U, UI_MUTED, "U/D faults %u/%u", fault_page + 1U, fault_pages);
+    if (count == 0U) row(13U, UI_GOOD, "No active faults");
+    for (unsigned int i = 0U; i < UI_FAULT_PAGE_ROWS; ++i) {
+        unsigned int entry = fault_page * UI_FAULT_PAGE_ROWS + i;
+        if (entry < count) row(13U + i, UI_WARNING, "%s", lines[entry]);
+    }
+}
+
 static void diag_page(void)
 {
     section(2U, "LINKS", "AGE ms");
@@ -689,24 +823,15 @@ static void diag_page(void)
         bool valid = fresh(snapshot.motor[i].valid, snapshot.motor[i].timestamp_ms, MOTOR_TIMEOUT_MS);
         field(8U + i, 0U, 12U, 84U, UI_MUTED, TFT_UI_LEFT, i == 0U ? "M1" : "M2");
         field(8U + i, 1U, 96U, 132U,
-              valid && snapshot.motor[i].fault ? TFT_RED : UI_TEXT, TFT_UI_RIGHT,
-              !valid ? "NO DATA" : snapshot.motor[i].fault ? "FAULT" :
+              snapshot.motor[i].fault ? TFT_RED : UI_TEXT, TFT_UI_RIGHT,
+              snapshot.motor[i].fault ? "FAULT" : !valid ? "NO DATA" :
               snapshot.motor[i].enabled ? "ENABLED" : "DISABLED");
     }
     bool host_ok = fresh(snapshot.command.valid, snapshot.command.timestamp_ms, COMMAND_TIMEOUT_MS);
     field(10U, 0U, 12U, 96U, UI_MUTED, TFT_UI_LEFT, "HOST RUN");
     field(10U, 1U, 132U, 96U, UI_TEXT, TFT_UI_RIGHT,
           !host_ok ? "--" : snapshot.command.run ? "ON" : "OFF");
-    static const char *const faults[] = {
-        "IMU TIMEOUT", "MOTOR TIMEOUT", "MOTOR ERROR", "CONTROL OUTPUT",
-        "FALL / ARM ANGLE", "WHEEL OVERSPEED", "ARMING TIMEOUT"
-    };
-    section(12U, "FAULTS", snapshot.faults ? "ACTIVE" : "CLEAR");
-    unsigned int fault_row = 13U;
-    if (snapshot.faults == 0U) row(fault_row++, UI_GOOD, "No active faults");
-    for (unsigned int i = 0; i < sizeof(faults) / sizeof(faults[0]) && fault_row < UI_ROWS; ++i) {
-        if ((snapshot.faults & (1UL << i)) != 0U) row(fault_row++, TFT_RED, "%s", faults[i]);
-    }
+    diag_faults();
     footer("< MENU", "HOME >");
 }
 
@@ -827,9 +952,10 @@ static void menu_page(void)
     }
     if (editing) edit_change();
     if (notice != NULL) {
-        row(18U, TFT_YELLOW, " %s", notice);
-    } else if (snapshot.faults != 0U) {
-        row(18U, TFT_RED, " FAULT: 0x%02lX", (unsigned long)snapshot.faults);
+        row(18U, TFT_YELLOW, "%s", notice);
+    } else if (has_fault()) {
+        row(18U, UI_WARNING, "%s", fault_summary());
+        wanted[18U].bg = UI_STATE_FAULT;
     } else {
         navigation_footer();
     }
@@ -854,13 +980,15 @@ static void home_layout(void)
     panel(0U, 0U, false, false);
     wanted[0].surface_x = 140U;
     wanted[0].surface_width = 92U;
-    wanted[0].surface_color = snapshot.mode == APP_CONTROL_BALANCE
-        ? UI_STATE_ON : UI_STATE_OFF;
+    wanted[0].surface_color = has_fault() ? UI_STATE_FAULT :
+        snapshot.mode == APP_CONTROL_BALANCE ? UI_STATE_ON :
+        (snapshot.mode == APP_CONTROL_ARMING || snapshot.mode == APP_CONTROL_PREPARING)
+        ? UI_STATE_WAIT : UI_STATE_OFF;
     panel(2U, 3U, false, false);
     panel(5U, 6U, false, false);
     panel(9U, 11U, true, false);
     panel(13U, 15U, true, false);
-    /* Row 16 is a full 16px gap between host values and state panels. */
+    /* Row 16 is reserved for the fault banner; otherwise it remains a gap. */
     panel(17U, 17U, true, false);
     wanted[17].surface_color = snapshot.balance_requested ? UI_STATE_ON : UI_STATE_OFF;
     wanted[17].surface_split_color = true;
@@ -883,7 +1011,7 @@ static void diagnostics_layout(void)
 {
     panel(3U, 6U, false, false);
     panel(8U, 10U, false, false);
-    panel(13U, snapshot.faults == 0U ? 14U : 17U, false, false);
+    panel(13U, 17U, false, false);
 }
 
 static void finish_layout(void)

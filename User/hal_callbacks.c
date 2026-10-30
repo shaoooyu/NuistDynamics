@@ -1,5 +1,5 @@
 #include "app_control.h"
-#include "app_debug.h"
+#include "app_capture.h"
 #include "app_foc_test.h"
 #include "config.h"
 #include "driver_motor.h"
@@ -66,10 +66,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *tim)
 #if APP_FOC_CURRENT_TEST
         app_foc_test_tick();
 #else
-        app_debug_control_begin();
+        app_capture_control_begin();
         app_control_tick();
         driver_motor_tick();
-        app_debug_control_end();
+        app_capture_control_end();
 #endif
     }
 }

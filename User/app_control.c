@@ -1,6 +1,7 @@
 #include "app_control.h"
 #include "app_balance.h"
 #include "app_fault.h"
+#include "app_debug.h"
 #include "config.h"
 #include "driver_comm.h"
 #include "driver_imu.h"
@@ -74,6 +75,7 @@ static void update_rear_outputs(uint32_t now_ms)
 static void change_mode(app_control_mode_t mode)
 {
     if (app_control_mode != mode) {
+        app_debug_mode_changed((uint32_t)app_control_mode, (uint32_t)mode);
         app_control_mode = mode;
         app_balance_reset();
     }
@@ -81,6 +83,7 @@ static void change_mode(app_control_mode_t mode)
 
 static void enter_fault(uint32_t fault)
 {
+    app_debug_fault(fault);
     app_fault_raise(fault);
     change_mode(APP_CONTROL_FAULT);
     (void)request_balance_stop();

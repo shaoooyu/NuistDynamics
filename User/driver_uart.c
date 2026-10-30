@@ -71,6 +71,14 @@ uint16_t driver_uart_read(uint8_t *data, uint16_t capacity)
     return (uint16_t)count;
 }
 
+void driver_uart_discard_rx(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    debug.rx_tail = debug.rx_head;
+    __set_PRIMASK(mask);
+}
+
 bool driver_uart_write(const uint8_t *data, uint16_t size)
 {
     if (size == 0U) {
