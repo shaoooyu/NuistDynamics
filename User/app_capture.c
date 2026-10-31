@@ -9,6 +9,8 @@
 #include "driver_uart.h"
 #include "main.h"
 #include <stdio.h>
+#include <float.h>
+#include <string.h>
 
 _Static_assert(APP_DEBUG_SAMPLES > 0U, "Capture must have storage");
 _Static_assert(APP_DEBUG_LONG_DIVIDER > 0U, "Capture divider must be positive");
@@ -269,6 +271,53 @@ void app_capture_control_end(void)
     if (span >= (SystemCoreClock / 1000U) * CONTROL_PERIOD_MS) ++perf.stats.overruns;
 }
 
+_Static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 &&
+               FLT_MAX_EXP == 128, "Binary protocol requires IEEE 754 binary32");
+
+static void binary_u16(uint8_t *dst, uint16_t value)
+{
+    dst[0] = (uint8_t)value; dst[1] = (uint8_t)(value >> 8);
+}
+static void binary_u32(uint8_t *dst, uint32_t value)
+{
+    for (unsigned i = 0; i < 4U; ++i) dst[i] = (uint8_t)(value >> (8U * i));
+}
+static void binary_f32(uint8_t *dst, float value)
+{
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    binary_u32(dst, bits);
+}
+static uint32_t binary_crc32(const uint8_t *data, size_t size)
+{
+    /* CRC-32/ISO-HDLC, compatible with Python zlib.crc32. Nibble table
+     * avoids 768 bit-at-a-time iterations per frame with only 64 B of ROM. */
+    static const uint32_t table[16] = {
+        0x00000000U, 0x1DB71064U, 0x3B6E20C8U, 0x26D930ACU,
+        0x76DC4190U, 0x6B6B51F4U, 0x4DB26158U, 0x5005713CU,
+        0xEDB88320U, 0xF00F9344U, 0xD6D6A3E8U, 0xCB61B38CU,
+        0x9B64C2B0U, 0x86D3D2D4U, 0xA00AE278U, 0xBDBDF21CU
+    };
+    uint32_t crc = UINT32_MAX;
+    while (size--) {
+        crc ^= *data++;
+        crc = (crc >> 4) ^ table[crc & 15U];
+        crc = (crc >> 4) ^ table[crc & 15U];
+    }
+    return crc ^ UINT32_MAX;
+}
+void app_capture_binary_frame(uint8_t frame[APP_CAPTURE_BINARY_FRAME_SIZE], uint8_t type,
+                              uint32_t sequence, const uint8_t *payload, uint16_t size)
+{
+    memset(frame, 0, APP_CAPTURE_BINARY_FRAME_SIZE);
+    memcpy(frame, "NDB1", 4U);
+    frame[4] = 1U; frame[5] = type;
+    binary_u16(frame + 6U, size);
+    binary_u32(frame + 8U, sequence);
+    if (size) memcpy(frame + 12U, payload, size);
+    binary_u32(frame + 96U, binary_crc32(frame, 96U));
+}
+
 static int format_sample(const debug_sample_t *s, char *line, size_t capacity)
 {
     return snprintf(line, capacity,
@@ -295,6 +344,48 @@ int app_capture_stream_peek(char *line, size_t capacity)
     debug_sample_t sample = capture.samples[capture.read_index];
     __set_PRIMASK(mask);
     return format_sample(&sample, line, capacity);
+}
+
+void app_capture_stream_begin_binary(uint8_t payload[24], uint32_t id)
+{
+    const uint32_t words[] = {id, SystemCoreClock, capture.sample_divider,
+        CONTROL_PERIOD_MS, 4U, 1U};
+    for (unsigned i = 0; i < 6U; ++i) binary_u32(payload + 4U * i, words[i]);
+}
+
+bool app_capture_stream_peek_binary(uint8_t payload[84])
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    if ((capture.phase != APP_CAPTURE_STREAMING && capture.phase != APP_CAPTURE_DRAINING) || !capture.queued) {
+        __set_PRIMASK(mask);
+        return false;
+    }
+    debug_sample_t s = capture.samples[capture.read_index];
+    __set_PRIMASK(mask);
+    const uint32_t words[] = {s.tick, s.ms, s.cycles, s.period, s.work, s.imu_seq,
+        s.imu_age, s.motor_age, s.mode, s.faults, s.flags};
+    const float floats[] = {s.roll, s.rate, s.wheel_rpm, s.torque, s.roll_ref, s.rate_ref};
+    const uint16_t shorts[] = {(uint16_t)s.iq_cmd_2ma, (uint16_t)s.iq_2ma,
+        s.foc_status, s.ilimit, s.tx_seq, s.ack_seq, (uint16_t)s.vq_mv, s.vbus_mv};
+    for (unsigned i = 0; i < 11U; ++i) binary_u32(payload + i * 4U, words[i]);
+    for (unsigned i = 0; i < 6U; ++i) binary_f32(payload + 44U + i * 4U, floats[i]);
+    for (unsigned i = 0; i < 8U; ++i) binary_u16(payload + 68U + i * 2U, shorts[i]);
+    return true;
+}
+
+void app_capture_stream_end_binary(uint8_t payload[48], uint32_t id, bool cancelled)
+{
+    driver_uart_stats_t uart;
+    driver_uart_get_stats(&uart);
+    /* Caller stops sampling first. For cancellation, count only samples
+     * already submitted; buffered samples are reported separately. */
+    const uint32_t words[] = {id, cancelled ? 1U : 0U,
+        capture.count - capture.queued, capture.dropped, capture.tick,
+        capture.period_min == UINT32_MAX ? 0U : capture.period_min,
+        capture.period_max, capture.work_max, capture.overruns,
+        uart.uart_errors, uart.tx_aborts, capture.queued};
+    for (unsigned i = 0; i < 12U; ++i) binary_u32(payload + i * 4U, words[i]);
 }
 
 void app_capture_stream_advance(void)

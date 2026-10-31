@@ -44,6 +44,23 @@ int app_capture_stream_peek(char *line, size_t capacity);
 void app_capture_stream_advance(void);
 void app_capture_stream_finish(void);
 
+/* NDB1 wire protocol. See DEBUG_BINARY.md; never transmit a native struct. */
+#define APP_CAPTURE_BINARY_FRAME_SIZE 100U
+#define APP_CAPTURE_BINARY_PAYLOAD_SIZE 84U
+#define APP_CAPTURE_BINARY_FIRST 0x80U
+#define APP_CAPTURE_BINARY_LAST 0x40U
+enum { APP_CAPTURE_BINARY_BEGIN = 1, APP_CAPTURE_BINARY_SAMPLE, APP_CAPTURE_BINARY_META,
+       APP_CAPTURE_BINARY_REPLY, APP_CAPTURE_BINARY_END };
+
+/* Main-loop encoding; payload length must be <= APP_CAPTURE_BINARY_PAYLOAD_SIZE.
+ * Buffer ownership and DMA scheduling stay with the caller. */
+void app_capture_binary_frame(uint8_t frame[APP_CAPTURE_BINARY_FRAME_SIZE], uint8_t type,
+                              uint32_t sequence, const uint8_t *payload, uint16_t size);
+/* Fixed wire payloads, little endian; peek has the same ownership as CSV. */
+void app_capture_stream_begin_binary(uint8_t payload[24], uint32_t id);
+bool app_capture_stream_peek_binary(uint8_t payload[84]);
+void app_capture_stream_end_binary(uint8_t payload[48], uint32_t id, bool cancelled);
+
 /* TIM7 only: surround app_control_tick + driver_motor_tick. */
 void app_capture_control_begin(void);
 void app_capture_control_end(void);

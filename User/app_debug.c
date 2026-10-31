@@ -83,6 +83,47 @@ static struct {
     app_control_start_check_t check;
 } output;
 
+/* Main-loop wire state. A frozen text fragment completes before another
+ * message is scheduled. End-of-stream owns UART until its DMA completes. */
+static struct {
+    bool pending, active, began, ending, finishing;
+    uint32_t sequence;
+    uint16_t text_length, text_offset;
+    uint8_t text_type, end[48];
+    char text[DRIVER_UART_TX_CAPACITY];
+} binary;
+
+static bool binary_send(uint8_t type, const uint8_t *payload, uint16_t length)
+{
+    uint8_t frame[APP_CAPTURE_BINARY_FRAME_SIZE];
+    app_capture_binary_frame(frame, type, binary.sequence, payload, length);
+    if (!driver_uart_write(frame, sizeof(frame))) return false;
+    ++binary.sequence;
+    return true;
+}
+
+static void binary_text(uint8_t type, const char *text, size_t length)
+{
+    if (!length || length >= sizeof(binary.text)) return;
+    memcpy(binary.text, text, length);
+    binary.text_type = type;
+    binary.text_length = (uint16_t)length;
+    binary.text_offset = 0U;
+}
+
+static void binary_text_send(void)
+{
+    uint16_t left = binary.text_length - binary.text_offset;
+    uint16_t size = left > APP_CAPTURE_BINARY_PAYLOAD_SIZE ? APP_CAPTURE_BINARY_PAYLOAD_SIZE : left;
+    uint8_t type = binary.text_type;
+    if (binary.text_offset == 0U) type |= APP_CAPTURE_BINARY_FIRST;
+    if (size == left) type |= APP_CAPTURE_BINARY_LAST;
+    if (binary_send(type, (const uint8_t *)binary.text + binary.text_offset, size)) {
+        binary.text_offset += size;
+        if (binary.text_offset == binary.text_length) binary.text_length = 0U;
+    }
+}
+
 /* Events and first-fault snapshot: bounded writes, no UART dependency. */
 static void event_push(event_kind_t kind, level_t level, uint32_t a, uint32_t b)
 {
@@ -458,7 +499,8 @@ typedef enum {
     CMD_FOLLOW_ON, CMD_FOLLOW_OFF, CMD_LEVEL_INFO, CMD_LEVEL_WARN, CMD_LEVEL_ERROR,
     CMD_CAPTURE_CONTROL, CMD_CAPTURE_IMU, CMD_CAPTURE_LONG, CMD_CAPTURE_STOP,
     CMD_CAPTURE_STATUS, CMD_CAPTURE_FETCH, CMD_CAPTURE_CLEAR,
-    CMD_STREAM_100, CMD_STREAM_250, CMD_STREAM_500, CMD_CANCEL
+    CMD_STREAM_100, CMD_STREAM_250, CMD_STREAM_500,
+    CMD_BIN_100, CMD_BIN_250, CMD_BIN_500, CMD_CANCEL
 } command_t;
 static const struct { const char *name; command_t command; } commands[] = {
     {"help", CMD_HELP}, {"info", CMD_INFO}, {"status", CMD_STATUS}, {"status detail", CMD_DETAIL}, {"check", CMD_CHECK},
@@ -472,6 +514,10 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"capture stop", CMD_CAPTURE_STOP}, {"capture status", CMD_CAPTURE_STATUS},
     {"capture stream 100", CMD_STREAM_100}, {"capture stream 250", CMD_STREAM_250},
     {"capture stream 500", CMD_STREAM_500},
+    {"capture stream 100 csv", CMD_STREAM_100}, {"capture stream 250 csv", CMD_STREAM_250},
+    {"capture stream 500 csv", CMD_STREAM_500},
+    {"capture stream 100 bin", CMD_BIN_100}, {"capture stream 250 bin", CMD_BIN_250},
+    {"capture stream 500 bin", CMD_BIN_500},
     {"capture fetch", CMD_CAPTURE_FETCH}, {"capture clear", CMD_CAPTURE_CLEAR}, {"output cancel", CMD_CANCEL}
 };
 
@@ -526,6 +572,7 @@ static void dispatch(char *input)
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
+        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1 binary_frame_bytes=100");
         break;
     case CMD_STATUS: case CMD_DETAIL: case CMD_PERF:
         if (begin_job(cmd == CMD_STATUS ? JOB_STATUS : JOB_DETAIL, id)) {
@@ -586,16 +633,25 @@ static void dispatch(char *input)
         reply(id, ok ? "result=ok capture=running" : "result=error code=CAPTURE_BUSY"); break;
     }
     case CMD_STREAM_100: case CMD_STREAM_250: case CMD_STREAM_500:
+    case CMD_BIN_100: case CMD_BIN_250: case CMD_BIN_500: {
+        bool bin = cmd >= CMD_BIN_100 && cmd <= CMD_BIN_500;
+        unsigned rate_index = bin ? (unsigned)(cmd - CMD_BIN_100) : (unsigned)(cmd - CMD_STREAM_100);
+        const uint32_t dividers[] = {APP_DEBUG_STREAM_100_DIVIDER,
+            APP_DEBUG_STREAM_250_DIVIDER, APP_DEBUG_STREAM_500_DIVIDER};
         if (output.kind != JOB_NONE) {
             reply(id, "result=error code=OUTPUT_BUSY hint=output_cancel");
-        } else if (!app_capture_stream_start(cmd == CMD_STREAM_100 ? APP_DEBUG_STREAM_100_DIVIDER :
-                                            cmd == CMD_STREAM_250 ? APP_DEBUG_STREAM_250_DIVIDER :
-                                            APP_DEBUG_STREAM_500_DIVIDER)) {
+        } else if (!app_capture_stream_start(dividers[rate_index])) {
             reply(id, "result=error code=CAPTURE_BUSY");
         } else {
-            (void)begin_job(JOB_STREAM, id);
+            if (bin) {
+                memset(&binary, 0, sizeof(binary));
+                binary.pending = true;
+                output.kind = JOB_STREAM; output.id = id; output.stage = 0U;
+                reply(id, "result=ok format=bin binary_protocol=1 frame_bytes=100");
+            } else (void)begin_job(JOB_STREAM, id);
         }
         break;
+    }
     case CMD_CAPTURE_STOP:
         app_capture_stop(); reply(id, "result=ok samples=%lu", (unsigned long)app_capture_status().count); break;
     case CMD_CAPTURE_STATUS: {
@@ -614,6 +670,18 @@ static void dispatch(char *input)
         else { app_capture_clear(); reply(id, "result=ok"); }
         break;
     case CMD_CANCEL:
+        if (binary.active) {
+            if (!binary.finishing && (!binary.ending || binary.end[4] == 0U)) {
+                app_capture_stop();
+                app_capture_stream_end_binary(binary.end, output.id, true);
+                app_capture_clear();
+                binary.ending = true;
+                reply(output.id, "result=cancelled");
+            }
+            reply(id, "result=ok");
+            break; /* Complete framing before releasing the bulk output slot. */
+        }
+        binary.pending = false;
         if (output.kind == JOB_STREAM) app_capture_clear(); /* Aborted file has no normal footer. */
         if (output.kind != JOB_NONE) reply(output.id, "result=cancelled");
         output.kind = JOB_NONE; reply(id, "result=ok"); break;
@@ -686,6 +754,7 @@ static void process_input(void)
 /* Public lifecycle: initialize once, then drain bounded work each loop. */
 bool app_debug_init(void)
 {
+    memset(&binary, 0, sizeof(binary));
     initialized = true;
     output.kind = JOB_NONE;
     console.rejected = console.rejection_ms = 0U;
@@ -701,9 +770,67 @@ bool app_debug_init(void)
     return initialized;
 }
 
+static void binary_process(void)
+{
+    /* Suppress raw resync newlines; the next CRC frame provides resync. */
+    console.tx_resync = false;
+    if (!binary.began) {
+        uint8_t begin[24];
+        app_capture_stream_begin_binary(begin, output.id);
+        if (binary_send(APP_CAPTURE_BINARY_BEGIN, begin, sizeof(begin))) binary.began = true;
+        return;
+    }
+    if (binary.text_length) { binary_text_send(); return; }
+    if (console.tail != console.head) {
+        const char *text = console.replies[console.tail % REPLY_COUNT];
+        binary_text(APP_CAPTURE_BINARY_REPLY, text, strlen(text));
+        ++console.tail; /* Frozen copy now owns the reply until submitted. */
+        binary_text_send();
+        return;
+    }
+    if (console.lost) {
+        int n = snprintf(output.line, sizeof(output.line),
+            "# R id=0 result=error code=TX_BACKLOG dropped=%lu\r\n", (unsigned long)console.lost);
+        binary_text(APP_CAPTURE_BINARY_REPLY, output.line, (size_t)n);
+        console.lost = 0U;
+        binary_text_send();
+        return;
+    }
+    if (binary.ending) {
+        if (binary_send(APP_CAPTURE_BINARY_END, binary.end, sizeof(binary.end))) binary.finishing = true;
+        return;
+    }
+    if (output.stage < 4U) {
+        int n = app_capture_format_row(output.stage, output.line, sizeof(output.line));
+        if (n > 0 && (size_t)n < sizeof(output.line)) {
+            binary_text(APP_CAPTURE_BINARY_META, output.line, (size_t)n);
+            ++output.stage;
+            binary_text_send();
+        }
+        return;
+    }
+    uint8_t sample[APP_CAPTURE_BINARY_PAYLOAD_SIZE];
+    if (app_capture_stream_peek_binary(sample)) {
+        if (binary_send(APP_CAPTURE_BINARY_SAMPLE, sample, sizeof(sample))) app_capture_stream_advance();
+    } else if (app_capture_status().state == APP_CAPTURE_DRAINING) {
+        app_capture_stream_end_binary(binary.end, output.id, false);
+        binary.ending = true;
+    }
+}
+
 void app_debug_process(void)
 {
     if (!initialized) return;
+    driver_uart_stats_t uart;
+    driver_uart_get_stats(&uart);
+    if (binary.finishing && !uart.tx_busy) {
+        /* Release BEFORE parsing commands: the host may start a new capture
+         * immediately after receiving END. An aborted END stays incomplete
+         * on the host, but must not permanently lock the console. */
+        memset(&binary, 0, sizeof(binary));
+        app_capture_stream_finish();
+        output.kind = JOB_NONE;
+    }
     process_input();
     /* Summarize input floods at most once a second, preserving event history. */
     uint32_t now = HAL_GetTick();
@@ -711,9 +838,11 @@ void app_debug_process(void)
         event_push(EV_INPUT, LOG_WARN, console.rejected, 0U);
         console.rejected = 0U; console.rejection_ms = now;
     }
-    driver_uart_stats_t uart;
     driver_uart_get_stats(&uart);
-    if (uart.tx_busy) return;
+    /* END may finish during process_input. Defer cleanup to the next entry
+     * instead of submitting END twice in that completion window. */
+    if (uart.tx_busy || binary.finishing) return;
+    if (binary.active) { binary_process(); return; }
     if (console.tx_resync) {
         if (driver_uart_puts("\r\n")) console.tx_resync = false;
         return;
@@ -725,6 +854,12 @@ void app_debug_process(void)
     if (console.lost) {
         int length = snprintf(output.line, sizeof(output.line), "# R id=0 result=error code=TX_BACKLOG dropped=%lu\r\n", (unsigned long)console.lost);
         if (send_line(length)) console.lost = 0U;
+        return;
+    }
+    if (binary.pending) {
+        /* All text replies, including startup ACK, finished before BEGIN. */
+        binary.pending = false; binary.active = true;
+        binary_process();
         return;
     }
     switch (output.kind) {
