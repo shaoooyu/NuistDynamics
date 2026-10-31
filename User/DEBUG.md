@@ -1,52 +1,39 @@
-# 调试采集
+# 调试控制台与有限采集（CAN v4）
 
-本文适用于 `APP_FOC_CURRENT_TEST=0` 的正常应用。当前独立 FOC 测试使用另一套命令，见 [FOC_CURRENT_TEST.md](FOC_CURRENT_TEST.md)。
+适用于正常应用 APP_FOC_CURRENT_TEST=0。当前控制台协议为 2，CAN 协议为 4，有限 CSV 为 debug_v3。默认 USART3 为 921600、8N1，选择 APP_DEBUG_UART=1 时改用 USART1（115200）。独立标定使用 [FOC 测试](FOC_CURRENT_TEST.md) 的单字节命令，不与这里混用。
 
-`driver_uart.c/.h` 负责 DMA 字节收发，端口由 `APP_DEBUG_UART` 选择。`app_debug` 只负责有限采集、时序统计和 CSV 导出，支持 `i/c/l/s/x`，不接受电机启停、复位或 FOC 诊断命令。正常应用的平衡启停和故障复位使用首页按键。FOC 初始化、电流测试和停止确认统一由 `app_foc_test` 完成。
+## 命令与状态
 
-## 使用
+正常应用使用完整行命令，附加 CR/LF；旧 i/c/l/s/x 不再是采集指令。逐条等待回复，可用 @数字 关联请求。accepted 仅表示受理，完成情况看实际状态和事件。
 
-1. 打开选定调试串口，默认 USART3、115200、8N1。关闭本地回显，保存接收文本。
-2. 发单字节 `i`：记录 512 个首次被控制中断观察到的新 IMU 样本，正常约 1.024 秒，适合静止噪声和 IMU 发布时间间隔测量。
-3. 或发 `c`：记录连续 512 个控制周期，当前 500 Hz 下约 1.024 秒，适合控制周期、耗时和旧帧重复使用分析。发 `l`：每 10 个控制周期保存一次，50 Hz、约 10.24 秒，用于恢复趋势。发 `s` 提前结束并导出已保存的数据；没有样本时直接回到空闲。
-4. 采满后自动导出 CSV，收到 `# end` 表示完整记录。脚本支持文件中连续多组完整记录。
-5. 运行 `python tools/analyze_debug.py capture.csv` 得到时序和噪声统计。
-
-采集/导出期间重复的 i/c/l 请求忽略。`x` 丢弃采集或取消剩余导出，已提交的 DMA 包仍可能发送完。无新 IMU 数据时 i 不会填满，可用 x 取消。STOP 状态同样可采集。串口由 app_debug 独占，不要同时打印其他日志或让别的模块读取其命令。
-
-`APP_DEBUG_SAMPLES` 位于 config.h。每条 68 字节，512 条占 34 KiB RAM。i/c 保留全速数据；l 的保存间隔由 `APP_DEBUG_LONG_DIVIDER` 决定，默认 10。记录时长约为 样本数 × 分频数 × 2 ms（首末样本跨度少一个保存间隔）。分频只改变日志，不改变 PID 频率。
-
-l 保存的是未滤波的瞬时快照，不是抗混叠降采样：不能用于高频噪声、振荡频率或完整动力学辨识，快速尖峰可能漏掉。时序最大值、overruns 和 IMU 统计仍覆盖每个 500 Hz 控制周期；单行 work/period 只代表被保存的周期。需要长时间完整 500 Hz 数据时应另外设计高速传输或存储，不能只继续增大分频数。
-
-CSV 头增加 divider 和 control_period_ms；旧文件缺少 divider 时脚本按 1 处理。未采集（含导出阶段）时两个钩子直接返回，不复制快照、不读时间计数器、不修改算法 debug 状态。采集启停仍用短临界区与 TIM7 同步。
-
-## 数据定义
-
-| 字段 | 含义 |
+| 命令 | 用途 |
 | --- | --- |
-| clock_hz（头部） | CPU 周期计数时钟，cycles 除以它得到秒 |
-| tick / ms / cycles | 控制采样序号、HAL 毫秒时间、采样钩子入口 DWT 周期计数 |
-| period_cycles | 相邻控制钩子入口间隔，首次为 0；i 模式仍为控制周期 |
-| work_cycles | app_control_tick 耗时，包含调用和可能的高优先级抢占，不含前后记录钩子 |
-| imu_seq | CRC 和数值检查通过的帧序号，c 模式可以重复 |
-| imu_age_cycles | 采样时刻减解析后的 IMU 发布时间，失效时 UINT32_MAX |
-| motor_age_ms | 电机反馈接收年龄，仅毫秒分辨率，失效时 UINT32_MAX |
-| mode / faults | 本周期结束时的控制状态和故障位 |
-| roll_rad / rate_rad_s | CH040 发布的倾角、角速度，无新增应用层滤波 |
-| wheel_rpm | 相对车身的电机轴转速，仅反馈有效时可用 |
-| torque_cmd_nm | 本周期最后的力矩指令，不是实测力矩，不证明 FOC 已执行 |
-| roll_ref_rad / rate_ref_rad_s | 算法使用的限幅后参考，仅 flags bit 7 为 1 时有效 |
+| help / info | 命令列表、控制台/CAN 版本、配置 |
+| status / check | 完整状态快照 / 启动条件 |
+| motor init | 显式初始化，成功回 STOP |
+| balance start / balance stop | 请求启动 / 撤销请求并停止 |
+| fault show / fault clear / fault forget | 首次故障 / 清运行故障 / 满足条件后删除现场 |
+| log show / log clear | 事件历史 / 清事件 |
+| log follow on/off / log level info/warn/error | 订阅和输出过滤 |
+| capture control / capture imu / capture long | 512 周期 / 512 个新 IMU 帧 / 每 10 周期瞬时采样 |
+| capture status / capture stop | 状态 / 提前冻结，不停止电机 |
+| capture fetch / capture clear | 重导冻结记录 / 清记录 |
+| output cancel | 取消当前输出，保留有限采集和独立故障 |
 
-flags：bit 0 IMU 有效；1 电机反馈有效；2 IMU 新鲜；3 电机反馈新鲜；4 电机使能；5 电机故障；6 本次采集观察到新 IMU 帧；7 本周期执行了平衡算法。
+完整 status 的 FOC 行输出 Iq、Vq/Vbus、限流及回执；Vq 是限幅后电压指令，Vbus 是 ADC 母线电压，非带电或过期数据只作为缓存。STOP 不等于已确认失能，仍需 stopped=1；输出关闭不代表机械轴静止。初始化和清故障流程见 [FOC 接入说明](FOC_INTEGRATION.md)。
 
-头部统计覆盖采集时段：period_min/max、work_max、work 达到控制周期的 overruns、有效旧帧重复次数 repeated、控制器未逐个观察到的有效帧数 skipped。skipped 不是线缆丢帧计数。UART 错误计数是导出开始时的累计值。导出不保证交付或自动重发，缺行和截断数据应丢弃重采。
+回复/事件/状态/故障/帮助前缀依次为 # R / # E / # S / # F / # H。一次只有一个批量输出；结束为 result=end，冲突为 OUTPUT_BUSY。日志为 64 条 RAM 环形历史，首次故障在控制清零前单独冻结；log clear、fault clear 不删除该现场。掉电不保留。
 
-## 测量边界
+## 有限采集与电气字段
 
-- DWT 在 app_debug_init 中开启，早于 IMU 接收。32 位计数在 170 MHz 下约 25.3 秒回绕，差值用无符号运算。停断点、睡眠、改时钟或超过一次回绕的间隔不适合时序分析。
-- 发布时间不是传感器采样时间，也不是 UART 首字节到达时间。可以由 cycles - imu_age_cycles（按 uint32 回绕）恢复它。
-- 当前只能测发布后的数据年龄和控制软件耗时，不能独立测出 CH040 内部融合延迟、CAN 总线等待或真实力矩建立延迟。电机驱动仍占位时轮速和电机年龄无效。
-- 快照依赖 TIM7 优先级 1 高于 IMU/CAN 发布者，以及 IMU 在短临界区发布完整数据。改变中断优先级后需要重新审查一致性。
-- work 不含调试钩子开销；period 会反映调试对调度的影响。导出仅在主循环格式化并启动 DMA，不主动停止平衡，但会增加主循环负载，优先停车导出。
-- 标准差只有在车身静止时才能用于估计噪声，否则还包含真实运动、振动与漂移。
-- GNU/newlib-nano 链接启用 `_printf_float` 以支持 CSV 浮点输出，其他工具链需要检查其支持。未改变 PID 频率、滤波或运行许可。
+capture control → 等 capture status 为 ready → capture fetch。control 为 500 Hz、约 1.024 s；long 为 50 Hz、约 10.24 s，未抗混叠。采满不自动导出，可多次 fetch；取消的残缺导出与下一次完整导出应分开保存。
+
+每条采样 84 字节，512 条约 42 KiB。头部为 debug_v3、can_protocol=4，记录实际控制参数；行末增加 vq_mv、vbus_mv，总计 25 列。Iq 在缓冲中使用 2 mA 单位，导出恢复为 mA，支持当前 50 A 配置，不以 int16 mA 截断。v4 不再上报 Id，CAN 累计诊断和握手阶段改从 status/故障现场读取。
+
+```text
+tick,ms,cycles,period_cycles,work_cycles,imu_seq,imu_age_cycles,motor_age_ms,mode,faults,flags,roll_rad,rate_rad_s,wheel_rpm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s,iq_cmd_ma,iq_ma,foc_status,ilimit_ma,tx_seq,ack_seq,vq_mv,vbus_mv
+```
+
+姿态/角速度使用 rad、rad/s，轮速 rpm，力矩 N·m，电流 mA，电压 mV。目标和反馈不严格同步；功率关闭或反馈过期时电气量不能当作当前测量。FOC 状态 bit6 为速度有效、bit7 为带电；采样 flags 的 bit0～7 另表 IMU有效、电机有效、IMU新鲜、电机新鲜、电机使能、电机故障、新IMU、本周期执行平衡。
+
+work_cycles 覆盖控制和电机调用，不含外围采样钩子；DWT 差值按 uint32 处理，170 MHz 下约 25.3 s 回绕。采集、导出、停止采集都不代替 balance stop。电脑解析工具和主机测试当前在本地提供，不随本次驱动提交。

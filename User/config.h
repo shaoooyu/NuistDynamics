@@ -20,20 +20,20 @@
 #define WHEEL_ARM_SPEED_RPM         100.0f
 #define WHEEL_TRIP_SPEED_RPM        3000.0f /* Provisional; flywheel not speed-qualified. */
 
-/* Protocol v2 over classic extended CAN. */
+/* Protocol v4 over classic extended CAN. */
 #ifndef MOTOR_RUN_ILIMIT_MA
 /* Vehicle run limit; independent of the 4 A calibration profile. */
-#define MOTOR_RUN_ILIMIT_MA      28000U
+#define MOTOR_RUN_ILIMIT_MA      50000U
 #endif
 #ifndef MOTOR_IQ_MA_PER_NM
 /* X6215 KV330, 2026-10-26: Kt ~= 0.032 N*m/A, hence 1000/Kt mA/N*m.
  * Repeated +/-4 A tests; J=0.006632096 kg*m^2 includes the flywheel only.
- * Initial low-speed calibration: see reports/torque_20261026/repeatability.
- * The 28000 mA limit extrapolates to +/-0.896 N*m; verify above 4 A. */
+ * Initial low-speed calibration: see experiments/2026-10-26_torque/repeatability.
+ * The 50000 mA limit extrapolates to +/-1.6 N*m; verify above 4 A. */
 #define MOTOR_IQ_MA_PER_NM       31250.0f
 #endif
 #ifndef MOTOR_IQ_SLEW_MA_S
-/* Protocol v2: 0 applies the current reference directly, without a slew ramp.
+/* Protocol v4: 0 applies the current reference directly, without a slew ramp.
  * The FOC current regulator and current/fault limits remain active. */
 #define MOTOR_IQ_SLEW_MA_S             0U
 #endif
@@ -73,7 +73,7 @@
 #define FOC_TEST_SLEW_MA_S              0U /* Same reference step as proven test. */
 #define FOC_TEST_START_RPM_X10         50  /* <=5 rpm before any target stream. */
 #define FOC_TEST_TRIP_RPM_X10        3000  /* 300 rpm, provisional bench bound. */
-#define FOC_TEST_SAMPLES            2048U /* 24 bytes/sample = 48 KiB. */
+#define FOC_TEST_SAMPLES            2048U /* 28 bytes/sample = 56 KiB. */
 
 /* Debug byte transport: 3 = wireless (default), 1 = wired DAPLink.
  * Only the selected UART starts debug DMA reception. Rebuild to switch. */
@@ -81,7 +81,7 @@
 #define APP_DEBUG_UART          3U
 #endif
 
-/* Finite capture: 104 bytes/sample (512 = 52 KiB).
+/* Finite capture: 84 bytes/sample (512 = 42 KiB).
  * At 500 Hz: capture imu/control ~1.024 s; capture long ~10.24 s.
  * Long mode is unfiltered trend snapshots, not noise/PSD acquisition. */
 #ifndef APP_DEBUG_SAMPLES

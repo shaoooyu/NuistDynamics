@@ -17,12 +17,12 @@ typedef struct {
     uint32_t tick, ms, cycles, period, work, imu_seq, imu_age, motor_age;
     uint32_t mode, faults, flags;
     float roll, rate, wheel_rpm, torque, roll_ref, rate_ref;
-    int16_t iq_cmd, iq, id;
+    int16_t iq_cmd_2ma, iq_2ma; /* CAN Iq uses 2 mA units; export restores mA. */
     uint16_t foc_status, ilimit, tx_seq, ack_seq;
-    uint8_t motor_state, setup_op, setup_result, init_phase;
-    uint32_t tx_count, rx_count, tx_fail, can_errors;
+    int16_t vq_mv;
+    uint16_t vbus_mv;
 } debug_sample_t;
-_Static_assert(sizeof(debug_sample_t) == 104U, "Update RAM budget if changed");
+_Static_assert(sizeof(debug_sample_t) == 84U, "Update RAM budget if changed");
 
 
 /* Recorder state: written by TIM7, commands synchronize through PRIMASK. */
@@ -48,18 +48,12 @@ static void snapshot_motor(debug_sample_t *s)
     s->flags = (s->flags & ~58U) | (motor.valid ? 2U : 0U) |
         ((motor.valid && s->motor_age <= MOTOR_TIMEOUT_MS) ? 8U : 0U) |
         (motor.enabled ? 16U : 0U) | (motor.fault ? 32U : 0U);
-    s->iq_cmd = driver_motor_diag.last_control_iq_ma;
+    s->iq_cmd_2ma = (int16_t)(driver_motor_diag.last_control_iq_ma / 2);
     s->tx_seq = driver_motor_diag.last_control_sequence;
-    s->iq = foc.iq_ma; s->id = foc.id_ma;
+    s->iq_2ma = (int16_t)(foc.iq_ma / 2);
     s->foc_status = foc.status; s->ilimit = foc.ilimit_ma;
     s->ack_seq = foc.applied_control_sequence;
-    s->motor_state = (uint8_t)driver_motor_diag.setup_state;
-    s->setup_op = foc.setup_operation; s->setup_result = foc.setup_result;
-    s->init_phase = foc.init_phase;
-    s->tx_count = driver_motor_diag.tx_control;
-    s->rx_count = driver_motor_diag.rx_valid;
-    s->tx_fail = driver_motor_diag.tx_fail;
-    s->can_errors = driver_motor_diag.can_errors;
+    s->vq_mv = foc.vq_mv; s->vbus_mv = foc.vbus_mv;
 }
 
 bool app_capture_init(void)
@@ -195,6 +189,21 @@ void app_capture_control_end(void)
     }
 }
 
+static int format_sample(const debug_sample_t *s, char *line, size_t capacity)
+{
+    return snprintf(line, capacity,
+        "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%d,%d,%u,%u,%u,%u,%d,%u\r\n",
+        (unsigned long)s->tick, (unsigned long)s->ms, (unsigned long)s->cycles,
+        (unsigned long)s->period, (unsigned long)s->work, (unsigned long)s->imu_seq,
+        (unsigned long)s->imu_age, (unsigned long)s->motor_age,
+        (unsigned long)s->mode, (unsigned long)s->faults, (unsigned long)s->flags,
+        (double)s->roll, (double)s->rate, (double)s->wheel_rpm, (double)s->torque,
+        (double)s->roll_ref, (double)s->rate_ref,
+        (int)s->iq_cmd_2ma * 2, (int)s->iq_2ma * 2, (unsigned)s->foc_status,
+        (unsigned)s->ilimit, (unsigned)s->tx_seq, (unsigned)s->ack_seq,
+        (int)s->vq_mv, (unsigned)s->vbus_mv);
+}
+
 int app_capture_format_row(uint32_t row, char *line, size_t capacity)
 {
     if (capture.phase != APP_CAPTURE_READY || row > capture.count + 4U) return 0;
@@ -202,7 +211,7 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
     driver_uart_get_stats(&uart);
     if (row == 0U) {
         int length = snprintf(line, capacity,
-            "# debug_v2 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu\r\n",
+            "# debug_v3 can_protocol=4 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu\r\n",
             (unsigned long)SystemCoreClock, (unsigned long)capture.count, capture.imu_only ? 1U : 0U,
             (unsigned long)capture.sample_divider, (unsigned long)CONTROL_PERIOD_MS,
             (unsigned long)(capture.period_min == UINT32_MAX ? 0U : capture.period_min),
@@ -232,24 +241,10 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
         return length;
     }
     if (row == 3U) {
-        return snprintf(line, capacity, "tick,ms,cycles,period_cycles,work_cycles,imu_seq,imu_age_cycles,motor_age_ms,mode,faults,flags,roll_rad,rate_rad_s,wheel_rpm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s,iq_cmd_ma,iq_ma,id_ma,foc_status,ilimit_ma,tx_seq,ack_seq,motor_state,setup_op,setup_result,init_phase,tx_control,rx_valid,tx_fail,can_errors\r\n");
+        return snprintf(line, capacity, "tick,ms,cycles,period_cycles,work_cycles,imu_seq,imu_age_cycles,motor_age_ms,mode,faults,flags,roll_rad,rate_rad_s,wheel_rpm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s,iq_cmd_ma,iq_ma,foc_status,ilimit_ma,tx_seq,ack_seq,vq_mv,vbus_mv\r\n");
     }
     if (row < capture.count + 4U) {
-        const debug_sample_t *s = &capture.samples[row - 4U];
-        int length = snprintf(line, capacity,
-            "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%d,%d,%d,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%lu,%lu,%lu\r\n",
-            (unsigned long)s->tick, (unsigned long)s->ms, (unsigned long)s->cycles,
-            (unsigned long)s->period, (unsigned long)s->work, (unsigned long)s->imu_seq,
-            (unsigned long)s->imu_age, (unsigned long)s->motor_age,
-            (unsigned long)s->mode, (unsigned long)s->faults, (unsigned long)s->flags,
-            (double)s->roll, (double)s->rate, (double)s->wheel_rpm, (double)s->torque,
-            (double)s->roll_ref, (double)s->rate_ref,
-            (int)s->iq_cmd, (int)s->iq, (int)s->id, (unsigned)s->foc_status,
-            (unsigned)s->ilimit, (unsigned)s->tx_seq, (unsigned)s->ack_seq,
-            (unsigned)s->motor_state, (unsigned)s->setup_op, (unsigned)s->setup_result,
-            (unsigned)s->init_phase, (unsigned long)s->tx_count, (unsigned long)s->rx_count,
-            (unsigned long)s->tx_fail, (unsigned long)s->can_errors);
-        return length;
+        return format_sample(&capture.samples[row - 4U], line, capacity);
     }
     return snprintf(line, capacity, "# end\r\n");
 }

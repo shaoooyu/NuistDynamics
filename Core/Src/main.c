@@ -153,7 +153,7 @@ int main(void)
 
 #if APP_CONTROL_ENABLE
   static const driver_motor_config_t motor_config[DRIVER_MOTOR_COUNT] = {
-    {0x201U, 0x281U}, /* Reaction wheel: v22d classic extended CAN, three RX IDs. */
+    {0x203U, 0x281U}, /* Reaction wheel: v4 classic extended CAN, three RX IDs. */
     {0U, 0U}          /* Rear-wheel FOC is intentionally unassigned. */
   };
 

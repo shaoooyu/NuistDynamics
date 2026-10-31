@@ -1,4 +1,4 @@
-﻿#include "driver_motor.h"
+#include "driver_motor.h"
 #include "config.h"
 #include "app_debug.h"
 #include "fdcan.h"
@@ -7,7 +7,7 @@
 #include <math.h>
 #include <string.h>
 
-#define COMMAND_ID 0x201U
+#define COMMAND_ID 0x203U
 #define SETUP_ID 0x202U
 #define FEEDBACK_ID 0x281U
 #define STOP_ID 0x081U
@@ -30,10 +30,10 @@
 #define INIT_TIMEOUT_MS 40000U
 #define SETUP_HEARTBEAT_MS 100U
 
-_Static_assert(MOTOR_RUN_ILIMIT_MA >= 50U && MOTOR_RUN_ILIMIT_MA <= 30000U,
-               "Supported FOC run current limit is 50..30000 mA");
-_Static_assert(MOTOR_RUN_ILIMIT_MA <= INT16_MAX,
-               "Protocol v2 signed current must fit int16 milliamps");
+_Static_assert(MOTOR_RUN_ILIMIT_MA >= 50U && MOTOR_RUN_ILIMIT_MA <= 50000U,
+               "Supported FOC run current limit is 50..50000 mA");
+_Static_assert(MOTOR_RUN_ILIMIT_MA <= (uint32_t)INT16_MAX * 2U,
+               "Protocol v4 current must fit int16 2 mA units");
 _Static_assert(MOTOR_IQ_SLEW_MA_S == 0U ||
                (MOTOR_IQ_SLEW_MA_S >= 100U && MOTOR_IQ_SLEW_MA_S <= 250000U),
                "FOC protocol slew is 0 or 100..250000 mA/s");
@@ -128,7 +128,7 @@ static bool transmit(uint32_t id, const uint8_t *data, uint32_t length, uint32_t
 }
 static bool send_setup(uint8_t op, uint32_t now) {
     uint32_t limit = (op == INIT || op == ARM) ? MOTOR_RUN_ILIMIT_MA : 0U;
-    uint8_t data[8] = {op, 2U, (uint8_t)setup_sequence, (uint8_t)(setup_sequence >> 8),
+    uint8_t data[8] = {op, FOC_CAN_PROTOCOL_VERSION, (uint8_t)setup_sequence, (uint8_t)(setup_sequence >> 8),
         (uint8_t)limit, (uint8_t)(limit >> 8), (uint8_t)(limit >> 16), (uint8_t)(limit >> 24)};
     if (!transmit(SETUP_ID, data, FDCAN_DLC_BYTES_8, now)) return false;
     driver_motor_diag.request_sequence = setup_sequence;
@@ -139,13 +139,13 @@ static bool send_control(uint32_t now) {
     /* No balance torque until a zero-Iq command has actually been accepted. */
     float current = running_seen ? torque_request_nm * MOTOR_IQ_MA_PER_NM * MOTOR_REACTION_SIGN : 0.0f;
     current = fmaxf(-(float)MOTOR_RUN_ILIMIT_MA, fminf((float)MOTOR_RUN_ILIMIT_MA, current));
-    int16_t iq = (int16_t)current;
+    int16_t iq = (int16_t)(current * 0.5f); /* v4: 2 mA/unit, toward zero. */
     uint8_t data[8] = {(uint8_t)iq, (uint8_t)((uint16_t)iq >> 8),
         (uint8_t)MOTOR_IQ_SLEW_MA_S, (uint8_t)(MOTOR_IQ_SLEW_MA_S >> 8),
         (uint8_t)(MOTOR_IQ_SLEW_MA_S >> 16), (uint8_t)(MOTOR_IQ_SLEW_MA_S >> 24),
         (uint8_t)control_sequence, (uint8_t)(control_sequence >> 8)};
     if (!transmit(COMMAND_ID, data, FDCAN_DLC_BYTES_8, now)) return false;
-    driver_motor_diag.last_control_iq_ma = iq;
+    driver_motor_diag.last_control_iq_ma = (int32_t)iq * 2;
     driver_motor_diag.last_control_sequence = control_sequence;
     ++control_sequence;
     return true;
@@ -360,7 +360,7 @@ void driver_motor_rx(uint32_t flags) {
     if (flags & (FDCAN_IT_RX_FIFO0_MESSAGE_LOST | FDCAN_IT_BUS_OFF |
                  FDCAN_IT_ERROR_PASSIVE | FDCAN_IT_RAM_ACCESS_FAILURE)) driver_motor_error();
     for (unsigned i = 0U; i < 3U && HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, FDCAN_RX_FIFO0); ++i) {
-        FDCAN_RxHeaderTypeDef h; uint8_t data[64], payload[20];
+        FDCAN_RxHeaderTypeDef h; uint8_t data[64], payload[FOC_FEEDBACK_BYTES];
         if (HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO0, &h, data) != HAL_OK) {
             driver_motor_error();
             break;
@@ -373,11 +373,11 @@ void driver_motor_rx(uint32_t flags) {
         uint32_t now = HAL_GetTick();
         if (!foc_feedback_push(&assembler, (uint8_t)(h.Identifier-FEEDBACK_ID), data, now, payload)) continue;
         driver_motor_protocol_feedback_t p = {
-            .iq_ma = (int16_t)get16(payload), .id_ma = (int16_t)get16(payload+2),
+            .iq_ma = (int32_t)(int16_t)get16(payload) * 2, .vq_mv = (int16_t)get16(payload+2),
             .applied_control_sequence = get16(payload+4), .status = get16(payload+6),
             .rpm_x10 = (int32_t)get32(payload+8), .setup_operation = payload[12],
             .setup_result = payload[13], .setup_sequence = get16(payload+14),
-            .init_phase = payload[16], .protocol_version = payload[17], .ilimit_ma = get16(payload+18)
+            .init_phase = payload[16], .ilimit_ma = get16(payload+17), .vbus_mv = get16(payload+19)
         };
         uint32_t mask = __get_PRIMASK(); __disable_irq();
         received = p; received_ms = now; ++received_count; ++driver_motor_diag.rx_valid;
@@ -435,6 +435,8 @@ void driver_motor_get_diag(driver_motor_diag_t *diag) {
     if (!diag) return;
     uint32_t mask = __get_PRIMASK(); __disable_irq();
     *diag = driver_motor_diag; diag->setup_state = (uint32_t)setup_state;
+    diag->ack_age_ms = initialized && setup_state == SETUP_STREAM && ack_seen ?
+        (uint32_t)(HAL_GetTick() - progress_ms) : UINT32_MAX;
     if (initialized) {
         diag->protocol_status = hfdcan1.Instance->PSR; diag->error_counters = hfdcan1.Instance->ECR;
         diag->tx_pending = hfdcan1.Instance->TXBRP; diag->tx_occurred = hfdcan1.Instance->TXBTO;

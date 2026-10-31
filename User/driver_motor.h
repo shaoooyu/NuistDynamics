@@ -23,11 +23,11 @@ typedef struct {
     bool valid;
 } driver_motor_feedback_t;
 
-/* Reassembled protocol-v2 feedback, separate to keep existing aggregate initializers
+/* Reassembled protocol-v4 feedback, separate to keep existing aggregate initializers
  * of driver_motor_feedback_t source compatible. */
 typedef struct {
-    int16_t iq_ma;
-    int16_t id_ma;
+    int32_t iq_ma;
+    int16_t vq_mv; /* Limited q-axis voltage command, not measured winding voltage. */
     uint16_t applied_control_sequence;
     uint16_t status;
     int32_t rpm_x10;
@@ -35,8 +35,8 @@ typedef struct {
     uint8_t setup_result;
     uint16_t setup_sequence;
     uint8_t init_phase;
-    uint8_t protocol_version;
     uint16_t ilimit_ma;
+    uint16_t vbus_mv; /* ADC bus voltage; Vq/Vbus are cached when status bit7 is clear. */
 } driver_motor_protocol_feedback_t;
 
 typedef enum {
@@ -50,7 +50,7 @@ typedef struct {
     uint32_t valid, timestamp_ms, state, state_age_ms, feedback_age_ms;
     driver_motor_stop_reason_t reason;
     uint32_t ack_age_ms;
-    int16_t iq_cmd_ma;
+    int32_t iq_cmd_ma;
     uint16_t tx_sequence;
     uint16_t request_sequence;
     uint8_t request_operation, goal;
@@ -71,7 +71,8 @@ typedef struct {
     uint32_t tx_occurred; /* Hardware buffer bits, not a frame counter. */
     uint32_t hal_error;
     uint32_t setup_state;
-    int16_t last_control_iq_ma; /* Last successfully submitted CAN target, raw FOC axis. */
+    uint32_t ack_age_ms; /* Filled by get_diag: valid advancing ACK age, UINT32_MAX if unavailable. */
+    int32_t last_control_iq_ma; /* Last successfully submitted CAN target, raw FOC axis. */
     uint16_t last_control_sequence; /* Meaningful only when tx_control != 0. */
     uint16_t request_sequence;
     uint8_t request_operation;

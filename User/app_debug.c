@@ -263,9 +263,9 @@ static int format_report(const report_t *r, unsigned stage)
             (double)r->rate * 57.2957795, (double)r->wheel_rpm, (double)r->torque);
     } else if (stage == 1U) {
         length = snprintf(output.line, sizeof(output.line),
-            "# S foc state=%u status=0x%04X fault_code=%u iq_cmd_ma=%d iq_ma=%d id_ma=%d ilimit_ma=%u tx_seq=%u ack_seq=%u setup_op=%u setup_result=%u init_phase=%u req_op=%u req_seq=%u\r\n",
+            "# S foc state=%u status=0x%04X fault_code=%u iq_cmd_ma=%d iq_ma=%d vq_mv=%d vbus_mv=%u ilimit_ma=%u tx_seq=%u ack_seq=%u setup_op=%u setup_result=%u init_phase=%u req_op=%u req_seq=%u\r\n",
             (unsigned)r->can.setup_state, (unsigned)r->foc.status, (unsigned)(r->foc.status >> 8),
-            (int)r->can.last_control_iq_ma, (int)r->foc.iq_ma, (int)r->foc.id_ma, (unsigned)r->foc.ilimit_ma,
+            (int)r->can.last_control_iq_ma, (int)r->foc.iq_ma, (int)r->foc.vq_mv, (unsigned)r->foc.vbus_mv, (unsigned)r->foc.ilimit_ma,
             (unsigned)r->can.last_control_sequence, (unsigned)r->foc.applied_control_sequence, (unsigned)r->foc.setup_operation,
             (unsigned)r->foc.setup_result, (unsigned)r->foc.init_phase,
             (unsigned)r->can.request_operation, (unsigned)r->can.request_sequence);
@@ -477,7 +477,7 @@ static void dispatch(char *input)
     switch (cmd) {
     case CMD_HELP: (void)begin_job(JOB_HELP, id); break;
     case CMD_INFO:
-        reply(id, "result=ok protocol=2 app=balance uart=%u period_ms=%u build=\"%s %s\"",
+        reply(id, "result=ok protocol=2 can_protocol=4 app=balance uart=%u period_ms=%u build=\"%s %s\"",
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);

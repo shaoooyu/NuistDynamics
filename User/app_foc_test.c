@@ -6,7 +6,7 @@
 #include "fdcan.h"
 #include "foc_can_feedback.h"
 
-#define COMMAND_ID                   0x201U
+#define COMMAND_ID                   0x203U
 #define SETUP_ID                     0x202U
 #define FEEDBACK_ID                  0x281U
 #define STOP_ID                      0x081U
@@ -75,7 +75,9 @@ typedef enum {
 } test_operation_t;
 
 typedef struct {
-    int32_t iq_ma, id_ma;
+    int32_t iq_ma;
+    int16_t vq_mv;
+    uint16_t vbus_mv;
     uint16_t sequence, flags;
     uint32_t timestamp_ms, count;
     int32_t rpm_x10;
@@ -103,11 +105,12 @@ enum { STAGE_BASELINE, STAGE_DRIVE, STAGE_COAST, STAGE_UNKNOWN = 255 };
 typedef struct {
     uint32_t ms, rx_count;
     int32_t rpm_x10;
-    int16_t target_ma, iq_ma, id_ma;
+    int16_t target_ma, iq_2ma, vq_mv; /* Iq: 2 mA; Vq: mV. */
     uint16_t sequence, flags;
     uint8_t stage, reserved;
+    uint16_t vbus_mv;
 } calibration_sample_t;
-_Static_assert(sizeof(calibration_sample_t) == 24U, "Recheck calibration RAM budget");
+_Static_assert(sizeof(calibration_sample_t) == 28U, "Recheck calibration RAM budget");
 static calibration_sample_t capture[FOC_TEST_SAMPLES];
 static volatile uint32_t capture_count;
 static volatile bool capture_active, export_pending;
@@ -155,7 +158,7 @@ static void capture_feedback(const feedback_t *f)
         capture[capture_count++] = (calibration_sample_t){
             .ms = f->timestamp_ms - started_ms, .rx_count = f->count,
             .rpm_x10 = f->rpm_x10, .target_ma = stage == STAGE_DRIVE ? run_current_ma : 0,
-            .iq_ma = (int16_t)f->iq_ma, .id_ma = (int16_t)f->id_ma,
+            .iq_2ma = (int16_t)(f->iq_ma / 2), .vq_mv = f->vq_mv, .vbus_mv = f->vbus_mv,
             .sequence = f->sequence, .flags = f->flags, .stage = stage
         };
     } else if (!capture_trip) capture_trip = "capture_full";
@@ -369,7 +372,7 @@ static void service_setup(uint32_t now)
         uint8_t op = setup_opcode();
         uint16_t seq = op == SETUP_QUERY ? 0U : setup_sequence;
         uint32_t limit = op == SETUP_INIT || op == SETUP_ARM ? FOC_TEST_ILIMIT_MA : 0U;
-        uint8_t data[8] = {op, 2U, (uint8_t)seq, (uint8_t)(seq >> 8),
+        uint8_t data[8] = {op, FOC_CAN_PROTOCOL_VERSION, (uint8_t)seq, (uint8_t)(seq >> 8),
             (uint8_t)limit, (uint8_t)(limit >> 8), (uint8_t)(limit >> 16), (uint8_t)(limit >> 24)};
         if (!transmit(SETUP_ID, data, true, now)) begin_stop(now, true, "tx_full");
         else { setup_sent = true; setup_tx_ms = now; }
@@ -460,7 +463,7 @@ void app_foc_test_rx(uint32_t flags)
     /* G4 FIFO depth is three; bound work even under continuous bus traffic. */
     for (unsigned i = 0U; i < 3U && HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, FDCAN_RX_FIFO0); ++i) {
         FDCAN_RxHeaderTypeDef h;
-        uint8_t frame[64], data[20];
+        uint8_t frame[64], data[FOC_FEEDBACK_BYTES];
         if (HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO0, &h, frame) != HAL_OK) {
             app_foc_test_error(0U);
             break;
@@ -474,11 +477,11 @@ void app_foc_test_rx(uint32_t flags)
         uint32_t rpm = (uint32_t)data[8] | ((uint32_t)data[9] << 8) |
                        ((uint32_t)data[10] << 16) | ((uint32_t)data[11] << 24);
         feedback_t f = {
-            .iq_ma = signed16(data), .id_ma = signed16(data + 2),
+            .iq_ma = signed16(data) * 2, .vq_mv = (int16_t)signed16(data + 2), .vbus_mv = get16(data + 19),
             .sequence = get16(data + 4), .flags = get16(data + 6),
             .timestamp_ms = HAL_GetTick(),
             .rpm_x10 = rpm <= INT32_MAX ? (int32_t)rpm : -1 - (int32_t)(UINT32_MAX - rpm),
-            .setup_sequence = get16(data + 14), .ilimit_ma = get16(data + 18),
+            .setup_sequence = get16(data + 14), .ilimit_ma = get16(data + 17),
             .setup_operation = data[12], .setup_result = data[13], .init_phase = data[16]
         };
         uint32_t mask = lock();
@@ -566,7 +569,7 @@ static void service_pulse(uint32_t now)
         uint32_t elapsed = (uint32_t)(now - started_ms);
         uint8_t stage = elapsed < FOC_TEST_BASELINE_MS ? STAGE_BASELINE :
                         elapsed < FOC_TEST_BASELINE_MS + run_duration_ms ? STAGE_DRIVE : STAGE_COAST;
-        uint16_t current = stage == STAGE_DRIVE ? (uint16_t)run_current_ma : 0U;
+        uint16_t current = stage == STAGE_DRIVE ? (uint16_t)(run_current_ma / 2) : 0U;
         uint8_t data[8] = {(uint8_t)current, (uint8_t)(current >> 8),
                           (uint8_t)FOC_TEST_SLEW_MA_S, (uint8_t)(FOC_TEST_SLEW_MA_S >> 8),
                           (uint8_t)(FOC_TEST_SLEW_MA_S >> 16), (uint8_t)(FOC_TEST_SLEW_MA_S >> 24),
@@ -688,7 +691,7 @@ static void export_capture(void)
 {
     if (!capture_finished || capture_active || mode == TEST_STOPPING || setup_active()) return;
     if (export_header == 0U) {
-        if (driver_uart_printf("# foc_cal_v1 samples=%lu profile=%u current_ma=%d drive_ms=%lu baseline_ms=%lu coast_ms=%lu slew_ma_s=%lu\r\n",
+        if (driver_uart_printf("# foc_cal_v2 samples=%lu profile=%u current_ma=%d drive_ms=%lu baseline_ms=%lu coast_ms=%lu slew_ma_s=%lu\r\n",
             (unsigned long)capture_count, (unsigned)run_profile + 1U, (int)run_current_ma,
             (unsigned long)run_duration_ms, (unsigned long)FOC_TEST_BASELINE_MS,
             (unsigned long)FOC_TEST_COAST_MS, (unsigned long)FOC_TEST_SLEW_MA_S)) ++export_header;
@@ -697,12 +700,12 @@ static void export_capture(void)
             capture_reason, capture_stop_ok ? 1U : 0U, (unsigned)FOC_TEST_ILIMIT_MA,
             (long)FOC_TEST_TRIP_RPM_X10)) ++export_header;
     } else if (export_header == 2U) {
-        if (driver_uart_printf("ms,rx_count,stage,target_ma,iq_ma,id_ma,rpm_x10,sequence,flags\r\n")) ++export_header;
+        if (driver_uart_printf("ms,rx_count,stage,target_ma,iq_ma,vq_mv,vbus_mv,rpm_x10,sequence,flags\r\n")) ++export_header;
     } else if (export_index < capture_count) {
         const calibration_sample_t *s = &capture[export_index];
-        if (driver_uart_printf("%lu,%lu,%u,%d,%d,%d,%ld,%u,%u\r\n",
+        if (driver_uart_printf("%lu,%lu,%u,%d,%d,%d,%u,%ld,%u,%u\r\n",
             (unsigned long)s->ms, (unsigned long)s->rx_count, (unsigned)s->stage,
-            (int)s->target_ma, (int)s->iq_ma, (int)s->id_ma, (long)s->rpm_x10,
+            (int)s->target_ma, (int)s->iq_2ma * 2, (int)s->vq_mv, (unsigned)s->vbus_mv, (long)s->rpm_x10,
             (unsigned)s->sequence, (unsigned)s->flags)) ++export_index;
     } else if (driver_uart_printf("# foc_cal_end samples=%lu\r\n", (unsigned long)capture_count)) {
         export_pending = false;
@@ -734,8 +737,8 @@ static void print_status(void)
     __set_PRIMASK(mask);
     static const char *const names[] = {"idle", "active", "stopping", "done", "failed",
                                       "query", "init", "arm", "clear"};
-    if (driver_uart_printf("FOC state=%s reason=%s sent=%u iq=%ld id=%ld seq=%u flags=%04X age=%lu stop_tx=%u stop_ok=%u rx=%lu setup=%u/%u/%u phase=%u limit=%u rpm_x10=%ld fault=%u\r\n",
-        names[m], why, (unsigned)sent, (long)f.iq_ma, (long)f.id_ma, (unsigned)f.sequence,
+    if (driver_uart_printf("FOC state=%s reason=%s sent=%u iq=%ld vq_mv=%d vbus_mv=%u seq=%u flags=%04X age=%lu stop_tx=%u stop_ok=%u rx=%lu setup=%u/%u/%u phase=%u limit=%u rpm_x10=%ld fault=%u\r\n",
+        names[m], why, (unsigned)sent, (long)f.iq_ma, (int)f.vq_mv, (unsigned)f.vbus_mv, (unsigned)f.sequence,
         (unsigned)f.flags, (unsigned long)(f.count ? now - f.timestamp_ms : UINT32_MAX), stopped ? 1U : 0U,
         confirmed ? 1U : 0U,
         (unsigned long)f.count, (unsigned)f.setup_operation, (unsigned)f.setup_result,
@@ -751,7 +754,7 @@ void app_foc_test_process(void)
     receive_commands();
 
     if (prompt_pending) {
-        if (driver_uart_printf("FOC calibration CAN 1M EXT v2: boot=auto-init; 1..6=select, g=run, i=init, c=CLEAR, s=STOP, !=ESTOP, ?=status, d=CSV again. Selection does not run. INIT may use 8 A.\r\n")) {
+        if (driver_uart_printf("FOC calibration CAN 1M EXT v4: boot=auto-init; 1..6=select, g=run, i=init, c=CLEAR, s=STOP, !=ESTOP, ?=status, d=CSV again. Selection does not run. INIT may use 8 A.\r\n")) {
             prompt_pending = false;
         }
         return;

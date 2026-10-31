@@ -19,8 +19,8 @@
  * Select and run in separate UART batches. Capture/export blocks a new run.
  * Requires fresh valid near-zero speed before starting; all powered stages
  * enforce the bench speed limit. Zero Iq is powered operation, not STOP.
- * All MCU-to-FOC operations use 1 Mbit/s classic extended CAN, protocol v2
- * (motion-v22d). RX assembles 0x281..0x283; no FOC UART is needed. */
+ * All MCU-to-FOC operations use 1 Mbit/s classic extended CAN, protocol v4.
+ * RX assembles 0x281..0x283; no FOC UART is needed. */
 bool app_foc_test_init(void);
 void app_foc_test_process(void); /* Main loop: UART only. */
 void app_foc_test_tick(void);    /* TIM7: bounded, nonblocking CAN service. */
