@@ -21,10 +21,10 @@
 #define REPLY_SIZE 160U
 #define EVENT_COUNT 64U
 #define INPUT_TIMEOUT_MS 2000U
-#define REPORT_ROWS 6U
+#define REPORT_ROWS 7U
 #define FAULT_META_ROWS 5U
 
-typedef enum { JOB_NONE, JOB_HELP, JOB_STATUS, JOB_FAULT, JOB_CHECK, JOB_LOG, JOB_CAPTURE } job_t;
+typedef enum { JOB_NONE, JOB_HELP, JOB_STATUS, JOB_DETAIL, JOB_FAULT, JOB_CHECK, JOB_LOG, JOB_CAPTURE, JOB_STREAM } job_t;
 typedef enum { LOG_INFO, LOG_WARN, LOG_ERROR } level_t;
 typedef enum { EV_BOOT, EV_MODE, EV_FAULT, EV_MOTOR_STOP,
     EV_REQUEST, EV_UART, EV_CAPTURE, EV_INPUT, EV_TX_ABORT } event_kind_t;
@@ -42,6 +42,7 @@ typedef struct {
     uint32_t imu_age_ms;
     bool prepared, stopped, requested;
     driver_uart_stats_t uart;
+    app_capture_perf_t perf;
     uint32_t log_count, log_overwritten;
 } report_t;
 typedef struct {
@@ -118,6 +119,7 @@ static void take_report(report_t *r)
     r->prepared = driver_motor_prepared(); r->stopped = driver_motor_stopped();
     r->requested = app_control_balance_requested();
     driver_uart_get_stats(&r->uart);
+    r->perf = app_capture_perf();
     r->log_count = history.count; r->log_overwritten = history.overwritten;
     __set_PRIMASK(mask);
 }
@@ -224,6 +226,7 @@ static const char *stop_reason_name(driver_motor_stop_reason_t reason)
 static const char *fault_name(uint32_t faults)
 {
     switch (faults) {
+    case APP_FAULT_NONE: return "NONE";
     case APP_FAULT_IMU_TIMEOUT: return "IMU_TIMEOUT";
     case APP_FAULT_MOTOR_TIMEOUT: return "MOTOR_TIMEOUT";
     case APP_FAULT_MOTOR_ERROR: return "MOTOR_ERROR";
@@ -250,6 +253,25 @@ static const char *request_name(app_control_request_result_t code)
     return (unsigned)code < sizeof(names) / sizeof(names[0]) ? names[code] : "UNKNOWN";
 }
 
+/* Daily status is deliberately short; detail/fault retain the full snapshot. */
+static int format_status(const report_t *r, unsigned stage)
+{
+    if (stage == 0U) {
+        char ack_age[12] = "NA";
+        if (r->can.ack_age_ms != UINT32_MAX)
+            snprintf(ack_age, sizeof(ack_age), "%lu", (unsigned long)r->can.ack_age_ms);
+        return snprintf(output.line, sizeof(output.line),
+            "# S status ms=%lu mode=%s faults=0x%lX reason=%s requested=%u prepared=%u enabled=%u stopped=%u motor_fault=%u imu_age_ms=%lu motor_age_ms=%lu ack_age_ms=%s\r\n",
+            (unsigned long)r->ms, mode_name(r->mode), (unsigned long)r->faults, fault_name(r->faults),
+            r->requested, r->prepared, (r->flags & 16U) != 0U, r->stopped, (r->flags & 32U) != 0U,
+            (unsigned long)r->imu_age_ms, (unsigned long)r->motor_age, ack_age);
+    }
+    return snprintf(output.line, sizeof(output.line),
+        "# S motion roll_error_deg=%.6g rate_deg_s=%.6g wheel_rpm=%.6g iq_cmd_ma=%d iq_ma=%d\r\n",
+        (double)(r->roll - r->roll_ref) * 57.2957795, (double)r->rate * 57.2957795,
+        (double)r->wheel_rpm, (int)r->can.last_control_iq_ma, (int)r->foc.iq_ma);
+}
+
 static int format_report(const report_t *r, unsigned stage)
 {
     int length;
@@ -263,12 +285,12 @@ static int format_report(const report_t *r, unsigned stage)
             (double)r->rate * 57.2957795, (double)r->wheel_rpm, (double)r->torque);
     } else if (stage == 1U) {
         length = snprintf(output.line, sizeof(output.line),
-            "# S foc state=%u status=0x%04X fault_code=%u iq_cmd_ma=%d iq_ma=%d vq_mv=%d vbus_mv=%u ilimit_ma=%u tx_seq=%u ack_seq=%u setup_op=%u setup_result=%u init_phase=%u req_op=%u req_seq=%u\r\n",
+            "# S foc state=%u status=0x%04X fault_code=%u iq_cmd_ma=%d iq_ma=%d vq_mv=%d vbus_mv=%u ilimit_ma=%u tx_seq=%u ack_seq=%u setup_op=%u setup_result=%u init_phase=%u req_op=%u req_seq=%u ack_age_ms=%lu\r\n",
             (unsigned)r->can.setup_state, (unsigned)r->foc.status, (unsigned)(r->foc.status >> 8),
             (int)r->can.last_control_iq_ma, (int)r->foc.iq_ma, (int)r->foc.vq_mv, (unsigned)r->foc.vbus_mv, (unsigned)r->foc.ilimit_ma,
             (unsigned)r->can.last_control_sequence, (unsigned)r->foc.applied_control_sequence, (unsigned)r->foc.setup_operation,
             (unsigned)r->foc.setup_result, (unsigned)r->foc.init_phase,
-            (unsigned)r->can.request_operation, (unsigned)r->can.request_sequence);
+            (unsigned)r->can.request_operation, (unsigned)r->can.request_sequence, (unsigned long)r->can.ack_age_ms);
     } else if (stage == 2U) {
         length = snprintf(output.line, sizeof(output.line),
             "# S can tx_control=%lu tx_setup=%lu tx_stop=%lu tx_fail=%lu rx_valid=%lu rx_bad=%lu errors=%lu psr=0x%08lX ecr=0x%08lX pending=0x%08lX hal_error=0x%08lX\r\n",
@@ -296,13 +318,21 @@ static int format_report(const report_t *r, unsigned stage)
             (double)f->peer.rpm_x10 * 0.1, (double)WHEEL_TRIP_SPEED_RPM,
             (unsigned long)f->ack_age_ms, (unsigned)f->tx_sequence,
             (unsigned)f->peer.applied_control_sequence, (int)f->iq_cmd_ma, (int)f->peer.iq_ma);
-    } else {
+    } else if (stage == 5U) {
         length = snprintf(output.line, sizeof(output.line),
             "# S uart rx_running=%u tx_busy=%u errors=%lu rx_dropped=%lu tx_aborts=%lu log_count=%lu log_overwritten=%lu\r\n",
             r->uart.rx_running ? 1U : 0U, r->uart.tx_busy ? 1U : 0U,
             (unsigned long)r->uart.uart_errors, (unsigned long)r->uart.rx_dropped_bytes,
             (unsigned long)r->uart.tx_aborts, (unsigned long)r->log_count,
             (unsigned long)r->log_overwritten);
+    } else {
+        const app_capture_perf_t *p = &r->perf;
+        length = snprintf(output.line, sizeof(output.line),
+            "# S perf available=%u ticks=%lu clock_hz=%lu budget_cycles=%lu period_min_cycles=%lu period_max_cycles=%lu span_max_cycles=%lu overruns=%lu\r\n",
+            p->available ? 1U : 0U, (unsigned long)p->ticks, (unsigned long)SystemCoreClock,
+            (unsigned long)((SystemCoreClock / 1000U) * CONTROL_PERIOD_MS),
+            (unsigned long)p->period_min_cycles, (unsigned long)p->period_max_cycles,
+            (unsigned long)p->span_max_cycles, (unsigned long)p->overruns);
     }
     return length;
 }
@@ -384,20 +414,31 @@ static void export_fault(void)
 
 static void export_check(void)
 {
-    uint32_t blocks = output.check.blockers;
-    int length = snprintf(output.line, sizeof(output.line),
-        "# S check ready=%u request=%s blockers=0x%lX mode=%s run_request=%s prepared=%s output_off=%s imu=%s motor_data=%s motor_fault=%s angle=%s speed=%s faults=%s roll_error_deg=%.6g arm_deg=%.6g wheel_rpm=%.6g arm_rpm=%.6g\r\n",
-        blocks == 0U && output.check.request_result == APP_REQUEST_OK ? 1U : 0U,
-        request_name(output.check.request_result), (unsigned long)blocks,
-        blocks & APP_START_MODE ? "FAIL" : "OK", blocks & APP_START_REQUEST ? "FAIL" : "OK",
-        blocks & APP_START_PREPARED ? "FAIL" : "OK", blocks & APP_START_OUTPUT ? "FAIL" : "OK",
-        blocks & APP_START_IMU ? "FAIL" : "OK", blocks & APP_START_FEEDBACK ? "FAIL" : "OK",
-        blocks & APP_START_MOTOR_FAULT ? "FAIL" : "OK", blocks & APP_START_ANGLE ? "FAIL" : "OK",
-        blocks & APP_START_SPEED ? "FAIL" : "OK", blocks & APP_START_FAULT ? "FAIL" : "OK",
-        (double)output.check.roll_error_rad * 57.2957795,
-        (double)BALANCE_ARM_ROLL_RAD * 57.2957795,
-        (double)output.check.wheel_rpm, (double)WHEEL_ARM_SPEED_RPM);
-    if (send_line(length)) finish_job();
+    const app_control_start_check_t *c = &output.check;
+    int length;
+    if (output.stage == 0U) {
+        length = snprintf(output.line, sizeof(output.line), "# S check ready=%u request=%s\r\n",
+            c->blockers == 0U && c->request_result == APP_REQUEST_OK, request_name(c->request_result));
+    } else {
+        static const char *const failures[] = {
+            "mode=FAIL need=STOP", "run_request=FAIL need=off", "prepared=FAIL need=motor_init",
+            "output_off=FAIL need=fresh_stop_ack", "imu=FAIL need=fresh_finite_data",
+            "motor_data=FAIL need=fresh_valid_speed", "motor_fault=FAIL need=clear_fault",
+            "angle=FAIL", "speed=FAIL", "faults=FAIL need=clear_fault"
+        };
+        unsigned bit = output.stage - 1U;
+        while (bit < 10U && !(c->blockers & (1U << bit))) ++bit;
+        if (bit == 10U) { finish_job(); return; }
+        output.stage = bit + 1U;
+        if ((1U << bit) == APP_START_ANGLE)
+            length = snprintf(output.line, sizeof(output.line), "# S angle=FAIL roll_error_deg=%.6g abs_limit_deg=%.6g\r\n",
+                (double)c->roll_error_rad * 57.2957795, (double)BALANCE_ARM_ROLL_RAD * 57.2957795);
+        else if ((1U << bit) == APP_START_SPEED)
+            length = snprintf(output.line, sizeof(output.line), "# S speed=FAIL wheel_rpm=%.6g abs_limit_rpm=%.6g\r\n",
+                (double)c->wheel_rpm, (double)WHEEL_ARM_SPEED_RPM);
+        else length = snprintf(output.line, sizeof(output.line), "# S %s\r\n", failures[bit]);
+    }
+    if (send_line(length)) ++output.stage;
 }
 
 /* Console: exact commands, no prefix matching and no dynamic allocation. */
@@ -412,14 +453,16 @@ static void control_reply(app_debug_operation_t op, uint32_t id, app_control_req
 }
 
 typedef enum {
-    CMD_HELP, CMD_INFO, CMD_STATUS, CMD_CHECK, CMD_INIT, CMD_START, CMD_STOP,
+    CMD_HELP, CMD_INFO, CMD_STATUS, CMD_DETAIL, CMD_PERF, CMD_PERF_RESET, CMD_CHECK, CMD_INIT, CMD_START, CMD_STOP,
     CMD_FAULT_SHOW, CMD_FAULT_CLEAR, CMD_FAULT_FORGET, CMD_LOG_SHOW, CMD_LOG_CLEAR,
     CMD_FOLLOW_ON, CMD_FOLLOW_OFF, CMD_LEVEL_INFO, CMD_LEVEL_WARN, CMD_LEVEL_ERROR,
     CMD_CAPTURE_CONTROL, CMD_CAPTURE_IMU, CMD_CAPTURE_LONG, CMD_CAPTURE_STOP,
-    CMD_CAPTURE_STATUS, CMD_CAPTURE_FETCH, CMD_CAPTURE_CLEAR, CMD_CANCEL
+    CMD_CAPTURE_STATUS, CMD_CAPTURE_FETCH, CMD_CAPTURE_CLEAR,
+    CMD_STREAM_100, CMD_STREAM_250, CMD_STREAM_500, CMD_CANCEL
 } command_t;
 static const struct { const char *name; command_t command; } commands[] = {
-    {"help", CMD_HELP}, {"info", CMD_INFO}, {"status", CMD_STATUS}, {"check", CMD_CHECK},
+    {"help", CMD_HELP}, {"info", CMD_INFO}, {"status", CMD_STATUS}, {"status detail", CMD_DETAIL}, {"check", CMD_CHECK},
+    {"perf", CMD_PERF}, {"perf reset", CMD_PERF_RESET},
     {"motor init", CMD_INIT}, {"balance start", CMD_START}, {"balance stop", CMD_STOP},
     {"fault show", CMD_FAULT_SHOW}, {"fault clear", CMD_FAULT_CLEAR}, {"fault forget", CMD_FAULT_FORGET},
     {"log show", CMD_LOG_SHOW}, {"log clear", CMD_LOG_CLEAR},
@@ -427,6 +470,8 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"log level info", CMD_LEVEL_INFO}, {"log level warn", CMD_LEVEL_WARN}, {"log level error", CMD_LEVEL_ERROR},
     {"capture control", CMD_CAPTURE_CONTROL}, {"capture imu", CMD_CAPTURE_IMU}, {"capture long", CMD_CAPTURE_LONG},
     {"capture stop", CMD_CAPTURE_STOP}, {"capture status", CMD_CAPTURE_STATUS},
+    {"capture stream 100", CMD_STREAM_100}, {"capture stream 250", CMD_STREAM_250},
+    {"capture stream 500", CMD_STREAM_500},
     {"capture fetch", CMD_CAPTURE_FETCH}, {"capture clear", CMD_CAPTURE_CLEAR}, {"output cancel", CMD_CANCEL}
 };
 
@@ -477,13 +522,20 @@ static void dispatch(char *input)
     switch (cmd) {
     case CMD_HELP: (void)begin_job(JOB_HELP, id); break;
     case CMD_INFO:
-        reply(id, "result=ok protocol=2 can_protocol=4 app=balance uart=%u period_ms=%u build=\"%s %s\"",
+        reply(id, "result=ok protocol=3 can_protocol=4 app=balance uart=%u period_ms=%u build=\"%s %s\"",
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
         break;
-    case CMD_STATUS:
-        if (begin_job(JOB_STATUS, id)) take_report(&output.report);
+    case CMD_STATUS: case CMD_DETAIL: case CMD_PERF:
+        if (begin_job(cmd == CMD_STATUS ? JOB_STATUS : JOB_DETAIL, id)) {
+            take_report(&output.report);
+            if (cmd == CMD_PERF) output.stage = 5U; /* UART and timing rows only. */
+        }
+        break;
+    case CMD_PERF_RESET:
+        app_capture_perf_reset();
+        reply(id, "result=ok scope=timing");
         break;
     case CMD_CHECK:
         if (begin_job(JOB_CHECK, id)) app_control_check_start(&output.check);
@@ -529,27 +581,40 @@ static void dispatch(char *input)
     case CMD_LEVEL_INFO: case CMD_LEVEL_WARN: case CMD_LEVEL_ERROR:
         history.level = (level_t)(cmd - CMD_LEVEL_INFO); reply(id, "result=ok"); break;
     case CMD_CAPTURE_CONTROL: case CMD_CAPTURE_IMU: case CMD_CAPTURE_LONG: {
-        bool ok = output.kind != JOB_CAPTURE && app_capture_start(cmd == CMD_CAPTURE_IMU,
+        bool ok = output.kind != JOB_CAPTURE && output.kind != JOB_STREAM && app_capture_start(cmd == CMD_CAPTURE_IMU,
                                 cmd == CMD_CAPTURE_LONG ? APP_DEBUG_LONG_DIVIDER : 1U);
         reply(id, ok ? "result=ok capture=running" : "result=error code=CAPTURE_BUSY"); break;
     }
+    case CMD_STREAM_100: case CMD_STREAM_250: case CMD_STREAM_500:
+        if (output.kind != JOB_NONE) {
+            reply(id, "result=error code=OUTPUT_BUSY hint=output_cancel");
+        } else if (!app_capture_stream_start(cmd == CMD_STREAM_100 ? APP_DEBUG_STREAM_100_DIVIDER :
+                                            cmd == CMD_STREAM_250 ? APP_DEBUG_STREAM_250_DIVIDER :
+                                            APP_DEBUG_STREAM_500_DIVIDER)) {
+            reply(id, "result=error code=CAPTURE_BUSY");
+        } else {
+            (void)begin_job(JOB_STREAM, id);
+        }
+        break;
     case CMD_CAPTURE_STOP:
         app_capture_stop(); reply(id, "result=ok samples=%lu", (unsigned long)app_capture_status().count); break;
     case CMD_CAPTURE_STATUS: {
         app_capture_status_t status = app_capture_status();
-        reply(id, "result=ok state=%s samples=%lu capacity=%u",
-              status.state == APP_CAPTURE_RUNNING ? "running" : status.state == APP_CAPTURE_READY ? "ready" : "empty",
-              (unsigned long)status.count, APP_DEBUG_SAMPLES); break;
+        static const char *const states[] = {"empty", "running", "ready", "streaming", "draining", "done"};
+        reply(id, "result=ok state=%s samples=%lu capacity=%u queued=%lu dropped=%lu",
+              states[status.state], (unsigned long)status.count, APP_DEBUG_SAMPLES,
+              (unsigned long)status.queued, (unsigned long)status.dropped); break;
     }
     case CMD_CAPTURE_FETCH:
         if (app_capture_status().state != APP_CAPTURE_READY) reply(id, "result=error code=NO_FROZEN_CAPTURE");
         else if (begin_job(JOB_CAPTURE, id)) output.row = 0U;
         break;
     case CMD_CAPTURE_CLEAR:
-        if (output.kind == JOB_CAPTURE) reply(id, "result=error code=OUTPUT_BUSY");
+        if (output.kind == JOB_CAPTURE || output.kind == JOB_STREAM) reply(id, "result=error code=OUTPUT_BUSY");
         else { app_capture_clear(); reply(id, "result=ok"); }
         break;
     case CMD_CANCEL:
+        if (output.kind == JOB_STREAM) app_capture_clear(); /* Aborted file has no normal footer. */
         if (output.kind != JOB_NONE) reply(output.id, "result=cancelled");
         output.kind = JOB_NONE; reply(id, "result=ok"); break;
     }
@@ -670,6 +735,9 @@ void app_debug_process(void)
         } else finish_job();
         break;
     case JOB_STATUS:
+        if (send_line(format_status(&output.report, output.stage)) && ++output.stage == 2U) finish_job();
+        break;
+    case JOB_DETAIL:
         if (send_line(format_report(&output.report, output.stage)) && ++output.stage == REPORT_ROWS) finish_job();
         break;
     case JOB_FAULT: export_fault(); break;
@@ -678,6 +746,24 @@ void app_debug_process(void)
         int length = app_capture_format_row(output.row, output.line, sizeof(output.line));
         if (length == 0) finish_job();
         else if (send_line(length)) ++output.row;
+        break;
+    }
+    case JOB_STREAM: {
+        if (output.stage < 4U) {
+            if (send_line(app_capture_format_row(output.stage, output.line, sizeof(output.line)))) ++output.stage;
+        } else if (output.stage == 4U) {
+            int length = app_capture_stream_peek(output.line, sizeof(output.line));
+            if (length > 0) {
+                if (send_line(length)) app_capture_stream_advance();
+            } else if (app_capture_status().state == APP_CAPTURE_DRAINING) {
+                ++output.stage;
+            }
+        } else if (send_line(app_capture_format_row(output.stage - 1U, output.line, sizeof(output.line)))) {
+            if (++output.stage == 7U) {
+                app_capture_stream_finish();
+                finish_job();
+            }
+        }
         break;
     }
     case JOB_LOG:

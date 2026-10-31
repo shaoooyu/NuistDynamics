@@ -4,7 +4,7 @@
 
 ## 当前源码配置
 
-以下按 2026-10-31 的 [config.h](config.h)、[driver_motor.c](driver_motor.c)、[foc_can_feedback.h](foc_can_feedback.h) 核对。编译覆盖和 Flash 参数可能改变实际运行设置，连接后用 `info`、`status`、菜单及 CSV 参数头确认。
+以下按 2026-10-31 的 [config.h](config.h)、[driver_motor.c](driver_motor.c)、[foc_can_feedback.h](foc_can_feedback.h) 核对。编译覆盖和 Flash 参数可能改变实际运行设置，连接后用 `info`、`status detail`、菜单及 CSV 参数头确认。
 
 | 项目 | 源码值 | 含义 |
 | --- | --- | --- |
@@ -52,7 +52,7 @@
 3. 等机械接近静止，检查实际 PID、直立偏置、IMU/电机方向。增益源码默认全零；有效版本 4 存档可能覆盖。`check` 检查入场条件，`status` 中 prepared、stopped 和故障状态用于确认。
 4. 首页长按中键约 1 s，或发 `balance start`。进入 ARMING 后 QUERY → ARM → 零 Iq，等待本次零指令回执、有效速度及 RUN/POWERED，才进入 BALANCE。启动平衡不会隐式 INIT。
 5. 首页短按中键或 `balance stop` 撤销请求并停止。驱动取消待发送旧目标，发送 STOP，等待新完整反馈确认 SESSION/RUN/POWERED 关闭、INIT 结束。`stopped=1` 表示输出关闭，飞轮仍可能惯性转动；确认前拒绝重启和参数写入。
-6. 异常先保存 `fault show`、`log show`、`status`。撤销启动请求，再显式清故障；后台执行 STOP → QUERY → CLEAR，成功留在 STOP。对齐失效时重新 INIT，不会自动恢复平衡。
+6. 异常先保存 `fault show`、`log show`、`status detail`。撤销启动请求，再显式清故障；后台执行 STOP → QUERY → CLEAR，成功留在 STOP。对齐失效时重新 INIT，不会自动恢复平衡。
 
 `accepted` 只是请求受理。参数操作、启动条件、串口诊断和采集结束的完整语义见对应文档；`capture stop` 只停止采集。
 

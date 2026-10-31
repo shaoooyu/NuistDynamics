@@ -12,6 +12,9 @@
 
 _Static_assert(APP_DEBUG_SAMPLES > 0U, "Capture must have storage");
 _Static_assert(APP_DEBUG_LONG_DIVIDER > 0U, "Capture divider must be positive");
+_Static_assert(APP_DEBUG_STREAM_100_DIVIDER > 0U, "100 Hz stream divider must be positive");
+_Static_assert(APP_DEBUG_STREAM_250_DIVIDER > 0U, "250 Hz stream divider must be positive");
+_Static_assert(APP_DEBUG_STREAM_500_DIVIDER > 0U, "500 Hz stream divider must be positive");
 
 typedef struct {
     uint32_t tick, ms, cycles, period, work, imu_seq, imu_age, motor_age;
@@ -30,6 +33,8 @@ static struct {
     debug_sample_t samples[APP_DEBUG_SAMPLES], pending;
     volatile app_capture_state_t phase;
     volatile uint32_t count;
+    volatile uint32_t queued, dropped;
+    uint32_t write_index, read_index;
     bool imu_only, have_tick, have_imu;
     uint32_t tick, previous_cycles, start_cycles, last_imu_seq;
     uint32_t period_min, period_max, work_max, overruns, repeated, skipped;
@@ -38,6 +43,31 @@ static struct {
 } capture;
 
 static bool initialized;
+static struct {
+    app_capture_perf_t stats;
+    uint32_t start, previous;
+    bool have_previous;
+} perf;
+
+void app_capture_perf_reset(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    perf.stats = (app_capture_perf_t){0};
+    perf.have_previous = false;
+    __set_PRIMASK(mask);
+}
+
+app_capture_perf_t app_capture_perf(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    app_capture_perf_t result = perf.stats;
+    result.available = initialized;
+    if (result.period_min_cycles == UINT32_MAX) result.period_min_cycles = 0U;
+    __set_PRIMASK(mask);
+    return result;
+}
 
 static void snapshot_motor(debug_sample_t *s)
 {
@@ -63,6 +93,8 @@ bool app_capture_init(void)
     initialized = (DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0U;
     capture.phase = APP_CAPTURE_EMPTY;
     capture.count = 0U;
+    capture.queued = capture.dropped = 0U;
+    app_capture_perf_reset();
     return initialized;
 }
 
@@ -70,21 +102,23 @@ app_capture_status_t app_capture_status(void)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    app_capture_status_t status = {capture.phase, capture.count};
+    app_capture_status_t status = {capture.phase, capture.count, capture.queued, capture.dropped};
     __set_PRIMASK(mask);
     return status;
 }
 
-/* Existing finite recorder: start/freeze in main, sample only in TIM7. */
-bool app_capture_start(bool new_imu_only, uint32_t divider)
+/* Main-loop lifecycle, sampling only in TIM7; both modes share the buffer. */
+static bool start_capture(bool new_imu_only, uint32_t divider, bool stream)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    if (!initialized || divider == 0U || capture.phase == APP_CAPTURE_RUNNING) {
+    if (!initialized || divider == 0U || capture.phase == APP_CAPTURE_RUNNING ||
+        capture.phase == APP_CAPTURE_STREAMING || capture.phase == APP_CAPTURE_DRAINING) {
         __set_PRIMASK(mask);
         return false;
     }
     capture.count = 0U;
+    capture.queued = capture.dropped = capture.write_index = capture.read_index = 0U;
     capture.tick = 0U;
     capture.sample_divider = divider;
     capture.divider_count = 0U;
@@ -94,9 +128,19 @@ bool app_capture_start(bool new_imu_only, uint32_t divider)
     capture.period_max = capture.work_max = capture.overruns = capture.repeated = capture.skipped = 0U;
     capture.tuning = *app_balance_current_tuning();
     __DMB();
-    capture.phase = APP_CAPTURE_RUNNING;
+    capture.phase = stream ? APP_CAPTURE_STREAMING : APP_CAPTURE_RUNNING;
     __set_PRIMASK(mask);
     return true;
+}
+
+bool app_capture_start(bool imu_only, uint32_t divider)
+{
+    return start_capture(imu_only, divider, false);
+}
+
+bool app_capture_stream_start(uint32_t divider)
+{
+    return start_capture(false, divider, true);
 }
 
 void app_capture_stop(void)
@@ -106,6 +150,8 @@ void app_capture_stop(void)
     if (capture.phase == APP_CAPTURE_RUNNING) {
         __DMB();
         capture.phase = capture.count != 0U ? APP_CAPTURE_READY : APP_CAPTURE_EMPTY;
+    } else if (capture.phase == APP_CAPTURE_STREAMING) {
+        capture.phase = APP_CAPTURE_DRAINING;
     }
     __set_PRIMASK(mask);
 }
@@ -116,16 +162,19 @@ void app_capture_clear(void)
     __disable_irq();
     capture.phase = APP_CAPTURE_EMPTY;
     capture.count = 0U;
+    capture.queued = capture.dropped = 0U;
     __set_PRIMASK(mask);
     /* An already submitted UART DMA packet may still finish. */
 }
 
 void app_capture_control_begin(void)
 {
-    /* Main-loop commands cannot run between begin/end in TIM7. No snapshots,
-     * timestamps or balance debug writes when idle/ready/exporting. */
-    if (!initialized || capture.phase != APP_CAPTURE_RUNNING) return;
+    if (!initialized) return;
     uint32_t now = DWT->CYCCNT;
+    perf.start = now;
+    /* Main-loop commands cannot run between begin/end in TIM7. When not
+     * recording, only continuous timing remains active. */
+    if (capture.phase != APP_CAPTURE_RUNNING && capture.phase != APP_CAPTURE_STREAMING) return;
     capture.pending.tick = ++capture.tick;
     capture.pending.ms = HAL_GetTick();
     capture.pending.cycles = now;
@@ -146,9 +195,9 @@ void app_capture_control_begin(void)
     capture.start_cycles = DWT->CYCCNT;
 }
 
-void app_capture_control_end(void)
+static void capture_control_end(void)
 {
-    if (!initialized || capture.phase != APP_CAPTURE_RUNNING) return;
+    if (capture.phase != APP_CAPTURE_RUNNING && capture.phase != APP_CAPTURE_STREAMING) return;
     capture.pending.work = (uint32_t)(DWT->CYCCNT - capture.start_cycles);
     if (capture.pending.period != 0U) {
         if (capture.pending.period < capture.period_min) capture.period_min = capture.pending.period;
@@ -173,6 +222,10 @@ void app_capture_control_end(void)
         return;
     }
     capture.divider_count = capture.sample_divider - 1U;
+    if (capture.phase == APP_CAPTURE_STREAMING && capture.queued == APP_DEBUG_SAMPLES) {
+        ++capture.dropped;
+        return; /* Control never waits for the consumer or UART. */
+    }
     capture.pending.mode = (uint32_t)app_control_mode;
     capture.pending.faults = app_fault_flags;
     capture.pending.torque = app_control_torque_nm;
@@ -180,6 +233,14 @@ void app_capture_control_end(void)
     capture.pending.rate_ref = app_balance_debug.rate_ref_rad_s;
     if (app_balance_debug.valid) capture.pending.flags |= 128U;
     snapshot_motor(&capture.pending);
+    if (capture.phase == APP_CAPTURE_STREAMING) {
+        capture.samples[capture.write_index] = capture.pending;
+        capture.write_index = (capture.write_index + 1U) % APP_DEBUG_SAMPLES;
+        ++capture.count;
+        __DMB();
+        ++capture.queued;
+        return;
+    }
     capture.samples[capture.count] = capture.pending;
     ++capture.count;
     if (capture.count == APP_DEBUG_SAMPLES) {
@@ -187,6 +248,25 @@ void app_capture_control_end(void)
         capture.phase = APP_CAPTURE_READY;
         app_debug_capture_ready(capture.count);
     }
+}
+
+void app_capture_control_end(void)
+{
+    if (!initialized) return;
+    capture_control_end();
+    uint32_t span = (uint32_t)(DWT->CYCCNT - perf.start);
+    if (perf.have_previous) {
+        uint32_t period = (uint32_t)(perf.start - perf.previous);
+        if (period < perf.stats.period_min_cycles) perf.stats.period_min_cycles = period;
+        if (period > perf.stats.period_max_cycles) perf.stats.period_max_cycles = period;
+    } else {
+        perf.stats.period_min_cycles = UINT32_MAX;
+    }
+    perf.previous = perf.start;
+    perf.have_previous = true;
+    ++perf.stats.ticks;
+    if (span > perf.stats.span_max_cycles) perf.stats.span_max_cycles = span;
+    if (span >= (SystemCoreClock / 1000U) * CONTROL_PERIOD_MS) ++perf.stats.overruns;
 }
 
 static int format_sample(const debug_sample_t *s, char *line, size_t capacity)
@@ -204,12 +284,47 @@ static int format_sample(const debug_sample_t *s, char *line, size_t capacity)
         (int)s->vq_mv, (unsigned)s->vbus_mv);
 }
 
+int app_capture_stream_peek(char *line, size_t capacity)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    if ((capture.phase != APP_CAPTURE_STREAMING && capture.phase != APP_CAPTURE_DRAINING) || !capture.queued) {
+        __set_PRIMASK(mask);
+        return 0;
+    }
+    debug_sample_t sample = capture.samples[capture.read_index];
+    __set_PRIMASK(mask);
+    return format_sample(&sample, line, capacity);
+}
+
+void app_capture_stream_advance(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    if (capture.queued) {
+        capture.read_index = (capture.read_index + 1U) % APP_DEBUG_SAMPLES;
+        --capture.queued;
+    }
+    __set_PRIMASK(mask);
+}
+
+void app_capture_stream_finish(void)
+{
+    if (capture.phase == APP_CAPTURE_DRAINING && capture.queued == 0U)
+        capture.phase = APP_CAPTURE_DONE;
+}
+
 int app_capture_format_row(uint32_t row, char *line, size_t capacity)
 {
-    if (capture.phase != APP_CAPTURE_READY || row > capture.count + 4U) return 0;
+    bool stream = capture.phase == APP_CAPTURE_STREAMING || capture.phase == APP_CAPTURE_DRAINING;
+    if (!stream && (capture.phase != APP_CAPTURE_READY || row > capture.count + 4U)) return 0;
     driver_uart_stats_t uart;
     driver_uart_get_stats(&uart);
     if (row == 0U) {
+        if (stream) return snprintf(line, capacity,
+            "# debug_stream_v1 can_protocol=4 clock_hz=%lu imu_only=0 divider=%lu control_period_ms=%lu\r\n",
+            (unsigned long)SystemCoreClock, (unsigned long)capture.sample_divider,
+            (unsigned long)CONTROL_PERIOD_MS);
         int length = snprintf(line, capacity,
             "# debug_v3 can_protocol=4 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu\r\n",
             (unsigned long)SystemCoreClock, (unsigned long)capture.count, capture.imu_only ? 1U : 0U,
@@ -242,6 +357,16 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
     }
     if (row == 3U) {
         return snprintf(line, capacity, "tick,ms,cycles,period_cycles,work_cycles,imu_seq,imu_age_cycles,motor_age_ms,mode,faults,flags,roll_rad,rate_rad_s,wheel_rpm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s,iq_cmd_ma,iq_ma,foc_status,ilimit_ma,tx_seq,ack_seq,vq_mv,vbus_mv\r\n");
+    }
+    if (stream) {
+        if (capture.phase != APP_CAPTURE_DRAINING || capture.queued != 0U) return 0;
+        if (row == 4U) return snprintf(line, capacity,
+            "# stream_end samples=%lu dropped=%lu ticks=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu uart_errors=%lu tx_aborts=%lu\r\n",
+            (unsigned long)capture.count, (unsigned long)capture.dropped, (unsigned long)capture.tick,
+            (unsigned long)(capture.period_min == UINT32_MAX ? 0U : capture.period_min),
+            (unsigned long)capture.period_max, (unsigned long)capture.work_max,
+            (unsigned long)capture.overruns, (unsigned long)uart.uart_errors, (unsigned long)uart.tx_aborts);
+        return row == 5U ? snprintf(line, capacity, "# end\r\n") : 0;
     }
     if (row < capture.count + 4U) {
         return format_sample(&capture.samples[row - 4U], line, capacity);

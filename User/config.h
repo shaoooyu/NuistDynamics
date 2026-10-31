@@ -91,6 +91,11 @@
 #define APP_DEBUG_LONG_DIVIDER  10U
 #endif
 
+/* Continuous CSV rates at the current 2 ms control period. Shared RAM buffer. */
+#define APP_DEBUG_STREAM_100_DIVIDER 5U
+#define APP_DEBUG_STREAM_250_DIVIDER 2U
+#define APP_DEBUG_STREAM_500_DIVIDER 1U
+
 /* Conversion used only when passing reaction-wheel feedback to the balance
  * algorithm, whose internal angular-speed unit is rad/s. */
 #define RAD_S_PER_RPM            0.1047197551f
