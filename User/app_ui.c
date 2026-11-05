@@ -50,6 +50,7 @@ typedef struct {
     uint32_t faults;
     driver_imu_data_t imu;
     driver_motor_feedback_t motor[DRIVER_MOTOR_COUNT];
+    uint16_t vbus_mv;
     driver_comm_command_t command;
     bool motor_stop_valid;
     driver_motor_stop_reason_t motor_stop_reason;
@@ -64,8 +65,8 @@ static unsigned int fault_pages;
 static unsigned int loop_index;
 static unsigned int field_index;
 static unsigned int step_index;
-static float edit_value;
-static float edit_original;
+static double edit_value;
+static double edit_original;
 static bool editing;
 static bool balance_start_armed;
 static app_balance_tuning_t draft;
@@ -87,7 +88,7 @@ static uint32_t retry_since;
 
 static const char *const loop_names[] = {"Wheel", "Roll angle", "Roll rate"};
 static const char *const field_names[] = {"Kp", "Ki", "Kd", "Limit"};
-static const float steps[] = {0.0001f, 0.001f, 0.01f, 0.1f, 1.0f, 10.0f};
+static const double steps[] = {0.000001, 0.00001, 0.0001, 0.001, 0.01, 0.1, 1.0, 10.0};
 
 /* Page content is kept as data wherever the navigation and the drawing use
  * the same labels.  This avoids a second copy of the menu tree silently
@@ -156,6 +157,7 @@ static void capture_snapshot(void)
         snapshot.motor[i] = driver_motor_feedback[i];
     }
     snapshot.command = driver_comm_command;
+    snapshot.vbus_mv = driver_motor_protocol_feedback[DRIVER_MOTOR_REACTION_WHEEL].vbus_mv;
     /* Copy only the frozen fields used on screen, not the full CAN report. */
     snapshot.motor_stop_valid = driver_motor_diag.first_stop.valid != 0U;
     snapshot.motor_stop_reason = driver_motor_diag.first_stop.reason;
@@ -251,7 +253,7 @@ static void row(unsigned int index, uint16_t color, const char *format, ...)
     wanted[index].spans[0].compact = color == UI_MUTED;
 }
 
-static void number(char *out, size_t capacity, float value, unsigned int decimals);
+static void number(char *out, size_t capacity, double value, unsigned int decimals);
 
 /* A numeric field is two strips high. Long values fall back as a whole to
  * regular type; no sign or significant digit is silently clipped. */
@@ -275,17 +277,18 @@ static void metric(unsigned int index, unsigned int slot, unsigned int x,
 
 /* newlib-nano has no float printf. Bound before casting, retaining the sign
  * of negative fractional numbers, including values rounded to zero. */
-static void number(char *out, size_t capacity, float value, unsigned int decimals)
+static void number(char *out, size_t capacity, double value, unsigned int decimals)
 {
-    static const unsigned long powers[] = {1UL, 10UL, 100UL, 1000UL, 10000UL};
+    static const unsigned long powers[] = {1UL, 10UL, 100UL, 1000UL, 10000UL, 100000UL, 1000000UL};
     unsigned long scale = powers[decimals];
-    float magnitude = fabsf(value) * (float)scale;
+    /* Scale in double so six decimals still round correctly near 999. */
+    double magnitude = fabs(value) * (double)scale;
     if (!isfinite(value)) {
         (void)snprintf(out, capacity, "--");
-    } else if (!isfinite(magnitude) || magnitude > 9999999.0f) {
+    } else if (!isfinite(magnitude) || magnitude > 999999999.0) {
         (void)snprintf(out, capacity, "OVR");
     } else {
-        unsigned long rounded = (unsigned long)(magnitude + 0.5f);
+        unsigned long rounded = (unsigned long)(magnitude + 0.5);
         if (decimals == 0U) {
             (void)snprintf(out, capacity, "%s%lu", signbit(value) ? "-" : "+", rounded);
         } else {
@@ -332,13 +335,20 @@ static void header(void)
     wanted[1].short_rule = true;
     wanted[1].rule_color = UI_ACCENT;
     if (page == PAGE_HOME) {
-        /* Report the actual controller state, using the same text treatment
-         * as the rounded panels below. */
-        field(0U, 1U, 144U, 84U, UI_TEXT, TFT_UI_CENTER,
-              has_fault() ? "FAULT" : snapshot.mode == APP_CONTROL_STOP ? "OFF" :
-              snapshot.mode == APP_CONTROL_PREPARING ? "INIT" : mode_name());
+        /* FOC reports bus voltage even while stopped; only feedback age gates it. */
+        bool valid = fresh(snapshot.motor[DRIVER_MOTOR_REACTION_WHEEL].valid,
+                           snapshot.motor[DRIVER_MOTOR_REACTION_WHEEL].timestamp_ms,
+                           MOTOR_TIMEOUT_MS);
+        char voltage[8] = "-- V";
+        if (valid) {
+            unsigned int centivolts = ((unsigned int)snapshot.vbus_mv + 5U) / 10U;
+            (void)snprintf(voltage, sizeof(voltage), "%u.%02uV",
+                           centivolts / 100U, centivolts % 100U);
+        }
+        field(0U, 1U, 144U, 84U, valid ? UI_TEXT : UI_WARNING,
+              TFT_UI_CENTER, voltage);
         wanted[0].spans[1].bold = true;
-        /* Both labels use the 12px bold font; BALANCE fits the 84px field. */
+        /* Voltage and unit fit the existing 84px field at the 12px font size. */
         wanted[0].spans[1].compact = false;
     }
 }
@@ -435,7 +445,7 @@ static void begin_edit(void)
 {
     edit_value = *parameter() * display_scale();
     edit_original = edit_value;
-    step_index = 1U;
+    step_index = 3U;
     editing = true;
     refresh_needed = true;
 }
@@ -467,12 +477,12 @@ static void handle_edit_key(driver_key_t key)
     } else if (key == DRIVER_KEY_LEFT) {
         step_index = (step_index + 1U) % step_count;
     } else if (key == DRIVER_KEY_UP || key == DRIVER_KEY_DOWN) {
-        float next = edit_value +
+        double next = edit_value +
             (key == DRIVER_KEY_UP ? steps[step_index] : -steps[step_index]);
         /* UI numeric range only, not a validated actuator safety limit. */
         float minimum = loop_index == 3U ? -180.0f : 0.0f;
         float maximum = loop_index == 3U ? 180.0f : 999.0f;
-        edit_value = fminf(maximum, fmaxf(minimum, next));
+        edit_value = fmin(maximum, fmax(minimum, next));
     } else if (key == DRIVER_KEY_CENTER) {
         /* Avoid a degree/radian round trip modifying untouched values. */
         if (edit_value != edit_original) {
@@ -861,20 +871,20 @@ static void params_page(void)
     }
 }
 
-/* The value stays in its list row during editing. Four decimals preserve
+/* The value stays in its list row during editing. Six decimals preserve
  * the smallest selectable step; the caption carries units or edit step. */
 static void parameter_value(unsigned int index, unsigned int item_index,
                             unsigned int loop, unsigned int parameter_field)
 {
     bool active = editing && selection == item_index;
     char text[16];
-    float value = active ? edit_value :
+    double value = active ? edit_value :
         *parameter_at(loop, parameter_field) * display_scale_for(loop, parameter_field);
-    number(text, sizeof(text), value, 4U);
+    number(text, sizeof(text), value, 6U);
     field(index, 1U, 72U, 156U, active ? UI_ACCENT : UI_TEXT, TFT_UI_RIGHT, text);
     wanted[index].spans[1].bold = selection == item_index;
     if (active) {
-        number(text, sizeof(text), steps[step_index], 4U);
+        number(text, sizeof(text), steps[step_index], 6U);
         row(index + 1U, UI_MUTED, "Step %s", text + 1U);
     } else {
         row(index + 1U, UI_MUTED, "%s", parameter_unit_for(loop, parameter_field));
@@ -932,10 +942,10 @@ static void slots_page(void)
 static void edit_change(void)
 {
     /* Compare in display units against the value captured on entry. */
-    float change = edit_value - edit_original;
-    if (fabsf(change) < 0.00005f) change = 0.0f;
+    double change = edit_value - edit_original;
+    if (fabs(change) < 0.0000005) change = 0.0f;
     char text[16];
-    number(text, sizeof(text), change, 4U);
+    number(text, sizeof(text), change, 6U);
     /* Leave one blank strip after the final parameter panel and before
      * the navigation footer. */
     field(16U, 0U, 12U, 72U, UI_MUTED, TFT_UI_LEFT, "Change");
@@ -983,10 +993,7 @@ static void home_layout(void)
     panel(0U, 0U, false, false);
     wanted[0].surface_x = 140U;
     wanted[0].surface_width = 92U;
-    wanted[0].surface_color = has_fault() ? UI_STATE_FAULT :
-        snapshot.mode == APP_CONTROL_BALANCE ? UI_STATE_ON :
-        (snapshot.mode == APP_CONTROL_ARMING || snapshot.mode == APP_CONTROL_PREPARING)
-        ? UI_STATE_WAIT : UI_STATE_OFF;
+    wanted[0].surface_color = UI_PANEL;
     panel(2U, 3U, false, false);
     panel(5U, 6U, false, false);
     panel(9U, 11U, true, false);
