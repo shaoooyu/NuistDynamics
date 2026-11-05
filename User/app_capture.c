@@ -1,5 +1,6 @@
 #include "app_capture.h"
 #include "app_balance.h"
+#include "app_identify.h"
 #include "app_control.h"
 #include "app_debug.h"
 #include "app_fault.h"
@@ -9,6 +10,7 @@
 #include "driver_uart.h"
 #include "main.h"
 #include <stdio.h>
+#include <string.h>
 #include <float.h>
 #include <string.h>
 
@@ -26,8 +28,14 @@ typedef struct {
     uint16_t foc_status, ilimit, tx_seq, ack_seq;
     int16_t vq_mv;
     uint16_t vbus_mv;
+    uint32_t ident_run, ident_tick, ident_status;
+    float ident_base, ident_requested, ident_applied;
+    float rate_filtered;
+    uint32_t filter_valid;
+    float rate_slow, nominal_raw, dynamic_added, dynamic_shadow, dynamic_roll_ref, dynamic_rate_ref;
+    uint32_t dynamic_flags;
 } debug_sample_t;
-_Static_assert(sizeof(debug_sample_t) == 84U, "Update RAM budget if changed");
+_Static_assert(sizeof(debug_sample_t) == 144U, "Update RAM budget if changed");
 
 
 /* Recorder state: written by TIM7, commands synchronize through PRIMASK. */
@@ -42,6 +50,10 @@ static struct {
     uint32_t period_min, period_max, work_max, overruns, repeated, skipped;
     uint32_t sample_divider, divider_count;
     app_balance_tuning_t tuning;
+    bool identify;
+    uint8_t identify_profile;
+    unsigned filter_mode;
+    unsigned dynamic_mode;
 } capture;
 
 static bool initialized;
@@ -110,7 +122,7 @@ app_capture_status_t app_capture_status(void)
 }
 
 /* Main-loop lifecycle, sampling only in TIM7; both modes share the buffer. */
-static bool start_capture(bool new_imu_only, uint32_t divider, bool stream)
+static bool start_capture(bool new_imu_only, uint32_t divider, bool stream, bool identify)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
@@ -129,6 +141,10 @@ static bool start_capture(bool new_imu_only, uint32_t divider, bool stream)
     capture.period_min = UINT32_MAX;
     capture.period_max = capture.work_max = capture.overruns = capture.repeated = capture.skipped = 0U;
     capture.tuning = *app_balance_current_tuning();
+    capture.identify = identify;
+    capture.identify_profile = app_identify_snapshot().profile;
+    capture.filter_mode = app_balance_rate_filter_mode();
+    capture.dynamic_mode = app_balance_dynamic_mode();
     __DMB();
     capture.phase = stream ? APP_CAPTURE_STREAMING : APP_CAPTURE_RUNNING;
     __set_PRIMASK(mask);
@@ -137,18 +153,57 @@ static bool start_capture(bool new_imu_only, uint32_t divider, bool stream)
 
 bool app_capture_start(bool imu_only, uint32_t divider)
 {
-    return start_capture(imu_only, divider, false);
+    return start_capture(imu_only, divider, false, false);
 }
 
 bool app_capture_stream_start(uint32_t divider)
 {
-    return start_capture(false, divider, true);
+    return start_capture(false, divider, true, false);
+}
+
+bool app_capture_identification_start(void)
+{
+#if APP_IDENTIFICATION_ENABLE
+    return start_capture(false, 1U, true, true);
+#else
+    return false;
+#endif
+}
+bool app_capture_identification(void)
+{
+#if APP_IDENTIFICATION_ENABLE
+    return capture.identify;
+#else
+    return false;
+#endif
+}
+bool app_capture_identification_ready(void)
+{
+    return app_capture_identification_blocker() == NULL;
+}
+const char *app_capture_identification_blocker(void)
+{
+#if !APP_IDENTIFICATION_ENABLE
+    return "IDENT_DISABLED";
+#else
+    if (!capture.identify || capture.phase != APP_CAPTURE_STREAMING) return "CAPTURE_NOT_STREAMING";
+    if (capture.sample_divider != 1U) return "CAPTURE_RATE";
+    if (capture.dropped) return "CAPTURE_DROPPED";
+    if (capture.overruns) return "CONTROL_OVERRUN";
+    if (capture.queued >= (APP_DEBUG_SAMPLES*3U+3U)/4U) return "CAPTURE_BACKLOG";
+    if (memcmp(&capture.tuning, app_balance_current_tuning(), sizeof(capture.tuning)) != 0) return "TUNING_CHANGED";
+    if (capture.identify_profile != app_identify_snapshot().profile) return "PROFILE_CHANGED";
+    if (capture.filter_mode != app_balance_rate_filter_mode()) return "FILTER_CHANGED";
+    if (capture.dynamic_mode != app_balance_dynamic_mode()) return "DYNAMIC_CHANGED";
+    return NULL;
+#endif
 }
 
 void app_capture_stop(void)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
+    app_identify_recording(false);
     if (capture.phase == APP_CAPTURE_RUNNING) {
         __DMB();
         capture.phase = capture.count != 0U ? APP_CAPTURE_READY : APP_CAPTURE_EMPTY;
@@ -162,6 +217,7 @@ void app_capture_clear(void)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
+    app_identify_recording(false);
     capture.phase = APP_CAPTURE_EMPTY;
     capture.count = 0U;
     capture.queued = capture.dropped = 0U;
@@ -172,6 +228,7 @@ void app_capture_clear(void)
 void app_capture_control_begin(void)
 {
     if (!initialized) return;
+    app_identify_recording(app_capture_identification_ready());
     uint32_t now = DWT->CYCCNT;
     perf.start = now;
     /* Main-loop commands cannot run between begin/end in TIM7. When not
@@ -233,8 +290,25 @@ static void capture_control_end(void)
     capture.pending.torque = app_control_torque_nm;
     capture.pending.roll_ref = app_balance_debug.roll_ref_rad;
     capture.pending.rate_ref = app_balance_debug.rate_ref_rad_s;
+    capture.pending.rate_filtered = app_balance_debug.valid ? app_balance_debug.rate_filtered_rad_s : capture.pending.rate;
+    capture.pending.filter_valid = app_balance_debug.valid && app_balance_debug.rate_filter_valid;
+    capture.pending.rate_slow = app_balance_debug.rate_slow_rad_s;
+    capture.pending.nominal_raw = app_balance_debug.nominal_raw_nm;
+    capture.pending.dynamic_added = app_balance_debug.dynamic_added_nm;
+    capture.pending.dynamic_shadow = app_balance_debug.dynamic_shadow_nm;
+    capture.pending.dynamic_roll_ref = app_balance_debug.dynamic_roll_ref_rad;
+    capture.pending.dynamic_rate_ref = app_balance_debug.dynamic_rate_ref_rad_s;
+    capture.pending.dynamic_flags = app_balance_debug.valid ? app_balance_debug.dynamic_flags : 0U;
     if (app_balance_debug.valid) capture.pending.flags |= 128U;
     snapshot_motor(&capture.pending);
+    app_identify_snapshot_t ident = app_identify_snapshot();
+    capture.pending.ident_run = ident.run_id;
+    capture.pending.ident_tick = ident.tick;
+    capture.pending.ident_status = ((uint32_t)ident.phase << 3U) |
+        ((uint32_t)ident.reason << 6U) | ((uint32_t)ident.profile << 11U);
+    capture.pending.ident_base = ident.base_nm;
+    capture.pending.ident_requested = ident.requested_nm;
+    capture.pending.ident_applied = ident.applied_nm;
     if (capture.phase == APP_CAPTURE_STREAMING) {
         capture.samples[capture.write_index] = capture.pending;
         capture.write_index = (capture.write_index + 1U) % APP_DEBUG_SAMPLES;
@@ -306,16 +380,29 @@ static uint32_t binary_crc32(const uint8_t *data, size_t size)
     }
     return crc ^ UINT32_MAX;
 }
-void app_capture_binary_frame(uint8_t frame[APP_CAPTURE_BINARY_FRAME_SIZE], uint8_t type,
+unsigned app_capture_binary_schema(void)
+{
+    return capture.identify ? (capture.dynamic_mode ? 4U : 3U) : 1U;
+}
+uint16_t app_capture_binary_frame_bytes(void)
+{
+    return app_capture_binary_schema() == 4U ? APP_CAPTURE_DYNAMIC_FRAME_SIZE : APP_CAPTURE_BINARY_FRAME_SIZE;
+}
+uint16_t app_capture_binary_sample_bytes(void)
+{
+    return app_capture_binary_schema() == 4U ? APP_CAPTURE_DYNAMIC_PAYLOAD_SIZE : APP_CAPTURE_BINARY_PAYLOAD_SIZE;
+}
+void app_capture_binary_frame(uint8_t *frame, uint8_t type,
                               uint32_t sequence, const uint8_t *payload, uint16_t size)
 {
-    memset(frame, 0, APP_CAPTURE_BINARY_FRAME_SIZE);
-    memcpy(frame, "NDB1", 4U);
-    frame[4] = 1U; frame[5] = type;
+    const uint16_t length = app_capture_binary_frame_bytes();
+    memset(frame, 0, length);
+    memcpy(frame, length == APP_CAPTURE_DYNAMIC_FRAME_SIZE ? "NDB2" : "NDB1", 4U);
+    frame[4] = length == APP_CAPTURE_DYNAMIC_FRAME_SIZE ? 2U : 1U; frame[5] = type;
     binary_u16(frame + 6U, size);
     binary_u32(frame + 8U, sequence);
     if (size) memcpy(frame + 12U, payload, size);
-    binary_u32(frame + 96U, binary_crc32(frame, 96U));
+    binary_u32(frame + length - 4U, binary_crc32(frame, length - 4U));
 }
 
 static int format_sample(const debug_sample_t *s, char *line, size_t capacity)
@@ -349,11 +436,11 @@ int app_capture_stream_peek(char *line, size_t capacity)
 void app_capture_stream_begin_binary(uint8_t payload[24], uint32_t id)
 {
     const uint32_t words[] = {id, SystemCoreClock, capture.sample_divider,
-        CONTROL_PERIOD_MS, 4U, 1U};
+        CONTROL_PERIOD_MS, 4U, app_capture_binary_schema()};
     for (unsigned i = 0; i < 6U; ++i) binary_u32(payload + 4U * i, words[i]);
 }
 
-bool app_capture_stream_peek_binary(uint8_t payload[84])
+bool app_capture_stream_peek_binary(uint8_t *payload)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
@@ -368,6 +455,26 @@ bool app_capture_stream_peek_binary(uint8_t payload[84])
     const float floats[] = {s.roll, s.rate, s.wheel_rpm, s.torque, s.roll_ref, s.rate_ref};
     const uint16_t shorts[] = {(uint16_t)s.iq_cmd_2ma, (uint16_t)s.iq_2ma,
         s.foc_status, s.ilimit, s.tx_seq, s.ack_seq, (uint16_t)s.vq_mv, s.vbus_mv};
+    if (capture.identify) {
+        const uint32_t ident_words[] = {s.tick, s.ms, s.imu_seq, 0U, s.motor_age,
+            s.ident_run, s.ident_tick, s.ident_status | (s.mode & 7U) |
+            ((s.flags & 255U) << 16U) | ((s.faults & 127U) << 24U) |
+            (s.filter_valid ? 0x80000000U : 0U)};
+        const float ident_floats[] = {s.roll, s.rate, s.wheel_rpm, s.ident_base,
+            s.ident_requested, s.ident_applied, s.torque, s.roll_ref, s.rate_ref};
+        for (unsigned i=0; i<8U; ++i) binary_u32(payload+i*4U, ident_words[i]);
+        /* schema 3: replaces imu_age word with filtered gyro, explicitly named. */
+        binary_f32(payload+12U, s.rate_filtered);
+        for (unsigned i=0; i<9U; ++i) binary_f32(payload+32U+i*4U, ident_floats[i]);
+        for (unsigned i=0; i<8U; ++i) binary_u16(payload+68U+i*2U, shorts[i]);
+        if (app_capture_binary_schema() == 4U) {
+            const float extra[] = {s.rate_slow, s.nominal_raw, s.dynamic_added,
+                s.dynamic_shadow, s.dynamic_roll_ref, s.dynamic_rate_ref};
+            for (unsigned i=0; i<6U; ++i) binary_f32(payload+84U+i*4U, extra[i]);
+            binary_u32(payload+108U, s.dynamic_flags);
+        }
+        return true;
+    }
     for (unsigned i = 0; i < 11U; ++i) binary_u32(payload + i * 4U, words[i]);
     for (unsigned i = 0; i < 6U; ++i) binary_f32(payload + 44U + i * 4U, floats[i]);
     for (unsigned i = 0; i < 8U; ++i) binary_u16(payload + 68U + i * 2U, shorts[i]);
@@ -413,18 +520,19 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
     driver_uart_get_stats(&uart);
     if (row == 0U) {
         if (stream) return snprintf(line, capacity,
-            "# debug_stream_v1 can_protocol=4 clock_hz=%lu imu_only=0 divider=%lu control_period_ms=%lu\r\n",
+            "# %s can_protocol=4 clock_hz=%lu imu_only=0 divider=%lu control_period_ms=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u\r\n",
+            capture.identify ? "identify_stream_v1" : "debug_stream_v1",
             (unsigned long)SystemCoreClock, (unsigned long)capture.sample_divider,
-            (unsigned long)CONTROL_PERIOD_MS);
+            (unsigned long)CONTROL_PERIOD_MS,capture.dynamic_mode,APP_DYNAMIC_VERSION,capture.filter_mode);
         int length = snprintf(line, capacity,
-            "# debug_v3 can_protocol=4 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu\r\n",
+            "# debug_v3 can_protocol=4 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u\r\n",
             (unsigned long)SystemCoreClock, (unsigned long)capture.count, capture.imu_only ? 1U : 0U,
             (unsigned long)capture.sample_divider, (unsigned long)CONTROL_PERIOD_MS,
             (unsigned long)(capture.period_min == UINT32_MAX ? 0U : capture.period_min),
             (unsigned long)capture.period_max, (unsigned long)capture.work_max, (unsigned long)capture.overruns,
             (unsigned long)capture.repeated, (unsigned long)capture.skipped,
             (unsigned long)uart.uart_errors, (unsigned long)uart.tx_aborts,
-            (unsigned long)uart.rx_dropped_bytes);
+            (unsigned long)uart.rx_dropped_bytes,capture.dynamic_mode,APP_DYNAMIC_VERSION,capture.filter_mode);
         return length;
     }
     if (row == 1U) {
@@ -447,6 +555,9 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
         return length;
     }
     if (row == 3U) {
+        if (capture.identify) return snprintf(line, capacity,
+            "tick,ms,imu_seq,rate_filtered_rad_s,motor_age_ms,run_id,ident_tick,mode,ident_phase,ident_reason,ident_profile,flags,faults,filter_valid,roll_rad,rate_rad_s,wheel_rpm,base_nm,requested_nm,applied_nm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s,iq_cmd_ma,iq_ma,foc_status,ilimit_ma,tx_seq,ack_seq,vq_mv,vbus_mv%s\r\n",
+            app_capture_binary_schema() == 4U ? ",rate_slow_rad_s,nominal_raw_nm,dynamic_added_nm,dynamic_shadow_nm,dynamic_roll_ref_rad,dynamic_rate_ref_rad_s,dynamic_flags" : "");
         return snprintf(line, capacity, "tick,ms,cycles,period_cycles,work_cycles,imu_seq,imu_age_cycles,motor_age_ms,mode,faults,flags,roll_rad,rate_rad_s,wheel_rpm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s,iq_cmd_ma,iq_ma,foc_status,ilimit_ma,tx_seq,ack_seq,vq_mv,vbus_mv\r\n");
     }
     if (stream) {
@@ -463,4 +574,43 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
         return format_sample(&capture.samples[row - 4U], line, capacity);
     }
     return snprintf(line, capacity, "# end\r\n");
+}
+
+int app_capture_identification_meta(uint32_t row, char *line, size_t capacity)
+{
+#if !APP_IDENTIFICATION_ENABLE
+    (void)row; (void)line; (void)capacity;
+    return 0;
+#else
+    if (!capture.identify) return 0;
+    if (row == 3U) return snprintf(line, capacity,
+        "# dynamic version=%u mode=%u k=%.9g w=%.9g rate_high=%.9g rate_add=%.9g cutoff_hz=1.5 sample_ms=2 b=%.12g a=%.12g source=lp8 limits=cascade_and_total persistent=0\r\n",
+        APP_DYNAMIC_VERSION,capture.dynamic_mode,(double)APP_DYNAMIC_K,(double)APP_DYNAMIC_W,
+        (double)APP_DYNAMIC_RATE_HIGH,(double)APP_DYNAMIC_RATE_ADD,(double)APP_DYNAMIC_B,(double)APP_DYNAMIC_A);
+    if (row == 2U) return snprintf(line, capacity,
+        "# rate_filter version=1 mode=%u cutoff_hz=8 sample_ms=2 method=bilinear b=0.04789820313 a=0.90420359374 protection=raw\r\n",capture.filter_mode);
+    if (row == 0U) return snprintf(line, capacity,
+        "# identify version=%u profile=%u peak_bound_nm=%.9g baseline_ticks=%u heartbeat_ms=%u roll_limit_rad=%.9g rate_limit_rad_s=%.9g speed_limit_rpm=%.9g base_limit_nm=%.9g baseline_std_rad=%.9g baseline_rate_rms=%.9g\r\n",
+        IDENT_VERSION, capture.identify_profile, (double)app_identify_amplitude(capture.identify_profile),
+        IDENT_BASELINE_TICKS, IDENT_HEARTBEAT_MS, (double)IDENT_ROLL_LIMIT_RAD,
+        (double)IDENT_RATE_LIMIT_RAD_S, (double)IDENT_SPEED_LIMIT_RPM,
+        (double)IDENT_BASE_TORQUE_LIMIT_NM, (double)IDENT_BASELINE_STD_RAD, (double)IDENT_BASELINE_RATE_RMS);
+    if (row == 1U && capture.identify_profile == 21U) return snprintf(line, capacity,
+        "# identify_wave version=5 kind=amplitude_blocks period_ticks=10000 bins=11 order=AABB tone_peaks_nm=0.006,0.018,0.018,0.006 scale=1/1.00001 starts_ticks=10000,51000,92000,133000 tone_ticks=31000 background_ticks=10000 total_ticks=174000 cycles=3 ramp_ticks=1000 discard_cycles=1 envelope=smoothstep phase_origin=block_start\r\n");
+    if (row == 1U && capture.identify_profile >= 17U) return snprintf(line, capacity,
+        "# identify_wave version=4 kind=phase_blocks period_ticks=10000 bins=%u order=%s tone_peak_nm=0.006 scale=1/1.00001 starts_ticks=10000,51000 tone_ticks=31000 background_ticks=10000 total_ticks=92000 cycles=3 ramp_ticks=1000 discard_cycles=1 envelope=smoothstep phase_origin=block_start\r\n",
+        (capture.identify_profile==17U || capture.identify_profile==19U) ? 11U : 14U,
+        capture.identify_profile>=19U ? "BA" : "AB");
+    if (row == 1U && capture.identify_profile >= 13U) return snprintf(line, capacity,
+        "# identify_wave version=3 period_ticks=10000 bins=11,%u phase_rad=0,0 scale=weighted tone_peaks_nm=0.006,%s cycles=%u ramp_ticks=1000 edge_ticks=10 pulse_ticks=120 rest_ticks=10000 envelope=smoothstep\r\n",
+        (capture.identify_profile==13U || capture.identify_profile==15U) ? 32U : 44U,
+        capture.identify_profile>=15U ? "0.009" : "0.006",IDENT_FOCUSED_CYCLES);
+    if (row == 1U && capture.identify_profile >= 11U) return snprintf(line, capacity,
+        "# identify_wave version=2 period_ticks=10000 bins=11,14,60 phase_rad=%s scale=1/3 tone_peak_nm=0.006 cycles=%u ramp_ticks=1000 edge_ticks=10 pulse_ticks=120 rest_ticks=10000 envelope=smoothstep\r\n",
+        capture.identify_profile == 12U ? "1.5707963268,0,3.1415926536" : "0,2.0943951024,4.1887902048",
+        IDENT_FOCUSED_CYCLES);
+    if (row == 1U) return snprintf(line, capacity,
+        "# identify_wave version=1 period_ticks=10000 bins=4,6,9,11,14,18,24,32,44,60 phase_A=pi*i*(i-1)/10 phase_B=A+2*pi*((7*i+3)mod11)/11 scale=1/10.01 cycles=4 ramp_ticks=1000 edge_ticks=10 pulse_ticks=120 rest_ticks=10000 envelope=smoothstep\r\n");
+    return 0;
+#endif
 }

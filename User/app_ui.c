@@ -45,6 +45,7 @@ typedef tft_ui_band_t ui_row_t;
 
 typedef struct {
     app_control_mode_t mode;
+    unsigned dynamic_mode;
     bool balance_requested;
     uint32_t faults;
     driver_imu_data_t imu;
@@ -147,6 +148,7 @@ static void capture_snapshot(void)
     uint32_t irq_state = __get_PRIMASK();
     __disable_irq();
     snapshot.mode = app_control_mode;
+    snapshot.dynamic_mode = app_balance_dynamic_mode();
     snapshot.balance_requested = app_control_balance_requested();
     snapshot.faults = app_fault_flags;
     snapshot.imu = driver_imu_data;
@@ -305,7 +307,7 @@ static void section(unsigned int index, const char *title, const char *detail)
 static const char *page_title(void)
 {
     switch (page) {
-    case PAGE_HOME: return "STATUS";
+    case PAGE_HOME: return snapshot.dynamic_mode == 2U ? "DYN ON" : snapshot.dynamic_mode == 1U ? "DYN SH" : "STATUS";
     case PAGE_MENU: return "MENU";
     case PAGE_PARAMS: return "TUNE";
     case PAGE_LOOP: return "LOOP";
@@ -497,6 +499,7 @@ static app_control_request_result_t log_request(app_debug_operation_t op,
     case APP_REQUEST_MOTOR_BUSY: notice = "MOTOR BUSY"; break;
     case APP_REQUEST_NOT_STOPPED: notice = "MOTOR NOT STOPPED"; break;
     case APP_REQUEST_NOT_PREPARED: notice = "RUN FOC INIT FIRST"; break;
+    case APP_REQUEST_DYNAMIC_CONFIG: notice = "CHECK DYNAMIC CONFIG"; break;
     case APP_REQUEST_DRIVER_REJECTED:
         notice = op == APP_OP_CLEAR ? "CLEAR REJECTED" : "MOTOR REJECTED";
         break;

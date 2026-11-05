@@ -1,5 +1,6 @@
 #include "app_control.h"
 #include "app_balance.h"
+#include "app_identify.h"
 #include "app_fault.h"
 #include "app_debug.h"
 #include "config.h"
@@ -75,6 +76,7 @@ static void update_rear_outputs(uint32_t now_ms)
 static void change_mode(app_control_mode_t mode)
 {
     if (app_control_mode != mode) {
+        app_identify_abort(IDENT_MODE);
         app_debug_mode_changed((uint32_t)app_control_mode, (uint32_t)mode);
         app_control_mode = mode;
         app_balance_reset();
@@ -101,6 +103,7 @@ void app_control_init(void)
     preparation_requested = false;
     app_fault_clear();
     app_balance_init();
+    app_identify_init();
     initialized = true;
 }
 
@@ -114,6 +117,8 @@ static app_control_request_result_t start_request_status(bool require_prepared)
     if (driver_motor_busy()) return APP_REQUEST_MOTOR_BUSY;
     if (!driver_motor_stopped()) return APP_REQUEST_NOT_STOPPED;
     if (require_prepared && !driver_motor_prepared()) return APP_REQUEST_NOT_PREPARED;
+    if (require_prepared && app_balance_dynamic_mode() && app_balance_dynamic_blocker())
+        return APP_REQUEST_DYNAMIC_CONFIG;
     return APP_REQUEST_OK;
 }
 
@@ -123,6 +128,7 @@ app_control_request_result_t app_control_request_balance(bool enable)
     __disable_irq();
     app_control_request_result_t result = enable ? start_request_status(true) : APP_REQUEST_OK;
     if (result == APP_REQUEST_OK) {
+        if (!enable) app_identify_abort(IDENT_MODE);
         balance_requested = enable;
         if (!enable) preparation_requested = false;
     }
@@ -290,6 +296,10 @@ void app_control_tick(void)
         }
         break;
     case APP_CONTROL_ARMING: {
+        if (app_balance_dynamic_mode() && app_balance_dynamic_blocker()) {
+            enter_fault(APP_FAULT_CONTROL);
+            break;
+        }
         uint32_t fault = app_fault_check(now_ms, false);
         if (fault != APP_FAULT_NONE) {
             enter_fault(fault);
@@ -335,6 +345,17 @@ void app_control_tick(void)
             enter_fault(fault);
             break;
         }
+        const app_balance_tuning_t *tuning = app_balance_current_tuning();
+        bool ref_clipped = fabsf(app_balance_debug.roll_ref_rad) >= tuning->roll_reference_limit_rad - 1e-6f ||
+                           fabsf(app_balance_debug.rate_ref_rad_s) >= tuning->loop[1].output_limit - 1e-6f;
+        if (app_balance_dynamic_mode() == 2U &&
+            (app_balance_debug.dynamic_flags & (APP_DYNAMIC_TRIM_CLIPPED |
+             APP_DYNAMIC_ROLL_CLIPPED | APP_DYNAMIC_RATE_CLIPPED))) ref_clipped = true;
+        float limit = fminf(tuning->loop[2].output_limit, MOTOR_TORQUE_LIMIT_NM);
+        float injection = app_identify_update(input.roll_rad, input.roll_rate_rad_s,
+            input.reaction_wheel_speed_rad_s / RAD_S_PER_RPM, app_control_torque_nm,
+            limit, ref_clipped, now_ms);
+        app_control_torque_nm = fmaxf(-limit, fminf(limit, app_control_torque_nm + injection));
         if (!driver_motor_set_torque(DRIVER_MOTOR_REACTION_WHEEL,
                                      app_control_torque_nm)) {
             enter_fault(APP_FAULT_CONTROL);

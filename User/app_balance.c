@@ -9,6 +9,52 @@ pid_controller_t app_balance_roll_pid;
 pid_controller_t app_balance_rate_pid;
 app_balance_debug_t app_balance_debug;
 static app_balance_tuning_t current_tuning;
+static unsigned rate_filter_mode = APP_RATE_FILTER_DEFAULT_MODE;
+static unsigned dynamic_mode = APP_DYNAMIC_DEFAULT_MODE;
+#if APP_DYNAMIC_ENABLE
+static float dynamic_previous_input, dynamic_previous_output;
+#endif
+static bool dynamic_initialized;
+#if APP_RATE_FILTER_ENABLE
+static float filter_previous_raw, filter_previous_output;
+#endif
+static bool filter_initialized;
+
+unsigned app_balance_rate_filter_mode(void) { return rate_filter_mode; }
+bool app_balance_set_rate_filter(unsigned mode)
+{
+    if (mode > 2U || (!APP_RATE_FILTER_ENABLE && mode != 0U) ||
+        (dynamic_mode && mode != 2U)) return false;
+    rate_filter_mode = mode;
+    app_balance_reset();
+    return true;
+}
+
+unsigned app_balance_dynamic_mode(void) { return dynamic_mode; }
+const char *app_balance_dynamic_blocker(void)
+{
+    if (!APP_DYNAMIC_ENABLE) return "DYNAMIC_DISABLED";
+    if (rate_filter_mode != 2U) return "LP8_ON_REQUIRED";
+    for (unsigned i = 0; i < 3U; ++i) {
+        const app_balance_pid_params_t *p = &current_tuning.loop[i];
+        if (!isfinite(p->kp) || p->kp <= 0.0f || p->ki != 0.0f || p->kd != 0.0f)
+            return "PURE_P_REQUIRED";
+        if (!isfinite(p->output_limit) || p->output_limit <= 0.0f)
+            return "INVALID_LIMIT";
+    }
+    if (!isfinite(current_tuning.upright_rad) ||
+        !isfinite(current_tuning.roll_reference_limit_rad) ||
+        current_tuning.roll_reference_limit_rad <= 0.0f) return "INVALID_REFERENCE";
+    return NULL;
+}
+
+bool app_balance_set_dynamic(unsigned mode)
+{
+    if (mode > 2U || (mode && app_balance_dynamic_blocker() != NULL)) return false;
+    dynamic_mode = mode;
+    app_balance_reset();
+    return true;
+}
 
 static float clamp_symmetric(float value, float limit)
 {
@@ -23,6 +69,8 @@ static float clamp_symmetric(float value, float limit)
 
 void app_balance_init(void)
 {
+    rate_filter_mode = APP_RATE_FILTER_DEFAULT_MODE;
+    dynamic_mode = APP_DYNAMIC_DEFAULT_MODE;
     const app_balance_tuning_t defaults = {
         .loop = {
             {0.0f, 0.0f, 0.0f, 0.0523598776f}, /* Wheel-speed correction: 3 deg. */
@@ -42,6 +90,8 @@ const app_balance_tuning_t *app_balance_current_tuning(void)
 
 void app_balance_configure(const app_balance_tuning_t *tuning)
 {
+    filter_initialized = false;
+    dynamic_initialized = false;
     current_tuning = *tuning;
     /* Match anti-windup to the actual calibrated actuator limit, including
      * profiles saved before the FOC current limit was known. */
@@ -59,6 +109,8 @@ void app_balance_configure(const app_balance_tuning_t *tuning)
 
 void app_balance_reset(void)
 {
+    filter_initialized = false;
+    dynamic_initialized = false;
     app_balance_debug = (app_balance_debug_t){0};
     pid_reset(&app_balance_speed_pid);
     pid_reset(&app_balance_roll_pid);
@@ -68,7 +120,8 @@ void app_balance_reset(void)
 float app_balance_update(const app_balance_input_t *input,
                          uint32_t dt_ms)
 {
-    if (input == NULL || dt_ms == 0U ||
+    if (input == NULL || dt_ms == 0U || (rate_filter_mode && dt_ms != CONTROL_PERIOD_MS) ||
+        (dynamic_mode && app_balance_dynamic_blocker() != NULL) ||
         !isfinite(input->roll_rad) ||
         !isfinite(input->roll_rate_rad_s) ||
         !isfinite(input->reaction_wheel_speed_rad_s)) {
@@ -77,6 +130,24 @@ float app_balance_update(const app_balance_input_t *input,
     }
 
     const float dt_s = (float)dt_ms * 0.001f;
+    float filtered = input->roll_rate_rad_s;
+#if APP_RATE_FILTER_ENABLE
+    if (rate_filter_mode) {
+        if (filter_initialized) {
+            /* H(z)=b*(1+z^-1)/(1-a*z^-1), fc=8 Hz, fs=500 Hz.
+             * Seed from current measurement to avoid a startup step. */
+            filtered = 0.04789820313f * input->roll_rate_rad_s +
+                       0.04789820313f * filter_previous_raw +
+                       0.90420359374f * filter_previous_output;
+        }
+        if (!isfinite(filtered)) { app_balance_reset(); return NAN; }
+        filter_previous_raw = input->roll_rate_rad_s;
+        filter_previous_output = filtered;
+        filter_initialized = true;
+    }
+#endif
+    app_balance_debug.rate_filtered_rad_s = filtered;
+    app_balance_debug.rate_filter_valid = rate_filter_mode != 0U && filter_initialized;
     /* Encoder measures relative speed; the model uses absolute wheel speed. */
     const float wheel_speed = input->reaction_wheel_speed_rad_s +
                               input->roll_rate_rad_s;
@@ -93,8 +164,56 @@ float app_balance_update(const app_balance_input_t *input,
     app_balance_debug.rate_ref_rad_s = rate_ref;
     app_balance_debug.valid = true;
 
-    /* Actual - reference: wheel torque acts oppositely on the body. Use the
-     * gyro directly; no numerical differentiation of the attitude signal. */
-    const float rate_error = input->roll_rate_rad_s - rate_ref;
-    return pid_update(&app_balance_rate_pid, rate_error, dt_s);
+    /* Actual - reference: wheel torque acts oppositely on the body. Only the
+     * gyro feedback branch is optionally filtered, never the rate reference. */
+    const float rate_error = (rate_filter_mode == 2U ? filtered : input->roll_rate_rad_s) - rate_ref;
+    const float nominal = pid_update(&app_balance_rate_pid, rate_error, dt_s);
+#if APP_DYNAMIC_ENABLE
+    if (dynamic_mode) {
+        uint32_t flags = APP_DYNAMIC_VALID;
+        float slow = filtered;
+        if (dynamic_initialized) {
+            slow = APP_DYNAMIC_B * (filtered + dynamic_previous_input) +
+                   APP_DYNAMIC_A * dynamic_previous_output;
+        } else flags |= APP_DYNAMIC_SEEDED;
+        dynamic_previous_input = filtered;
+        dynamic_previous_output = slow;
+        dynamic_initialized = true;
+
+        /* Use a separate cascade with the SAME physical reference limits.
+         * A raw delta added outside the cascade would bypass those limits.
+         * Nominal PIDs still run unchanged in shadow, and are not re-tuned. */
+        const float trim_raw = -(APP_DYNAMIC_W / APP_DYNAMIC_K) * wheel_speed;
+        const float trim = clamp_symmetric(trim_raw, current_tuning.loop[0].output_limit);
+        const float roll_raw = current_tuning.upright_rad + trim;
+        const float dyn_roll_ref = clamp_symmetric(roll_raw, current_tuning.roll_reference_limit_rad);
+        const float rate_raw = (APP_DYNAMIC_K / APP_DYNAMIC_RATE_HIGH) *
+                               (dyn_roll_ref - input->roll_rad);
+        const float dyn_rate_ref = clamp_symmetric(rate_raw, current_tuning.loop[1].output_limit);
+        const float raw = APP_DYNAMIC_RATE_HIGH * (filtered - dyn_rate_ref) + APP_DYNAMIC_RATE_ADD * slow;
+        const float candidate = clamp_symmetric(raw, current_tuning.loop[2].output_limit);
+        const float nominal_raw = current_tuning.loop[2].kp * rate_error; /* pure P required */
+        const float added = raw - nominal_raw;
+        if (!isfinite(wheel_speed) || !isfinite(slow) || !isfinite(nominal_raw) ||
+            !isfinite(raw) || !isfinite(added)) { app_balance_reset(); return NAN; }
+        if (trim != trim_raw) flags |= APP_DYNAMIC_TRIM_CLIPPED;
+        if (dyn_roll_ref != roll_raw) flags |= APP_DYNAMIC_ROLL_CLIPPED;
+        if (dyn_rate_ref != rate_raw) flags |= APP_DYNAMIC_RATE_CLIPPED;
+        if (candidate != raw) flags |= APP_DYNAMIC_TORQUE_CLIPPED;
+        if (nominal != nominal_raw) flags |= APP_DYNAMIC_NOMINAL_CLIPPED;
+        app_balance_debug.rate_slow_rad_s = slow;
+        app_balance_debug.nominal_raw_nm = nominal_raw;
+        app_balance_debug.dynamic_added_nm = added;
+        app_balance_debug.dynamic_shadow_nm = candidate;
+        app_balance_debug.dynamic_roll_ref_rad = dyn_roll_ref;
+        app_balance_debug.dynamic_rate_ref_rad_s = dyn_rate_ref;
+        app_balance_debug.dynamic_flags = flags;
+        if (dynamic_mode == 2U) {
+            app_balance_debug.roll_ref_rad = dyn_roll_ref;
+            app_balance_debug.rate_ref_rad_s = dyn_rate_ref;
+            return candidate;
+        }
+    }
+#endif
+    return nominal;
 }

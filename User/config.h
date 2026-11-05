@@ -5,6 +5,50 @@
  * after the actual motor, CH040 and wireless specifications are confirmed. */
 /* Match this value to the TIM7 period when changing the timer setup. */
 #define CONTROL_PERIOD_MS       2U
+/* 8 Hz bilinear/prewarped gyro-feedback low-pass. Mode: 0 bypass,
+ * 1 shadow (record only), 2 active. Runtime changes require stopped output.
+ * Mode is NOT stored in Flash; reset restores this default. */
+#ifndef APP_RATE_FILTER_ENABLE
+#define APP_RATE_FILTER_ENABLE 1U
+#endif
+#ifndef APP_RATE_FILTER_DEFAULT_MODE
+#define APP_RATE_FILTER_DEFAULT_MODE 0U
+#endif
+#if (APP_RATE_FILTER_ENABLE != 0U && APP_RATE_FILTER_ENABLE != 1U) || APP_RATE_FILTER_DEFAULT_MODE > 2U
+#error "Invalid rate filter configuration"
+#endif
+#if !APP_RATE_FILTER_ENABLE && APP_RATE_FILTER_DEFAULT_MODE != 0U
+#error "Disabled rate filter requires bypass default"
+#endif
+#if CONTROL_PERIOD_MS != 2U
+#error "Recalculate rate filter coefficients when changing control period"
+#endif
+/* Fixed K100 / W36.414e-4 candidate with a 1.5 Hz rate shelf after LP8.
+ * 0 off: saved PID; 1 shadow: compute candidate only; 2 on: use candidate.
+ * Nonzero mode requires LP8 on and positive pure-P saved gains. No Flash write. */
+#ifndef APP_DYNAMIC_ENABLE
+#define APP_DYNAMIC_ENABLE 1U
+#endif
+#ifndef APP_DYNAMIC_DEFAULT_MODE
+#define APP_DYNAMIC_DEFAULT_MODE 0U
+#endif
+#if (APP_DYNAMIC_ENABLE != 0U && APP_DYNAMIC_ENABLE != 1U) || APP_DYNAMIC_DEFAULT_MODE > 2U
+#error "Invalid dynamic feedback configuration"
+#endif
+#if !APP_DYNAMIC_ENABLE && APP_DYNAMIC_DEFAULT_MODE != 0U
+#error "Disabled dynamic feedback requires off default"
+#endif
+#if APP_DYNAMIC_DEFAULT_MODE != 0U && (!APP_RATE_FILTER_ENABLE || APP_RATE_FILTER_DEFAULT_MODE != 2U)
+#error "Dynamic default requires active LP8 default"
+#endif
+/* Version 1 constants: change the version/host contract if changing these. */
+#define APP_DYNAMIC_VERSION 1U
+#define APP_DYNAMIC_K 100.0f
+#define APP_DYNAMIC_W 0.0036414f
+#define APP_DYNAMIC_RATE_HIGH 8.0f
+#define APP_DYNAMIC_RATE_ADD 2.5f
+#define APP_DYNAMIC_B 0.009337054754f
+#define APP_DYNAMIC_A 0.981325890493f
 /* Live UI snapshots: 20 Hz; unchanged regions are not retransmitted. */
 #define UI_PERIOD_MS           50U
 #define IMU_TIMEOUT_MS         20U
@@ -55,6 +99,16 @@
 #define APP_CONTROL_ENABLE      1U
 #endif
 
+/* Small-excitation identification mode.  Keep at 1 while collecting data;
+ * set to 0 for a competition build to disable injection and identification
+ * capture at compile time.  Normal balance control is unaffected. */
+#ifndef APP_IDENTIFICATION_ENABLE
+#define APP_IDENTIFICATION_ENABLE 1U
+#endif
+#if APP_IDENTIFICATION_ENABLE != 0U && APP_IDENTIFICATION_ENABLE != 1U
+#error "APP_IDENTIFICATION_ENABLE must be 0 or 1"
+#endif
+
 /* Select here: 1 = standalone FOC test, 0 = balance application. */
 #ifndef APP_FOC_CURRENT_TEST
 #define APP_FOC_CURRENT_TEST     0U
@@ -81,7 +135,7 @@
 #define APP_DEBUG_UART          1U
 #endif
 
-/* Finite capture: 84 bytes/sample (512 = 42 KiB).
+/* Shared capture storage: 144 bytes/sample (512 = 72 KiB).
  * At 500 Hz: capture imu/control ~1.024 s; capture long ~10.24 s.
  * Long mode is unfiltered trend snapshots, not noise/PSD acquisition. */
 #ifndef APP_DEBUG_SAMPLES

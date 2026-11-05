@@ -20,7 +20,27 @@ BEGIN 后发送四行元数据：现有 stream_v1 头、motor_config、tuning、
 
 `output cancel` 停止取样并丢弃待发样本，完成当前已经开始分片的消息，发送封装的取消/命令回复，然后发送取消 END。END 已提交 DMA 时无法追溯改写，取消确认可能在正常 END 之后以文本返回。若在 BEGIN 前取消，只返回文本取消回复，不生成二进制帧。取消后不能 fetch 重导。停止采集和取消输出均不停止电机。
 
-## 每帧固定 100 字节
+## NDB2 / schema 4：动态反馈扩展
+
+2026-11-04 起，动态 `shadow/on` 的 `ident record` 使用 NDB2；动态 off 仍为 NDB1/schema 3，普通调试采集仍为 NDB1/schema 1。现有 schema 2 文件继续可解码。操作见 [动态反馈](DYNAMIC_FEEDBACK.md)。不要用旧版解码器接收 NDB2。
+
+NDB2 每帧固定 **128 字节**：魔数 `NDB2`，偏移 4 的版本为 2，偏移 12 的数据区长 112 字节，偏移 124 的 CRC32 覆盖前 124 字节。类型、序号、FIRST/LAST、补零、BEGIN 的 24 字节和 END 的 48 字节含义沿用 NDB1。BEGIN 的 sample_schema=4；SAMPLE 有效长度=112。当前固件的文本仍按每片最多 84 字节发送，其余数据区补零。
+
+schema 4 SAMPLE 前 84 字节 **完整沿用 schema 3**，追加以下小端字段：
+
+| 数据区偏移 | 类型 | 字段 |
+| --- | --- | --- |
+| 84 | float32 | rate_slow_rad_s |
+| 88 | float32 | nominal_raw_nm |
+| 92 | float32 | dynamic_added_nm |
+| 96 | float32 | dynamic_shadow_nm |
+| 100 | float32 | dynamic_roll_ref_rad |
+| 104 | float32 | dynamic_rate_ref_rad_s |
+| 108 | uint32 | dynamic_flags |
+
+追加的字段定义、限幅语义和 flags 位见动态反馈指南。schema 4 必须有 `# dynamic version=1 ...` 和 `# rate_filter ... mode=2 ...`，列名必须与版本一致。新的 off/schema 3 记录也包含 mode=0 动态元数据；旧 schema 3 缺少这一行仍兼容。所有模式/调参元数据来自采集开始时的快照，辨识开始会再次检查一致性。
+
+## NDB1：每帧固定 100 字节
 
 所有整数小端，浮点 IEEE 754 binary32。禁止依赖 C 结构体填充和内存布局。
 
@@ -47,6 +67,73 @@ CRC 为 CRC-32/ISO-HDLC：反射多项式 `0xEDB88320`，初值与最终异或�
 只有 META/REPLY 使用 FIRST/LAST。单帧消息同时置两位，长消息首帧置 FIRST、末帧置 LAST，中间帧均不置。完整消息含 CRLF，不含 NUL，最长 511 字节。固件完成一整条消息的分片后才发送其他消息；接收端遇到序号缺口必须丢弃未完成消息，不能把不同消息的片段拼接。
 
 BEGIN 字段顺序：`request_id, clock_hz, divider, control_period_ms, can_protocol, sample_schema`，均为 uint32。当前后三者为 `2, 4, 1`；divider 为 5/2/1，对应 100/250/500 Hz。
+
+## 当前辨识采集 schema=3
+
+动态 off 时 `ident record` 返回 `sample_schema=3`，只支持 500 Hz。`ident configure 1..21`，STOP 配置、人工启动、心跳和中止流程与下述历史 schema 2 相同。schema 3 保留 84 字节载荷 / 100 字节帧长；动态 shadow/on 使用上述 schema 4，普通 `capture stream` 的 schema 1 不变。新版主机工具兼容 schema 1/2/3/4，旧工具需升级。
+
+| 数据区偏移 | 类型 | 含义 |
+| --- | --- | --- |
+| 0 | uint32 × 3 | tick, ms, imu_seq |
+| 12 | float32 | rate_filtered_rad_s，替代 schema 2 的 imu_age_cycles |
+| 16 | uint32 × 4 | motor_age_ms, run_id, ident_tick, packed_status |
+| 32 | float32 × 9 | roll_rad, rate_rad_s, wheel_rpm, base_nm, requested_nm, applied_nm, torque_cmd_nm, roll_ref_rad, rate_ref_rad_s |
+| 68 | int16 × 2 | iq_cmd_2ma, iq_2ma |
+| 72 | uint16 × 4 | foc_status, ilimit_ma, tx_seq, ack_seq |
+| 80 | int16 | vq_mv |
+| 82 | uint16 | vbus_mv |
+
+Python 格式 `<3If4I9fhhHHHHhH`。status：bits 0–2 mode、3–5 phase、6–10 reason、11–15 profile、16–23 flags、24–30 faults、31 filter_valid。所有当前故障位均在七位范围内。解码后展开 `mode,ident_phase,ident_reason,ident_profile,flags,faults,filter_valid`；电流仍乘 2 转成 mA。`rate_rad_s` 始终为原始角速度。
+
+BEGIN 后共七行元数据：stream 头、motor_config、tuning、identify、identify_wave、rate_filter、列名。必需的滤波元数据为：
+
+```text
+# rate_filter version=1 mode=0 cutoff_hz=8 sample_ms=2 method=bilinear b=0.04789820313 a=0.90420359374 protection=raw
+```
+
+mode 0/1/2 为 off/shadow/on，模式在采集开始冻结。off 或控制器未运行时，滤波列等于原始值、filter_valid=0；shadow/on 正常计算后 filter_valid=1。schema 3 不再传输逐样本 IMU 年龄，不能从替代列推断年龄；imu_seq 和 flags 仍用于新鲜度判断。
+
+当前 identify 版本为 6。profile 13/14 为 0.55+1.6/2.2 Hz、6+6 mN·m；15/16 为相同频率、6+9 mN·m。它们使用 `identify_wave version=3`，`bins=11,32` 或 `11,44`、`phase_rad=0,0`、`scale=weighted`、`tone_peaks_nm=0.006,0.006` 或 `0.006,0.009`、6 周期。1–12 档仍沿用各自波形版本与波形。具体操作见 [滤波/双频指南](RATE_FILTER.md)。
+
+17–20 使用 `identify_wave version=4 kind=phase_blocks`；以 `ident_tick` 及文件头的段起点、长度恢复块名，未改 payload。17/18 为 0.55/0.7 Hz 的 AB，19/20 为 BA，峰值 6 mN·m、总长 92000 ticks。完整时序、状态含义及元数据校验见 [分段辨识指南](PHASE_BLOCK_IDENTIFICATION.md)。
+
+21 使用 `identify_wave version=5 kind=amplitude_blocks`，`bins=11 order=AABB tone_peaks_nm=0.006,0.018,0.018,0.006 starts_ticks=10000,51000,92000,133000 total_ticks=174000`；每段 31000 ticks、段间背景 10000 ticks，波形和载荷定义见 [幅值对照指南](AMPLITUDE_BLOCK_IDENTIFICATION.md)。采集器在允许 Enter 开始前校验完整时序，旧 version 5 的 17–20 记录仍受支持。
+
+## 历史辨识采集 schema=2
+
+以下保留旧数据的字节定义及旧固件行为；当前固件辨识档位输出上述 schema 3 或 4。
+
+辨识模式使用独立命令，不与普通连续采集共用采样率参数：
+
+```text
+ident configure 1..12  # 必须在 STOP 下执行
+ident record           # 启动 schema=2 二进制连续采集
+ident start            # 车辆已经进入 BALANCE 且元数据发送完成后执行
+ident heartbeat        # 主机每 300 ms 发送一次
+ident abort            # 只取消激励，保持平衡
+capture stop           # 停止采集并排空二进制输出
+```
+
+`ident record` 返回 `sample_schema=2` 后，主机必须等待 BEGIN、全部元数据和列名，再发送 `ident start`。schema=2 固定 divider=1，即 500 Hz。
+
+主机的 `Recording ready` 只表示采集链路就绪。辨识启动还要求车辆已进入 BALANCE、反馈新鲜、使用纯 P 参数且 `abs(wheel_rpm) < 500`。运行中的轮速退出阈值为 800 rpm，两者用途不同。`ident start` 拒绝时回复 `code=IDENT_NOT_READY reason=... wheel_rpm=... start_limit_rpm=500`；`WHEEL_SPEED` 表示转速过高，`NOT_BALANCING` 表示未进入自主平衡，`TUNING_CHANGED` 表示采集后参数发生变化，`CAPTURE_DROPPED/CONTROL_OVERRUN/CAPTURE_BACKLOG` 表示板端采集或时序条件未通过。回复报告首个未通过的条件。修改参数或板端采集已经丢样/超时后，应停止采集并用新文件名重新配置；不得通过放宽阈值掩盖原因。
+
+```text
+uint32 × 8: tick, ms, imu_seq, imu_age_cycles, motor_age_ms, run_id, ident_tick, packed_status
+float32 × 9: roll_rad, rate_rad_s, wheel_rpm, base_nm, requested_nm, applied_nm, torque_cmd_nm, roll_ref_rad, rate_ref_rad_s
+int16 × 2: iq_cmd_2ma, iq_2ma
+uint16 × 4: foc_status, ilimit_ma, tx_seq, ack_seq
+int16: vq_mv
+uint16: vbus_mv
+```
+
+`packed_status` 位域为：bits 0--2 mode，3--5 ident_phase，6--10 ident_reason，11--14 profile，15--22 flags，23--30 faults，bit 31 保留且必须为零。主机解码器会展开为 CSV 中的 `mode,ident_phase,ident_reason,ident_profile,flags,faults` 六列，并把电流单位从 2 mA 恢复为 mA。
+
+profile 1/2 是正负 5 mN·m 单脉冲，3/4 是正负 10 mN·m 单脉冲；5/6、7/8、9/10 是相位 A/B 的 4 周期多正弦，总峰值上界分别为 5、10、30 mN·m。上界不等于实际峰值，也不是每个频点的幅值。9/10 是 7/8 整体的 3 倍，预计实际峰值约 17.79/19.06 mN·m、稳定 RMS 约 6.70 mN·m。多正弦自启动起约 112 s 完成，含 10 s 基线、82 s 激励及 20 s 恢复。角度、角速度、轮速、基线力矩、反馈新鲜度及主机心跳均有保护阈值。`ident abort` 或异常会记录终止阶段与原因，之后仍需 `capture stop` 完成二进制 END。
+
+profile 11/12 为三频相位 A/B：0.55、0.7、3 Hz，每个分量峰值 0.006 Nm，总峰值上界 0.018 Nm；主机执行实际 C 波形测得指令峰值约 0.01786/0.01775 Nm，稳定 RMS 约 0.00735 Nm。这些是指令值，不是实测轴端力矩。每周期 20 s，共 6 周期；自启动起 152 s 完成，含 10 s 基线、122 s 激励及 20 s 恢复。首周期包含渐入，不用于稳态估计；使用 30–130 s 的 5 个完整周期。原 1–10 档波形不变。
+
+当前 `identify` 元数据版本为 3；11/12 的 `identify_wave version=2` 记录 `bins=11,14,60`、相位、`scale=1/3`、`tone_peak_nm=0.006` 和 `cycles=6`，原档位仍输出波形版本 1。NDB1 帧版本、schema=2 字节布局及 100 字节帧长不变。使用新档位必须同步更新 `record_identification.py` 与 `debug_binary.py`，旧解码器可能拒绝新 profile。新增档位不会自动运行或改变平衡增益；仍须 STOP 配置、采集就绪、稳定 BALANCE 后人工 Enter 启动。操作与分析入口见 [三频辨识操作说明](../docs/research/three_tone_identification.md)。
 
 ## SAMPLE 数据区布局
 
@@ -86,6 +173,10 @@ python tools/record_debug.py COM5 experiments/2026-10-31_balance/raw/run_bin_001
 生成同名 `.csv`、`.bin`、`.quality.json`，拒绝覆盖任何已有文件。bin 保存此次接收的所有原始字节，包含开始的文本确认以及 END 后同一接收块中的文本；不是只有帧的裸数组。CSV 由校验有效的数据生成，保留参数快照与回复。正常 END 转换成兼容的 `# stream_end`、`# end` 和 `result=end`；取消不生成正常结束标记。不插值、不修补损坏样本。
 
 `quality.json` 保存帧数、CRC/结构错误、跳过字节、序号缺口、不完整消息、样本数、板端丢样、取消丢弃数和完整性。`unavailable_transmitted` 以有效 END 的 samples 减去解码样本数，缺少 END 或计数矛盾时为 null。`complete_without_loss` 还要求 BEGIN、全部元数据、正常 END、无缺帧/丢样/损坏/未完成片段。它不能替代数据物理有效性与控制时序检查。
+
+`record_debug.py` 的 bin 模式在停止后最多等待 30 秒；未收到停止确认时每秒重发一次 `capture stop`，重发前附加换行以恢复被截断的命令。收到停止确认即停止重试，但仍必须收到有效 END 才结束。不会用停止确认替代 END，也不会补造缺失数据。
+
+在线采集生成的质量 JSON 另外包含 `host`：退出原因及异常、接收字节数、运行/最后接收时间、停止请求时间、发送次数、是否收到停止确认，以及观察到的最大串口接收队列字节数。离线重解码无法恢复这些主机事件。队列峰值只是观测值，不能单独证明接收端未溢出。
 
 离线重新解码到**新文件名**：
 

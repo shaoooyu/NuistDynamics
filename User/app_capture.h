@@ -17,6 +17,11 @@ typedef struct {
 bool app_capture_init(void); /* before TIM7 starts; enables the DWT counter */
 bool app_capture_start(bool imu_only, uint32_t divider);
 bool app_capture_stream_start(uint32_t divider);
+bool app_capture_identification_start(void); /* schema 3/4, 500 Hz only */
+bool app_capture_identification(void);
+bool app_capture_identification_ready(void); /* caller excludes TIM7 */
+const char *app_capture_identification_blocker(void); /* NULL if ready; caller excludes TIM7 */
+int app_capture_identification_meta(uint32_t row, char *line, size_t capacity);
 void app_capture_stop(void);
 void app_capture_clear(void);
 app_capture_status_t app_capture_status(void);
@@ -44,21 +49,29 @@ int app_capture_stream_peek(char *line, size_t capacity);
 void app_capture_stream_advance(void);
 void app_capture_stream_finish(void);
 
-/* NDB1 wire protocol. See DEBUG_BINARY.md; never transmit a native struct. */
+/* NDB1/NDB2 wire protocol. See DEBUG_BINARY.md; never transmit a native struct. */
 #define APP_CAPTURE_BINARY_FRAME_SIZE 100U
 #define APP_CAPTURE_BINARY_PAYLOAD_SIZE 84U
+#define APP_CAPTURE_DYNAMIC_FRAME_SIZE 128U
+#define APP_CAPTURE_DYNAMIC_PAYLOAD_SIZE 112U
+#define APP_CAPTURE_IDENT_META_ROWS 4U
 #define APP_CAPTURE_BINARY_FIRST 0x80U
 #define APP_CAPTURE_BINARY_LAST 0x40U
 enum { APP_CAPTURE_BINARY_BEGIN = 1, APP_CAPTURE_BINARY_SAMPLE, APP_CAPTURE_BINARY_META,
        APP_CAPTURE_BINARY_REPLY, APP_CAPTURE_BINARY_END };
 
-/* Main-loop encoding; payload length must be <= APP_CAPTURE_BINARY_PAYLOAD_SIZE.
+/* Main-loop encoding; payload length must fit app_capture_binary_sample_bytes().
  * Buffer ownership and DMA scheduling stay with the caller. */
-void app_capture_binary_frame(uint8_t frame[APP_CAPTURE_BINARY_FRAME_SIZE], uint8_t type,
+/* Allocate MAX (dynamic) sizes; legacy streams still send exactly 100 bytes.
+ * Dynamic schema 4 uses NDB2, 128 bytes, preserving every schema 3 field. */
+uint16_t app_capture_binary_frame_bytes(void);
+uint16_t app_capture_binary_sample_bytes(void);
+unsigned app_capture_binary_schema(void);
+void app_capture_binary_frame(uint8_t *frame, uint8_t type,
                               uint32_t sequence, const uint8_t *payload, uint16_t size);
 /* Fixed wire payloads, little endian; peek has the same ownership as CSV. */
 void app_capture_stream_begin_binary(uint8_t payload[24], uint32_t id);
-bool app_capture_stream_peek_binary(uint8_t payload[84]);
+bool app_capture_stream_peek_binary(uint8_t *payload);
 void app_capture_stream_end_binary(uint8_t payload[48], uint32_t id, bool cancelled);
 
 /* TIM7 only: surround app_control_tick + driver_motor_tick. */

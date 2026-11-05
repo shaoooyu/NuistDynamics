@@ -1,6 +1,7 @@
 #include "app_debug.h"
 #include "app_balance.h"
 #include "app_capture.h"
+#include "app_identify.h"
 #include "app_control.h"
 #include "app_fault.h"
 #include "config.h"
@@ -95,9 +96,9 @@ static struct {
 
 static bool binary_send(uint8_t type, const uint8_t *payload, uint16_t length)
 {
-    uint8_t frame[APP_CAPTURE_BINARY_FRAME_SIZE];
+    uint8_t frame[APP_CAPTURE_DYNAMIC_FRAME_SIZE];
     app_capture_binary_frame(frame, type, binary.sequence, payload, length);
-    if (!driver_uart_write(frame, sizeof(frame))) return false;
+    if (!driver_uart_write(frame, app_capture_binary_frame_bytes())) return false;
     ++binary.sequence;
     return true;
 }
@@ -289,7 +290,7 @@ static const char *request_name(app_control_request_result_t code)
 {
     static const char *const names[] = {
         "OK", "NOT_INITIALIZED", "PARAMETER_UPDATE", "RUN_REQUEST_ACTIVE", "WRONG_MODE",
-        "MOTOR_BUSY", "MOTOR_NOT_STOPPED", "MOTOR_NOT_PREPARED", "DRIVER_REJECTED"
+        "MOTOR_BUSY", "MOTOR_NOT_STOPPED", "MOTOR_NOT_PREPARED", "DRIVER_REJECTED", "DYNAMIC_CONFIG"
     };
     return (unsigned)code < sizeof(names) / sizeof(names[0]) ? names[code] : "UNKNOWN";
 }
@@ -500,7 +501,15 @@ typedef enum {
     CMD_CAPTURE_CONTROL, CMD_CAPTURE_IMU, CMD_CAPTURE_LONG, CMD_CAPTURE_STOP,
     CMD_CAPTURE_STATUS, CMD_CAPTURE_FETCH, CMD_CAPTURE_CLEAR,
     CMD_STREAM_100, CMD_STREAM_250, CMD_STREAM_500,
-    CMD_BIN_100, CMD_BIN_250, CMD_BIN_500, CMD_CANCEL
+    CMD_BIN_100, CMD_BIN_250, CMD_BIN_500, CMD_CANCEL,
+    CMD_IDENT_1, CMD_IDENT_2, CMD_IDENT_3, CMD_IDENT_4,
+    CMD_IDENT_5, CMD_IDENT_6, CMD_IDENT_7, CMD_IDENT_8,
+    CMD_IDENT_9, CMD_IDENT_10,
+    CMD_IDENT_11, CMD_IDENT_12, CMD_IDENT_13, CMD_IDENT_14, CMD_IDENT_15, CMD_IDENT_16,
+    CMD_IDENT_17, CMD_IDENT_18, CMD_IDENT_19, CMD_IDENT_20, CMD_IDENT_21,
+    CMD_FILTER_OFF, CMD_FILTER_SHADOW, CMD_FILTER_ON, CMD_FILTER_STATUS,
+    CMD_DYNAMIC_OFF, CMD_DYNAMIC_SHADOW, CMD_DYNAMIC_ON, CMD_DYNAMIC_STATUS,
+    CMD_IDENT_RECORD, CMD_IDENT_START, CMD_IDENT_ABORT, CMD_IDENT_HEARTBEAT, CMD_IDENT_STATUS
 } command_t;
 static const struct { const char *name; command_t command; } commands[] = {
     {"help", CMD_HELP}, {"info", CMD_INFO}, {"status", CMD_STATUS}, {"status detail", CMD_DETAIL}, {"check", CMD_CHECK},
@@ -518,7 +527,25 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"capture stream 500 csv", CMD_STREAM_500},
     {"capture stream 100 bin", CMD_BIN_100}, {"capture stream 250 bin", CMD_BIN_250},
     {"capture stream 500 bin", CMD_BIN_500},
-    {"capture fetch", CMD_CAPTURE_FETCH}, {"capture clear", CMD_CAPTURE_CLEAR}, {"output cancel", CMD_CANCEL}
+    {"capture fetch", CMD_CAPTURE_FETCH}, {"capture clear", CMD_CAPTURE_CLEAR}, {"output cancel", CMD_CANCEL},
+    {"ident configure 1", CMD_IDENT_1}, {"ident configure 2", CMD_IDENT_2},
+    {"ident configure 3", CMD_IDENT_3}, {"ident configure 4", CMD_IDENT_4},
+    {"ident configure 5", CMD_IDENT_5}, {"ident configure 6", CMD_IDENT_6},
+    {"ident configure 7", CMD_IDENT_7}, {"ident configure 8", CMD_IDENT_8},
+    {"ident configure 9", CMD_IDENT_9}, {"ident configure 10", CMD_IDENT_10},
+    {"ident configure 11", CMD_IDENT_11}, {"ident configure 12", CMD_IDENT_12},
+    {"ident configure 13", CMD_IDENT_13}, {"ident configure 14", CMD_IDENT_14},
+    {"ident configure 15", CMD_IDENT_15}, {"ident configure 16", CMD_IDENT_16},
+    {"ident configure 17", CMD_IDENT_17}, {"ident configure 18", CMD_IDENT_18},
+    {"ident configure 19", CMD_IDENT_19}, {"ident configure 20", CMD_IDENT_20},
+    {"ident configure 21", CMD_IDENT_21},
+    {"rate filter off", CMD_FILTER_OFF}, {"rate filter shadow", CMD_FILTER_SHADOW},
+    {"rate filter on", CMD_FILTER_ON}, {"rate filter status", CMD_FILTER_STATUS},
+    {"balance dynamic off", CMD_DYNAMIC_OFF}, {"balance dynamic shadow", CMD_DYNAMIC_SHADOW},
+    {"balance dynamic on", CMD_DYNAMIC_ON}, {"balance dynamic status", CMD_DYNAMIC_STATUS},
+    {"ident record", CMD_IDENT_RECORD}, {"ident start", CMD_IDENT_START},
+    {"ident abort", CMD_IDENT_ABORT}, {"ident heartbeat", CMD_IDENT_HEARTBEAT},
+    {"ident status", CMD_IDENT_STATUS}
 };
 
 static bool begin_job(job_t next, uint32_t id)
@@ -560,19 +587,168 @@ static void dispatch(char *input)
     /* Never execute an ordinary command whose reply cannot be queued. STOP
      * remains actionable during TX congestion; a loss counter exposes replies
      * that cannot be retained. No deferred executable command queue exists. */
-    if (console.head - console.tail >= REPLY_COUNT - 1U && cmd != CMD_STOP) {
+    if (console.head - console.tail >= REPLY_COUNT - 1U && cmd != CMD_STOP &&
+        cmd != CMD_IDENT_ABORT && cmd != CMD_IDENT_HEARTBEAT &&
+        cmd != CMD_CAPTURE_STOP && cmd != CMD_CANCEL) {
         ++console.lost;
         ++console.rejected;
         return;
     }
     switch (cmd) {
+    case CMD_DYNAMIC_OFF: case CMD_DYNAMIC_SHADOW: case CMD_DYNAMIC_ON: {
+        uint32_t mask=__get_PRIMASK(); __disable_irq();
+        app_capture_status_t cs=app_capture_status();
+        const unsigned wanted=(unsigned)(cmd-CMD_DYNAMIC_OFF);
+        const char *reason=NULL;
+        if (app_control_mode!=APP_CONTROL_STOP || app_control_balance_requested() ||
+            app_fault_flags || !driver_motor_stopped() || app_identify_active() ||
+            cs.state==APP_CAPTURE_RUNNING || cs.state==APP_CAPTURE_STREAMING || cs.state==APP_CAPTURE_DRAINING)
+            reason="DYNAMIC_STOP_FIRST";
+        else if (wanted) reason=app_balance_dynamic_blocker();
+        if (!reason && !app_balance_set_dynamic(wanted)) reason="DYNAMIC_CONFIG";
+        unsigned mode=app_balance_dynamic_mode();
+        __set_PRIMASK(mask);
+        if (reason) reply(id,"result=error code=%s dynamic=%u",reason,mode);
+        else reply(id,"result=ok dynamic=%u version=%u k=100 w=0.0036414 rate_high=8 rate_add=2.5 cutoff_hz=1.5 persistent=0",mode,APP_DYNAMIC_VERSION);
+        break;
+    }
+    case CMD_DYNAMIC_STATUS: {
+        uint32_t mask=__get_PRIMASK(); __disable_irq();
+        unsigned mode=app_balance_dynamic_mode();
+        const char *reason=app_balance_dynamic_blocker();
+        __set_PRIMASK(mask);
+        reply(id,"result=ok dynamic=%u version=%u ready=%u reason=%s k=100 w=0.0036414 rate_high=8 rate_add=2.5 persistent=0",
+              mode,APP_DYNAMIC_VERSION,reason==NULL,reason ? reason : "OK");
+        break;
+    }
+    case CMD_FILTER_OFF: case CMD_FILTER_SHADOW: case CMD_FILTER_ON: {
+        uint32_t mask=__get_PRIMASK(); __disable_irq();
+        app_capture_status_t cs=app_capture_status();
+        bool ok=app_control_mode==APP_CONTROL_STOP && !app_control_balance_requested() &&
+            !app_fault_flags && driver_motor_stopped() && !app_identify_active() &&
+            cs.state!=APP_CAPTURE_RUNNING && cs.state!=APP_CAPTURE_STREAMING && cs.state!=APP_CAPTURE_DRAINING;
+        if (ok) ok=app_balance_set_rate_filter((unsigned)(cmd-CMD_FILTER_OFF));
+        unsigned mode=app_balance_rate_filter_mode();
+        __set_PRIMASK(mask);
+        reply(id,ok ? "result=ok rate_filter=%u cutoff_hz=8 persistent=0" : "result=error code=FILTER_STOP_FIRST_OR_DISABLED rate_filter=%u",mode);
+        break;
+    }
+    case CMD_FILTER_STATUS:
+        reply(id,"result=ok rate_filter=%u cutoff_hz=8 persistent=0",app_balance_rate_filter_mode()); break;
+    case CMD_IDENT_1: case CMD_IDENT_2: case CMD_IDENT_3: case CMD_IDENT_4:
+    case CMD_IDENT_5: case CMD_IDENT_6: case CMD_IDENT_7: case CMD_IDENT_8:
+    case CMD_IDENT_9: case CMD_IDENT_10: case CMD_IDENT_11: case CMD_IDENT_12:
+    case CMD_IDENT_13: case CMD_IDENT_14: case CMD_IDENT_15: case CMD_IDENT_16:
+    case CMD_IDENT_17: case CMD_IDENT_18: case CMD_IDENT_19: case CMD_IDENT_20: case CMD_IDENT_21: {
+#if APP_IDENTIFICATION_ENABLE
+        uint32_t mask=__get_PRIMASK(); __disable_irq();
+        app_capture_status_t cs=app_capture_status();
+        bool ok=app_control_mode == APP_CONTROL_STOP && !app_control_balance_requested() &&
+                !app_fault_flags && driver_motor_stopped() &&
+                cs.state != APP_CAPTURE_RUNNING && cs.state != APP_CAPTURE_STREAMING && cs.state != APP_CAPTURE_DRAINING;
+        if (ok) ok=app_identify_configure((uint8_t)(cmd-CMD_IDENT_1+1U));
+        __set_PRIMASK(mask);
+        reply(id, ok ? "result=ok ident=configured profile=%u" : "result=error code=IDENT_STOP_FIRST", (unsigned)(cmd-CMD_IDENT_1+1U));
+#else
+        reply(id, "result=error code=IDENT_DISABLED");
+#endif
+        break;
+    }
+    case CMD_IDENT_RECORD: {
+#if !APP_IDENTIFICATION_ENABLE
+        reply(id, "result=error code=IDENT_DISABLED");
+        break;
+#else
+        if (output.kind != JOB_NONE) { reply(id,"result=error code=OUTPUT_BUSY"); break; }
+        uint32_t mask=__get_PRIMASK(); __disable_irq();
+        bool ok=app_identify_snapshot().phase == IDENT_PREPARED && app_capture_identification_start();
+        __set_PRIMASK(mask);
+        if (!ok) { reply(id,"result=error code=IDENT_CONFIGURE_FIRST"); break; }
+        memset(&binary,0,sizeof(binary)); binary.pending=true;
+        output.kind=JOB_STREAM; output.id=id; output.stage=0U;
+        reply(id,"result=ok format=bin binary_protocol=%u frame_bytes=%u sample_schema=%u",
+              app_capture_binary_schema()==4U ? 2U : 1U,
+              app_capture_binary_frame_bytes(),app_capture_binary_schema());
+        break;
+#endif
+    }
+    case CMD_IDENT_START: {
+#if !APP_IDENTIFICATION_ENABLE
+        reply(id, "result=error code=IDENT_DISABLED");
+        break;
+#else
+        uint32_t mask=__get_PRIMASK(); __disable_irq();
+        const app_balance_tuning_t *t=app_balance_current_tuning();
+        bool pure=true;
+        for (unsigned i=0; i<3U; ++i)
+            if (!isfinite(t->loop[i].kp) || t->loop[i].kp <= 0.0f ||
+                t->loop[i].ki != 0.0f || t->loop[i].kd != 0.0f) pure=false;
+        uint32_t now=HAL_GetTick();
+        uint16_t status=driver_motor_protocol_feedback[0].status;
+        float rpm=driver_motor_feedback[0].speed_rpm;
+        const char *reason=NULL;
+        if (!pure) reason="PURE_P_REQUIRED";
+        else if (!id) reason="REQUEST_ID_REQUIRED";
+        else if (!binary.active || binary.ending || binary.text_length ||
+                 output.stage < 4U+APP_CAPTURE_IDENT_META_ROWS) reason="STREAM_NOT_READY";
+        else if (app_control_mode != APP_CONTROL_BALANCE || !app_control_balance_requested()) reason="NOT_BALANCING";
+        else if (app_fault_flags) reason="APP_FAULT";
+        else if ((reason=app_capture_identification_blocker()) != NULL) { /* Report the capture guard. */ }
+        else if (!driver_imu_data.valid || now-driver_imu_data.timestamp_ms > IMU_TIMEOUT_MS) reason="IMU_NOT_FRESH";
+        else if (!driver_motor_feedback[0].valid || now-driver_motor_feedback[0].timestamp_ms > MOTOR_TIMEOUT_MS) reason="MOTOR_NOT_FRESH";
+        else if (!driver_motor_feedback[0].enabled || driver_motor_feedback[0].fault || (status & 0xE7U) != 0xE7U) reason="MOTOR_NOT_RUNNING";
+        else if (!isfinite(rpm)) reason="INVALID_WHEEL_SPEED";
+        else if (fabsf(rpm) >= IDENT_START_SPEED_LIMIT_RPM) reason="WHEEL_SPEED";
+        if (!reason) {
+            app_identify_recording(true);
+            if (!app_identify_start(id,now)) reason="PHASE_NOT_PREPARED";
+        }
+        __set_PRIMASK(mask);
+        if (!reason) reply(id,"result=accepted ident=baseline run_id=%lu",(unsigned long)id);
+        else reply(id,"result=error code=IDENT_NOT_READY reason=%s wheel_rpm=%.6g start_limit_rpm=%.6g",
+                   reason,(double)rpm,(double)IDENT_START_SPEED_LIMIT_RPM);
+        break;
+#endif
+    }
+    case CMD_IDENT_ABORT: {
+#if !APP_IDENTIFICATION_ENABLE
+        reply(id, "result=error code=IDENT_DISABLED");
+        break;
+#else
+        uint32_t mask=__get_PRIMASK(); __disable_irq(); app_identify_abort(IDENT_USER); __set_PRIMASK(mask);
+        reply(id,"result=ok ident=cancelled balance=unchanged"); break;
+#endif
+    }
+    case CMD_IDENT_HEARTBEAT: {
+#if !APP_IDENTIFICATION_ENABLE
+        reply(id, "result=error code=IDENT_DISABLED");
+        break;
+#else
+        uint32_t mask=__get_PRIMASK(); __disable_irq(); app_identify_heartbeat(HAL_GetTick()); __set_PRIMASK(mask);
+        reply(id,"result=ok ident=heartbeat"); break;
+#endif
+    }
+    case CMD_IDENT_STATUS: {
+#if !APP_IDENTIFICATION_ENABLE
+        reply(id, "result=error code=IDENT_DISABLED");
+        break;
+#else
+        uint32_t mask=__get_PRIMASK(); __disable_irq(); app_identify_snapshot_t s=app_identify_snapshot(); __set_PRIMASK(mask);
+        reply(id,"result=ok ident_phase=%u ident_reason=%u profile=%u run_id=%lu ident_tick=%lu baseline_rad=%.9g",
+            (unsigned)s.phase,(unsigned)s.reason,s.profile,(unsigned long)s.run_id,(unsigned long)s.tick,(double)s.baseline_rad);
+        break;
+#endif
+    }
     case CMD_HELP: (void)begin_job(JOB_HELP, id); break;
     case CMD_INFO:
         reply(id, "result=ok protocol=3 can_protocol=4 app=balance uart=%u period_ms=%u build=\"%s %s\"",
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
-        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1 binary_frame_bytes=100");
+        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,2 binary_frame_bytes=100,128 dynamic_version=1");
+        reply(id, "result=capabilities identify=%u identify_schema=%u profiles=1..%u",
+              (unsigned)APP_IDENTIFICATION_ENABLE, APP_IDENTIFICATION_ENABLE ? 3U : 0U,
+              (unsigned)IDENT_PROFILE_MAX);
         break;
     case CMD_STATUS: case CMD_DETAIL: case CMD_PERF:
         if (begin_job(cmd == CMD_STATUS ? JOB_STATUS : JOB_DETAIL, id)) {
@@ -653,7 +829,13 @@ static void dispatch(char *input)
         break;
     }
     case CMD_CAPTURE_STOP:
-        app_capture_stop(); reply(id, "result=ok samples=%lu", (unsigned long)app_capture_status().count); break;
+        app_capture_stop();
+        if (app_capture_identification()) {
+            app_identify_snapshot_t s=app_identify_snapshot();
+            reply(id,"result=ok samples=%lu ident_phase=%u ident_reason=%u run_id=%lu",
+                (unsigned long)app_capture_status().count,(unsigned)s.phase,(unsigned)s.reason,(unsigned long)s.run_id);
+        } else reply(id, "result=ok samples=%lu", (unsigned long)app_capture_status().count);
+        break;
     case CMD_CAPTURE_STATUS: {
         app_capture_status_t status = app_capture_status();
         static const char *const states[] = {"empty", "running", "ready", "streaming", "draining", "done"};
@@ -809,9 +991,17 @@ static void binary_process(void)
         }
         return;
     }
-    uint8_t sample[APP_CAPTURE_BINARY_PAYLOAD_SIZE];
+    if (app_capture_identification() && output.stage < 4U+APP_CAPTURE_IDENT_META_ROWS) {
+        int n=app_capture_identification_meta(output.stage-4U,output.line,sizeof(output.line));
+        if (n > 0 && (size_t)n < sizeof(output.line)) {
+            binary_text(APP_CAPTURE_BINARY_META,output.line,(size_t)n);
+            ++output.stage; binary_text_send();
+        }
+        return;
+    }
+    uint8_t sample[APP_CAPTURE_DYNAMIC_PAYLOAD_SIZE];
     if (app_capture_stream_peek_binary(sample)) {
-        if (binary_send(APP_CAPTURE_BINARY_SAMPLE, sample, sizeof(sample))) app_capture_stream_advance();
+        if (binary_send(APP_CAPTURE_BINARY_SAMPLE, sample, app_capture_binary_sample_bytes())) app_capture_stream_advance();
     } else if (app_capture_status().state == APP_CAPTURE_DRAINING) {
         app_capture_stream_end_binary(binary.end, output.id, false);
         binary.ending = true;
