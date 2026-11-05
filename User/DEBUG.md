@@ -1,6 +1,6 @@
 # 串口控制台、故障记录与采集协议
 
-适用于正常应用 `APP_FOC_CURRENT_TEST=0`。当前 USART3 为 921600、8N1，`APP_DEBUG_UART=1` 改用 USART1（115200、8N1），以 CubeMX 配置为准。独立标定使用另一套 [单字节命令](FOC_CURRENT_TEST.md)。电脑工具安装、保存路径和绘图命令统一见 [tools/README.md](../tools/README.md)。
+适用于正常应用 `APP_FOC_CURRENT_TEST=0`。默认 `APP_DEBUG_UART=1` 使用 USART1（921600、8N1）；设为 `3` 并重新构建可使用 USART3（921600、8N1），以 CubeMX 配置为准。独立标定使用另一套 [单字节命令](FOC_CURRENT_TEST.md)。电脑工具安装、保存路径和绘图命令统一见 [tools/README.md](../tools/README.md)。
 
 ## 快速操作
 
@@ -101,7 +101,7 @@ flags 的 bit0～7 分别为 IMU 有效、电机有效、IMU 新鲜、电机新�
 
 推荐通过 [电脑采集工具](../tools/README.md) 保存至实验批次 raw/。100/250/500 Hz 分别每 5/2/1 个控制周期取样，控制仍为 500 Hz；共用 512 条缓冲，对应约 5.12/2.048/1.024 s 积压容量，不能与有限采集同时运行。
 
-缓冲满时丢新样本并计 dropped，不覆盖待发数据、不等待串口。发走的样本在板上不再保留。MCU 串口 921600 不证明无线有效吞吐相同，先做短记录核对缺失；USART1 的 115200 不适合完整数据的持续 500 Hz 输出，即使使用 bin。
+缓冲满时丢新样本并计 dropped，不覆盖待发数据、不等待串口。发走的样本在板上不再保留。MCU 串口 921600 不证明无线有效吞吐相同，先做短记录核对缺失；USART1 当前同为 921600；如自行降为 115200，则不适合完整数据的持续 500 Hz 输出，即使使用 bin。
 
 `capture stop` 后 streaming → draining → done，继续保存直到 `# stream_end ...`、`# end` 和启动请求对应的 result=end。排空期间不能重启采集，结束后也不能 fetch 重导。`output cancel` 会丢弃未发样本，文件没有正常结束标记。电脑工具的 Ctrl+C/到时只停止采集，不停止自行车。
 

@@ -150,9 +150,9 @@ if (!driver_imu_init() || !driver_imu_configure_once()) {
 
 ## 调试串口
 
-`config.h` 中的 `APP_DEBUG_UART` 选择调试串口：默认 `3U` 使用无线 USART3，改为 `1U` 并重新编译即可使用 DAPLink 有线 USART1。每次只使用一路、一套收发缓冲；无需修改业务调用，也不依赖另一路串口初始化成功。所有收发实现都在 `driver_uart.c` 中，不封装波形、调参或命令协议。
+`config.h` 中的 `APP_DEBUG_UART` 选择调试串口：默认 `1U` 使用 DAPLink 有线 USART1，改为 `3U` 并重新编译即可使用无线 USART3。每次只使用一路、一套收发缓冲；无需修改业务调用，也不依赖另一路串口初始化成功。所有收发实现都在 `driver_uart.c` 中，不封装波形、调参或命令协议。
 
-CubeMX 目前仍保留两路外设配置，均为 115200、8N1。USART1 TX/RX 使用 DMA2 Channel3/4，USART3 TX/RX 使用 DMA2 Channel1/2。TX 为 Normal，RX 为 Circular；两路 UART 和四路 DMA 的 NVIC 抢占优先级统一为 6，低于 TIM7。`driver_uart_init()` 仅启动所选串口的 DMA 接收，不会启动另一串口的调试收发。USART3 RTS 配置为上拉输入，低电平表示允许发送；当前 driver_uart 尚未在发送前检查 RTS。UART3_CMD 已删除。
+CubeMX 目前仍保留两路外设配置，均为 921600、8N1。USART1 TX/RX 使用 DMA2 Channel3/4，USART3 TX/RX 使用 DMA2 Channel1/2。TX 为 Normal，RX 为 Circular；两路 UART 和四路 DMA 的 NVIC 抢占优先级统一为 6，低于 TIM7。`driver_uart_init()` 仅启动所选串口的 DMA 接收，不会启动另一串口的调试收发。USART3 RTS 配置为上拉输入，低电平表示允许发送；当前 driver_uart 尚未在发送前检查 RTS。UART3_CMD 已删除。
 
 应用侧约定：完成 CubeMX UART/DMA 初始化后调用 `driver_uart_init()`，成功后再收发；所有接口由主循环调用，保持中断开启，并传入有效指针。接口不重复检查这些前提。已有 `main.c` 负责初始化，之后按需调用发送或读取接口即可，无需额外的周期处理函数。接收在后台持续运行，`read()` 只是取走已收到的数据，不会等待新数据。
 

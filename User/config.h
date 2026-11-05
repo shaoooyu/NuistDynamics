@@ -11,14 +11,14 @@
 #define MOTOR_TIMEOUT_MS       50U
 #define COMMAND_TIMEOUT_MS    200U
 
-/* Initial vehicle tuning: 10 kg, 0.3 m CoM, direct drive; NOT validated ratings.
+/* Provisional command/trip limits, not an identified mechanical model.
  * Roll is relative to the calibrated upright trim; speed is encoder motor rpm.
  * Hard trips submit zero torque + disable, not active braking. */
 #define ARMING_TIMEOUT_MS           2000U
 #define BALANCE_ARM_ROLL_RAD       0.0872664626f /* 5 deg */
 #define BALANCE_FALL_ROLL_RAD       0.2617993878f /* 15 deg; shutdown, not recoverability */
 #define WHEEL_ARM_SPEED_RPM         100.0f
-#define WHEEL_TRIP_SPEED_RPM        3000.0f /* Provisional; flywheel not speed-qualified. */
+#define WHEEL_TRIP_SPEED_RPM        2000.0f /* Provisional; flywheel not speed-qualified. */
 
 /* Protocol v4 over classic extended CAN. */
 #ifndef MOTOR_RUN_ILIMIT_MA
@@ -75,10 +75,10 @@
 #define FOC_TEST_TRIP_RPM_X10        3000  /* 300 rpm, provisional bench bound. */
 #define FOC_TEST_SAMPLES            2048U /* 28 bytes/sample = 56 KiB. */
 
-/* Debug byte transport: 3 = wireless (default), 1 = wired DAPLink.
+/* Debug byte transport: 3 = wireless, 1 = wired DAPLink (default).
  * Only the selected UART starts debug DMA reception. Rebuild to switch. */
 #ifndef APP_DEBUG_UART
-#define APP_DEBUG_UART          3U
+#define APP_DEBUG_UART          1U
 #endif
 
 /* Finite capture: 84 bytes/sample (512 = 42 KiB).
