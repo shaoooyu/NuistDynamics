@@ -65,6 +65,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/driver_motor.c
     User/driver_servo.c
     User/driver_comm.c
+    User/comm_policy.c
 )
 
 # Add include paths

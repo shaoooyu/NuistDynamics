@@ -55,6 +55,8 @@ app_control_request_result_t app_control_clear_fault(void);
  * start request and fresh output-off acknowledgement; inhibit starts/control ticks.
  * A true return must be paired with end, including on Flash errors.
  * Interrupts remain enabled. This module does not own parameters or Flash. */
+/* 开始时请求中心；返回true仅表示请求接受，不表示机械回中。
+ * 结束后中心预装请求额外保持至少20ms，普通STOP无此附加保持。 */
 bool app_control_begin_parameter_update(void);
 void app_control_end_parameter_update(void);
 

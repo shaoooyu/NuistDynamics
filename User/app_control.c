@@ -15,21 +15,20 @@ volatile app_control_mode_t app_control_mode;
 volatile float app_control_torque_nm;
 static bool initialized;
 static volatile bool parameter_update_active;
+static volatile bool steering_center_hold;
+static volatile uint32_t steering_hold_started_ms;
+#define STEERING_CENTER_HOLD_MS 20U /* TIM2现有50Hz PWM的一个完整周期。 */
 static volatile bool balance_requested;
 static volatile bool preparation_requested;
 static uint32_t arming_started_ms;
 /* INIT/enable was accepted: submit a stop when leaving the active operation.
  * Clear after stop submission; the driver owns the physical stop handshake. */
 static bool reaction_stop_required;
-static bool rear_enable_submitted;
 static void stop_rear_outputs(void)
 {
-    if (rear_enable_submitted &&
-        driver_motor_enable(DRIVER_MOTOR_REAR_WHEEL, false)) {
-        rear_enable_submitted = false;
-    }
+    /* 后轮尚未实现：只提交停止请求，不能声称已控制实体后轮。 */
+    (void)driver_motor_enable(DRIVER_MOTOR_REAR_WHEEL, false);
     (void)driver_motor_set_speed(DRIVER_MOTOR_REAR_WHEEL, 0.0f);
-    (void)driver_servo_set_angle(0.0f);
 }
 
 /* Called repeatedly while stopped/faulted so failed submissions are retried.
@@ -56,22 +55,6 @@ static bool enable_reaction_wheel(void)
     return reaction_stop_required;
 }
 
-static void update_rear_outputs(uint32_t now_ms)
-{
-    bool run = driver_comm_command.valid && driver_comm_command.run &&
-        (uint32_t)(now_ms - driver_comm_command.timestamp_ms) <= COMMAND_TIMEOUT_MS;
-    if (!run || driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].fault) {
-        stop_rear_outputs();
-        return;
-    }
-    if (!rear_enable_submitted) {
-        rear_enable_submitted = driver_motor_enable(DRIVER_MOTOR_REAR_WHEEL, true);
-    }
-    (void)driver_motor_set_speed(DRIVER_MOTOR_REAR_WHEEL,
-                                driver_comm_command.rear_motor_speed_rpm);
-    (void)driver_servo_set_angle(driver_comm_command.steering_rad);
-}
-
 /* One-time transition work. Output retries belong to the periodic paths. */
 static void change_mode(app_control_mode_t mode)
 {
@@ -90,6 +73,7 @@ static void enter_fault(uint32_t fault)
     change_mode(APP_CONTROL_FAULT);
     (void)request_balance_stop();
     stop_rear_outputs();
+    (void)driver_servo_set_pulse_us(DRIVER_SERVO_CENTER_PULSE_US);
 }
 
 void app_control_init(void)
@@ -97,8 +81,9 @@ void app_control_init(void)
     app_control_mode = APP_CONTROL_STOP;
     app_control_torque_nm = 0.0f;
     reaction_stop_required = false;
-    rear_enable_submitted = false;
     parameter_update_active = false;
+    steering_center_hold = false;
+    steering_hold_started_ms = 0U;
     balance_requested = false;
     preparation_requested = false;
     app_fault_clear();
@@ -224,16 +209,26 @@ bool app_control_begin_parameter_update(void)
         return false;
     }
     parameter_update_active = true;
+    bool center_request_accepted = driver_servo_set_pulse_us(DRIVER_SERVO_CENTER_PULSE_US);
     __set_PRIMASK(mask);
     bool stop_request_accepted = request_balance_stop();
     stop_rear_outputs();
-    if (!stop_request_accepted) parameter_update_active = false;
-    return stop_request_accepted;
+    if (!stop_request_accepted || !center_request_accepted) app_control_end_parameter_update();
+    return stop_request_accepted && center_request_accepted;
 }
 
 void app_control_end_parameter_update(void)
 {
-    parameter_update_active = false;
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    if (parameter_update_active) {
+        /* CCR是预装请求：结束后再保持一周期，不能被旧转向立即覆盖。
+         * 不等待、不向运行中的TIM2发UG，不代表机械回中已完成。 */
+        steering_hold_started_ms = HAL_GetTick();
+        steering_center_hold = true;
+        parameter_update_active = false;
+    }
+    __set_PRIMASK(mask);
 }
 
 void app_control_publish_status(void)
@@ -257,8 +252,26 @@ void app_control_publish_status(void)
 
 void app_control_tick(void)
 {
-    if (!initialized || parameter_update_active) return;
+    if (!initialized) return;
     uint32_t now_ms = HAL_GetTick();
+    /* TIM7独立转向：不依赖主循环发布或平衡run，后轮停机路径不得覆盖。 */
+    driver_comm_command_t command;
+    driver_comm_get_command(now_ms, &command);
+    if (steering_center_hold && !parameter_update_active &&
+        (uint32_t)(now_ms - steering_hold_started_ms) >= STEERING_CENTER_HOLD_MS) {
+        steering_center_hold = false;
+    }
+    bool steering_allowed = !parameter_update_active && !steering_center_hold &&
+        app_fault_flags == APP_FAULT_NONE &&
+        (app_control_mode == APP_CONTROL_STOP || app_control_mode == APP_CONTROL_PREPARING ||
+         app_control_mode == APP_CONTROL_ARMING || app_control_mode == APP_CONTROL_BALANCE);
+    uint16_t pulse_us = steering_allowed && command.steering_valid ?
+        command.pwm_us : DRIVER_SERVO_CENTER_PULSE_US;
+    if (!driver_servo_set_pulse_us(pulse_us)) {
+        enter_fault(APP_FAULT_CONTROL);
+        return;
+    }
+    if (parameter_update_active) return;
 
     /* Both active states honor stop requests before checking sensor faults. */
     if (!balance_requested && (app_control_mode == APP_CONTROL_ARMING ||
@@ -361,7 +374,7 @@ void app_control_tick(void)
             enter_fault(APP_FAULT_CONTROL);
             break;
         }
-        update_rear_outputs(now_ms);
+        stop_rear_outputs();
         break;
     }
     case APP_CONTROL_FAULT:
