@@ -37,7 +37,7 @@ float app_identify_amplitude(uint8_t profile)
     return 0.0f;
 #else
     if (profile < 1U || profile > IDENT_PROFILE_MAX) return 0.0f;
-    if (profile == 21U) return 0.018f;
+    if (profile == 21U || profile == 22U) return 0.018f;
     if (profile >= 17U) return 0.006f;
     if (profile >= 13U) return profile >= 15U ? 0.015f : 0.012f;
     if (profile >= 11U) return 0.018f;
@@ -217,7 +217,8 @@ static float phase_blocks(uint32_t tick)
     state.phase = IDENT_RUN;
     uint32_t n = tick - start;
     unsigned i = (amplitude_test || state.profile == 17U || state.profile == 19U) ? 3U : 4U;
-    bool negative = amplitude_test ? block >= 2U : (state.profile >= 19U) != (block == 1U);
+    bool reverse = state.profile == 19U || state.profile == 20U;
+    bool negative = amplitude_test ? block >= 2U : reverse != (block == 1U);
     if (n % PERIOD_TICKS == 0U) { osc_s[i] = 0.0f; osc_c[i] = 1.0f; }
     /* Unit-circle correction avoids single-tone recurrence growth. A tiny
      * floating-point margin retains the declared peak bound without clipping. */

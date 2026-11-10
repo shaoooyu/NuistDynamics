@@ -30,8 +30,9 @@ typedef struct {
  * recovery. Initial 10 s baseline admission test is unchanged. */
 /* 21: .55 Hz, 6-A / 18-A / 18-B / 6-B mNm. Four 62 s tones,
  * with 20 s before, between and after: 348 s including admission. */
+/* 22: .70 Hz, 18 mNm, phase A then B; same 184 s schedule as 18. */
 #define IDENT_VERSION 6U
-#define IDENT_PROFILE_MAX 21U
+#define IDENT_PROFILE_MAX 22U
 #define IDENT_BLOCK_BACKGROUND_TICKS 10000U
 #define IDENT_BLOCK_TONE_TICKS 31000U
 #define IDENT_BLOCK_END_TICKS 92000U

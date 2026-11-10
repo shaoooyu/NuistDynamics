@@ -512,7 +512,7 @@ typedef enum {
     CMD_IDENT_5, CMD_IDENT_6, CMD_IDENT_7, CMD_IDENT_8,
     CMD_IDENT_9, CMD_IDENT_10,
     CMD_IDENT_11, CMD_IDENT_12, CMD_IDENT_13, CMD_IDENT_14, CMD_IDENT_15, CMD_IDENT_16,
-    CMD_IDENT_17, CMD_IDENT_18, CMD_IDENT_19, CMD_IDENT_20, CMD_IDENT_21,
+    CMD_IDENT_17, CMD_IDENT_18, CMD_IDENT_19, CMD_IDENT_20, CMD_IDENT_21, CMD_IDENT_22,
     CMD_FILTER_OFF, CMD_FILTER_SHADOW, CMD_FILTER_ON, CMD_FILTER_STATUS,
     CMD_DYNAMIC_OFF, CMD_DYNAMIC_SHADOW, CMD_DYNAMIC_ON, CMD_DYNAMIC_STATUS,
     CMD_IDENT_RECORD, CMD_IDENT_START, CMD_IDENT_ABORT, CMD_IDENT_HEARTBEAT, CMD_IDENT_STATUS
@@ -544,7 +544,7 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"ident configure 15", CMD_IDENT_15}, {"ident configure 16", CMD_IDENT_16},
     {"ident configure 17", CMD_IDENT_17}, {"ident configure 18", CMD_IDENT_18},
     {"ident configure 19", CMD_IDENT_19}, {"ident configure 20", CMD_IDENT_20},
-    {"ident configure 21", CMD_IDENT_21},
+    {"ident configure 21", CMD_IDENT_21}, {"ident configure 22", CMD_IDENT_22},
     {"rate filter off", CMD_FILTER_OFF}, {"rate filter shadow", CMD_FILTER_SHADOW},
     {"rate filter on", CMD_FILTER_ON}, {"rate filter status", CMD_FILTER_STATUS},
     {"balance dynamic off", CMD_DYNAMIC_OFF}, {"balance dynamic shadow", CMD_DYNAMIC_SHADOW},
@@ -681,7 +681,7 @@ static void dispatch(char *input)
     case CMD_IDENT_5: case CMD_IDENT_6: case CMD_IDENT_7: case CMD_IDENT_8:
     case CMD_IDENT_9: case CMD_IDENT_10: case CMD_IDENT_11: case CMD_IDENT_12:
     case CMD_IDENT_13: case CMD_IDENT_14: case CMD_IDENT_15: case CMD_IDENT_16:
-    case CMD_IDENT_17: case CMD_IDENT_18: case CMD_IDENT_19: case CMD_IDENT_20: case CMD_IDENT_21: {
+    case CMD_IDENT_17: case CMD_IDENT_18: case CMD_IDENT_19: case CMD_IDENT_20: case CMD_IDENT_21: case CMD_IDENT_22: {
 #if APP_IDENTIFICATION_ENABLE
         uint32_t mask=__get_PRIMASK(); __disable_irq();
         app_capture_status_t cs=app_capture_status();
