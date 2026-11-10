@@ -1,5 +1,7 @@
 #include "app_debug.h"
 #include "app_balance.h"
+#include "app_config.h"
+#include "app_storage.h"
 #include "app_capture.h"
 #include "app_identify.h"
 #include "app_control.h"
@@ -14,18 +16,20 @@
 #include <stdarg.h>
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
+#include <errno.h>
 
 /* All formatting and UART ownership is in the main loop. IRQ writers only
  * copy bounded records under a short PRIMASK critical section. */
 #define COMMAND_SIZE 128U
 #define REPLY_COUNT 8U
-#define REPLY_SIZE 160U
+#define REPLY_SIZE 256U
 #define EVENT_COUNT 64U
 #define INPUT_TIMEOUT_MS 2000U
 #define REPORT_ROWS 7U
 #define FAULT_META_ROWS 5U
 
-typedef enum { JOB_NONE, JOB_HELP, JOB_STATUS, JOB_DETAIL, JOB_FAULT, JOB_CHECK, JOB_LOG, JOB_CAPTURE, JOB_STREAM } job_t;
+typedef enum { JOB_NONE, JOB_CONFIG, JOB_FIELDS, JOB_DIFF, JOB_HELP, JOB_STATUS, JOB_DETAIL, JOB_FAULT, JOB_CHECK, JOB_LOG, JOB_CAPTURE, JOB_STREAM } job_t;
 typedef enum { LOG_INFO, LOG_WARN, LOG_ERROR } level_t;
 typedef enum { EV_BOOT, EV_MODE, EV_FAULT, EV_MOTOR_STOP,
     EV_REQUEST, EV_UART, EV_CAPTURE, EV_INPUT, EV_TX_ABORT } event_kind_t;
@@ -82,6 +86,8 @@ static struct {
     report_t report;
     fault_record_t fault;
     app_control_start_check_t check;
+    app_balance_tuning_t config, compare;
+    uint32_t config_revision;
 } output;
 
 /* Main-loop wire state. A frozen text fragment completes before another
@@ -444,7 +450,7 @@ static void export_fault(void)
         length = snprintf(output.line, sizeof(output.line), "# F loop=%u kp=%.9g ki=%.9g kd=%.9g limit=%.9g\r\n",
             output.stage - 1U, (double)p->kp, (double)p->ki, (double)p->kd, (double)p->output_limit);
         if (send_line(length)) ++output.stage;
-    } else if (output.stage == 4U) {
+    } else if (output.stage == APP_CAPTURE_HEADER_ROWS) {
         length = snprintf(output.line, sizeof(output.line), "# F upright_rad=%.9g ref_limit_rad=%.9g\r\n",
             (double)output.fault.tuning.upright_rad, (double)output.fault.tuning.roll_reference_limit_rad);
         if (send_line(length)) ++output.stage;
@@ -556,6 +562,60 @@ static bool begin_job(job_t next, uint32_t id)
     return true;
 }
 
+static bool param_command(char *input,uint32_t id)
+{
+    if(strncmp(input,"param ",6)) return false;
+    if(console.head-console.tail>=REPLY_COUNT-1U) { ++console.lost; ++console.rejected; return true; }
+    char *verb=input+6;
+    const char *error=NULL;
+    if(!strcmp(verb,"show") || !strcmp(verb,"diff") || !strcmp(verb,"fields")) {
+        job_t job=!strcmp(verb,"show") ? JOB_CONFIG : !strcmp(verb,"diff") ? JOB_DIFF : JOB_FIELDS;
+        if(!begin_job(job,id)) return true;
+        output.config=*app_balance_current_tuning(); output.config_revision=app_config_revision();
+        output.compare=app_config_draft() ? *app_config_draft() : output.config;
+        reply(id,"result=ok revision=%lu id=%08lx draft_source=%u base_revision=%lu saved=%u",
+            (unsigned long)output.config_revision,(unsigned long)app_config_id(&output.config),app_config_owner(),
+            (unsigned long)app_config_base_revision(),app_storage_has_saved());
+        return true;
+    }
+    if(!strcmp(verb,"begin")) error=app_config_begin(CONFIG_SERIAL);
+    else if(!strcmp(verb,"apply")) error=app_config_apply(CONFIG_SERIAL);
+    else if(!strcmp(verb,"cancel")) error=app_config_cancel(CONFIG_SERIAL);
+    else if(!strcmp(verb,"validate")) error=app_config_draft() ? app_config_validate(app_config_draft()) : "NO_DRAFT";
+    else if(!strcmp(verb,"defaults")) error="CONFIRM_REQUIRED_use_param_defaults_confirm";
+    else if(!strcmp(verb,"defaults confirm")) error=app_config_defaults(CONFIG_SERIAL);
+    else if(!strncmp(verb,"set ",4)) {
+        char *field=verb+4,*value=strchr(field,' ');
+        if(!value) error="SYNTAX";
+        else { *value++=0; error=app_config_set(CONFIG_SERIAL,field,value);
+            if(error) { reply(id,"result=error code=%s field=%s",error,field); return true; } }
+    } else error="UNKNOWN_PARAM_COMMAND";
+    if(error) reply(id,"result=error code=%s",error);
+    else reply(id,"result=ok revision=%lu id=%08lx draft_source=%u",(unsigned long)app_config_revision(),
+        (unsigned long)app_config_id(app_balance_current_tuning()),app_config_owner());
+    return true;
+}
+
+static bool profile_command(char *input,uint32_t id)
+{
+    if(strncmp(input,"profile ",8)) return false;
+    if(console.head-console.tail>=REPLY_COUNT-1U) { ++console.lost; ++console.rejected; return true; }
+    char *verb=input+8;
+    const char *error=NULL;
+    if(!strcmp(verb,"slots")) {
+        app_balance_tuning_t c; unsigned occupied=0;
+        for(unsigned i=1;i<APP_STORAGE_SLOTS;++i) if(app_storage_read_slot(i,&c)) occupied|=1U<<i;
+        reply(id,"result=ok slots=1..5 occupied=%u auto_save=1 load_updates_current=1 saved=%u",occupied,app_storage_has_saved()); return true;
+    } else if(!strncmp(verb,"save ",5) || !strncmp(verb,"load ",5)) {
+        if(verb[5]<'1' || verb[5]>'5' || verb[6]) error="BAD_SLOT";
+        else error=verb[0]=='s' ? app_config_save((unsigned)(verb[5]-'0')) : app_config_load((unsigned)(verb[5]-'0'));
+    } else error="UNKNOWN_PROFILE_COMMAND";
+    if(error) reply(id,"result=error code=%s",error);
+    else reply(id,"result=ok revision=%lu id=%08lx draft_source=%u",(unsigned long)app_config_revision(),
+        (unsigned long)app_config_id(app_balance_current_tuning()),app_config_owner());
+    return true;
+}
+
 static void dispatch(char *input)
 {
     /* Normalize whitespace in place, preserving token boundaries. */
@@ -579,6 +639,7 @@ static void dispatch(char *input)
         }
         if (*input++ != ' ') { reply(id, "result=error code=BAD_COMMAND"); return; }
     }
+    if(param_command(input,id) || profile_command(input,id)) return;
     const size_t n = sizeof(commands) / sizeof(commands[0]);
     size_t index;
     for (index = 0U; index < n; ++index) if (strcmp(input, commands[index].name) == 0) break;
@@ -596,45 +657,26 @@ static void dispatch(char *input)
     }
     switch (cmd) {
     case CMD_DYNAMIC_OFF: case CMD_DYNAMIC_SHADOW: case CMD_DYNAMIC_ON: {
-        uint32_t mask=__get_PRIMASK(); __disable_irq();
-        app_capture_status_t cs=app_capture_status();
-        const unsigned wanted=(unsigned)(cmd-CMD_DYNAMIC_OFF);
-        const char *reason=NULL;
-        if (app_control_mode!=APP_CONTROL_STOP || app_control_balance_requested() ||
-            app_fault_flags || !driver_motor_stopped() || app_identify_active() ||
-            cs.state==APP_CAPTURE_RUNNING || cs.state==APP_CAPTURE_STREAMING || cs.state==APP_CAPTURE_DRAINING)
-            reason="DYNAMIC_STOP_FIRST";
-        else if (wanted) reason=app_balance_dynamic_blocker();
-        if (!reason && !app_balance_set_dynamic(wanted)) reason="DYNAMIC_CONFIG";
-        unsigned mode=app_balance_dynamic_mode();
-        __set_PRIMASK(mask);
-        if (reason) reply(id,"result=error code=%s dynamic=%u",reason,mode);
-        else reply(id,"result=ok dynamic=%u version=%u k=100 w=0.0036414 rate_high=8 rate_add=2.5 cutoff_hz=1.5 persistent=0",mode,APP_DYNAMIC_VERSION);
-        break;
+        const char *e=app_config_quick("dynamic.mode",cmd==CMD_DYNAMIC_OFF ? "off" : cmd==CMD_DYNAMIC_SHADOW ? "shadow" : "on");
+        if(e) { reply(id,"result=error code=%s",e); break; }
+        /* fall through to actual status */
     }
+    /* fall through */
     case CMD_DYNAMIC_STATUS: {
-        uint32_t mask=__get_PRIMASK(); __disable_irq();
-        unsigned mode=app_balance_dynamic_mode();
-        const char *reason=app_balance_dynamic_blocker();
-        __set_PRIMASK(mask);
-        reply(id,"result=ok dynamic=%u version=%u ready=%u reason=%s k=100 w=0.0036414 rate_high=8 rate_add=2.5 persistent=0",
-              mode,APP_DYNAMIC_VERSION,reason==NULL,reason ? reason : "OK");
+        const app_balance_tuning_t *c=app_balance_current_tuning();
+        reply(id,"result=ok dynamic=%u version=%u k=%.9g w=%.9g rate_high=%.9g rate_low=%.9g cutoff_hz=%.9g",
+            app_balance_dynamic_mode(),APP_DYNAMIC_VERSION,(double)c->dynamic.k,(double)c->dynamic.w,
+            (double)c->dynamic.rate_high,(double)c->dynamic.rate_low,(double)c->dynamic.cutoff_hz);
         break;
     }
     case CMD_FILTER_OFF: case CMD_FILTER_SHADOW: case CMD_FILTER_ON: {
-        uint32_t mask=__get_PRIMASK(); __disable_irq();
-        app_capture_status_t cs=app_capture_status();
-        bool ok=app_control_mode==APP_CONTROL_STOP && !app_control_balance_requested() &&
-            !app_fault_flags && driver_motor_stopped() && !app_identify_active() &&
-            cs.state!=APP_CAPTURE_RUNNING && cs.state!=APP_CAPTURE_STREAMING && cs.state!=APP_CAPTURE_DRAINING;
-        if (ok) ok=app_balance_set_rate_filter((unsigned)(cmd-CMD_FILTER_OFF));
-        unsigned mode=app_balance_rate_filter_mode();
-        __set_PRIMASK(mask);
-        reply(id,ok ? "result=ok rate_filter=%u cutoff_hz=8 persistent=0" : "result=error code=FILTER_STOP_FIRST_OR_DISABLED rate_filter=%u",mode);
-        break;
+        const char *e=app_config_quick("filter.rate.mode",cmd==CMD_FILTER_OFF ? "off" : cmd==CMD_FILTER_SHADOW ? "shadow" : "on");
+        if(e) { reply(id,"result=error code=%s",e); break; }
     }
+    /* fall through */
     case CMD_FILTER_STATUS:
-        reply(id,"result=ok rate_filter=%u cutoff_hz=8 persistent=0",app_balance_rate_filter_mode()); break;
+        reply(id,"result=ok rate_filter=%u cutoff_hz=%.9g persistent=save_required",app_balance_rate_filter_mode(),
+            (double)app_balance_current_tuning()->filter.cutoff_hz); break;
     case CMD_IDENT_1: case CMD_IDENT_2: case CMD_IDENT_3: case CMD_IDENT_4:
     case CMD_IDENT_5: case CMD_IDENT_6: case CMD_IDENT_7: case CMD_IDENT_8:
     case CMD_IDENT_9: case CMD_IDENT_10: case CMD_IDENT_11: case CMD_IDENT_12:
@@ -667,7 +709,7 @@ static void dispatch(char *input)
         memset(&binary,0,sizeof(binary)); binary.pending=true;
         output.kind=JOB_STREAM; output.id=id; output.stage=0U;
         reply(id,"result=ok format=bin binary_protocol=%u frame_bytes=%u sample_schema=%u",
-              app_capture_binary_schema()==4U ? 2U : 1U,
+              app_capture_binary_schema()>=5U ? 3U : 1U,
               app_capture_binary_frame_bytes(),app_capture_binary_schema());
         break;
 #endif
@@ -687,10 +729,10 @@ static void dispatch(char *input)
         uint16_t status=driver_motor_protocol_feedback[0].status;
         float rpm=driver_motor_feedback[0].speed_rpm;
         const char *reason=NULL;
-        if (!pure) reason="PURE_P_REQUIRED";
+        if (!pure && app_balance_dynamic_mode()!=2) reason="PURE_P_REQUIRED";
         else if (!id) reason="REQUEST_ID_REQUIRED";
         else if (!binary.active || binary.ending || binary.text_length ||
-                 output.stage < 4U+APP_CAPTURE_IDENT_META_ROWS) reason="STREAM_NOT_READY";
+                 output.stage < APP_CAPTURE_HEADER_ROWS+2U) reason="STREAM_NOT_READY";
         else if (app_control_mode != APP_CONTROL_BALANCE || !app_control_balance_requested()) reason="NOT_BALANCING";
         else if (app_fault_flags) reason="APP_FAULT";
         else if ((reason=app_capture_identification_blocker()) != NULL) { /* Report the capture guard. */ }
@@ -739,23 +781,32 @@ static void dispatch(char *input)
         break;
 #endif
     }
-    case CMD_HELP: (void)begin_job(JOB_HELP, id); break;
+    case CMD_HELP:
+        reply(id,"result=help param=show,fields,begin,set,defaults,diff,validate,apply,cancel profile=slots,save,load");
+        reply(id,"result=help usage=param_set_<field>_<value> reset=param_defaults_confirm slots=1..5 param_apply=save_current profile_load=save_current momentum=UNSUPPORTED");
+        (void)begin_job(JOB_HELP,id); break;
     case CMD_INFO:
         reply(id, "result=ok protocol=3 can_protocol=4 app=balance uart=%u period_ms=%u build=\"%s %s\"",
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
-        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,2 binary_frame_bytes=100,128 dynamic_version=1");
+        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=5");
         reply(id, "result=capabilities identify=%u identify_schema=%u profiles=1..%u",
-              (unsigned)APP_IDENTIFICATION_ENABLE, APP_IDENTIFICATION_ENABLE ? 3U : 0U,
+              (unsigned)APP_IDENTIFICATION_ENABLE, APP_IDENTIFICATION_ENABLE ? 5U : 0U,
               (unsigned)IDENT_PROFILE_MAX);
         break;
-    case CMD_STATUS: case CMD_DETAIL: case CMD_PERF:
+    case CMD_STATUS: case CMD_DETAIL: case CMD_PERF: {
+        const app_balance_tuning_t *c=app_balance_current_tuning();
+        app_control_margin_t m=app_control_margins();
+        reply(id,"result=active dynamic=%u revision=%lu id=%08lx saved=%u",app_balance_dynamic_mode(),(unsigned long)app_config_revision(),(unsigned long)app_config_id(c),app_storage_has_saved());
+        reply(id,"result=margin valid=%u rpm_pos=%.6g rpm_neg=%.6g nm_pos=%.6g nm_neg=%.6g",m.speed_valid,(double)m.speed_positive,(double)m.speed_negative,(double)m.command_positive,(double)m.command_negative);
+        reply(id,"result=saturation base_ms=%lu base_total_ms=%lu final_ms=%lu final_total_ms=%lu",(unsigned long)m.base_continuous_ms,(unsigned long)m.base_total_ms,(unsigned long)m.final_continuous_ms,(unsigned long)m.final_total_ms);
         if (begin_job(cmd == CMD_STATUS ? JOB_STATUS : JOB_DETAIL, id)) {
             take_report(&output.report);
             if (cmd == CMD_PERF) output.stage = 5U; /* UART and timing rows only. */
         }
         break;
+    }
     case CMD_PERF_RESET:
         app_capture_perf_reset();
         reply(id, "result=ok scope=timing");
@@ -982,7 +1033,7 @@ static void binary_process(void)
         if (binary_send(APP_CAPTURE_BINARY_END, binary.end, sizeof(binary.end))) binary.finishing = true;
         return;
     }
-    if (output.stage < 4U) {
+    if (output.stage < APP_CAPTURE_HEADER_ROWS) {
         int n = app_capture_format_row(output.stage, output.line, sizeof(output.line));
         if (n > 0 && (size_t)n < sizeof(output.line)) {
             binary_text(APP_CAPTURE_BINARY_META, output.line, (size_t)n);
@@ -991,8 +1042,8 @@ static void binary_process(void)
         }
         return;
     }
-    if (app_capture_identification() && output.stage < 4U+APP_CAPTURE_IDENT_META_ROWS) {
-        int n=app_capture_identification_meta(output.stage-4U,output.line,sizeof(output.line));
+    if (app_capture_identification() && output.stage < APP_CAPTURE_HEADER_ROWS+2U) {
+        int n=app_capture_identification_meta(output.stage-APP_CAPTURE_HEADER_ROWS,output.line,sizeof(output.line));
         if (n > 0 && (size_t)n < sizeof(output.line)) {
             binary_text(APP_CAPTURE_BINARY_META,output.line,(size_t)n);
             ++output.stage; binary_text_send();
@@ -1032,8 +1083,8 @@ void app_debug_process(void)
     driver_uart_get_stats(&uart);
     /* END may finish during process_input. Defer cleanup to the next entry
      * instead of submitting END twice in that completion window. */
-    /* Prepare the next packet while DMA sends the first; cleanup above waits
-     * until every accepted packet, including END, has drained. */
+    /* Prepare the next packet while the first is on wire. Stream cleanup
+     * above still waits for every accepted packet, including END, to drain. */
     if (!driver_uart_can_write() || binary.finishing) return;
     if (binary.active) { binary_process(); return; }
     if (console.tx_resync) {
@@ -1056,6 +1107,20 @@ void app_debug_process(void)
         return;
     }
     switch (output.kind) {
+    case JOB_CONFIG:
+        if(output.stage<APP_CONFIG_META_ROWS) {
+            if(send_line(app_config_format(&output.config,output.config_revision,output.stage,output.line,sizeof(output.line)))) ++output.stage;
+        } else finish_job();
+        break;
+    case JOB_FIELDS: case JOB_DIFF:
+        if(output.stage<APP_CONFIG_FIELD_COUNT) {
+            const app_config_field_t *f=&app_config_fields[output.stage];
+            int n;
+            if(output.kind==JOB_FIELDS) n=snprintf(output.line,sizeof(output.line),"# field %s unit=%s min=%.9g max=%.9g type=%s scope=%s\r\n",f->name,f->unit,(double)f->min,(double)f->max,f->integer ? "enum_integer" : "float",output.stage<21 ? "PID_actual_OFF_SHADOW_nominal_ON" : "common_or_dynamic");
+            else n=snprintf(output.line,sizeof(output.line),"# diff %s active=%.9g draft=%.9g\r\n",f->name,(double)app_config_value(&output.config,output.stage),(double)app_config_value(&output.compare,output.stage));
+            if(send_line(n)) ++output.stage;
+        } else finish_job();
+        break;
     case JOB_HELP:
         if (output.stage < sizeof(commands) / sizeof(commands[0])) {
             int length = snprintf(output.line, sizeof(output.line), "# H %s\r\n", commands[output.stage].name);
@@ -1077,9 +1142,9 @@ void app_debug_process(void)
         break;
     }
     case JOB_STREAM: {
-        if (output.stage < 4U) {
+        if (output.stage < APP_CAPTURE_HEADER_ROWS) {
             if (send_line(app_capture_format_row(output.stage, output.line, sizeof(output.line)))) ++output.stage;
-        } else if (output.stage == 4U) {
+        } else if (output.stage == APP_CAPTURE_HEADER_ROWS) {
             int length = app_capture_stream_peek(output.line, sizeof(output.line));
             if (length > 0) {
                 if (send_line(length)) app_capture_stream_advance();
@@ -1087,7 +1152,7 @@ void app_debug_process(void)
                 ++output.stage;
             }
         } else if (send_line(app_capture_format_row(output.stage - 1U, output.line, sizeof(output.line)))) {
-            if (++output.stage == 7U) {
+            if (++output.stage == APP_CAPTURE_HEADER_ROWS+3U) {
                 app_capture_stream_finish();
                 finish_job();
             }

@@ -5,9 +5,8 @@
  * after the actual motor, CH040 and wireless specifications are confirmed. */
 /* Match this value to the TIM7 period when changing the timer setup. */
 #define CONTROL_PERIOD_MS       2U
-/* 8 Hz bilinear/prewarped gyro-feedback low-pass. Mode: 0 bypass,
- * 1 shadow (record only), 2 active. Runtime changes require stopped output.
- * Mode is NOT stored in Flash; reset restores this default. */
+/* Factory fallback modes only. Cutoffs and modes are runtime configuration v5,
+ * persisted together. Nonzero dynamic mode requires active feedback filtering. */
 #ifndef APP_RATE_FILTER_ENABLE
 #define APP_RATE_FILTER_ENABLE 1U
 #endif
@@ -23,9 +22,8 @@
 #if CONTROL_PERIOD_MS != 2U
 #error "Recalculate rate filter coefficients when changing control period"
 #endif
-/* Fixed K100 / W36.414e-4 candidate with a 1.5 Hz rate shelf after LP8.
- * 0 off: saved PID; 1 shadow: compute candidate only; 2 on: use candidate.
- * Nonzero mode requires LP8 on and positive pure-P saved gains. No Flash write. */
+/* Execution permission: 0 PID, 1 PID + dynamic comparison, 2 dynamic + PID comparison.
+ * Full PID I/D remains available in all three modes. */
 #ifndef APP_DYNAMIC_ENABLE
 #define APP_DYNAMIC_ENABLE 1U
 #endif
@@ -41,14 +39,8 @@
 #if APP_DYNAMIC_DEFAULT_MODE != 0U && (!APP_RATE_FILTER_ENABLE || APP_RATE_FILTER_DEFAULT_MODE != 2U)
 #error "Dynamic default requires active LP8 default"
 #endif
-/* Version 1 constants: change the version/host contract if changing these. */
-#define APP_DYNAMIC_VERSION 1U
-#define APP_DYNAMIC_K 100.0f
-#define APP_DYNAMIC_W 0.0036414f
-#define APP_DYNAMIC_RATE_HIGH 8.0f
-#define APP_DYNAMIC_RATE_ADD 2.5f
-#define APP_DYNAMIC_B 0.009337054754f
-#define APP_DYNAMIC_A 0.981325890493f
+/* Metadata contract; coefficients come exclusively from applied configuration. */
+#define APP_DYNAMIC_VERSION 2U
 /* Live UI snapshots: 20 Hz; unchanged regions are not retransmitted. */
 #define UI_PERIOD_MS           50U
 #define IMU_TIMEOUT_MS         20U

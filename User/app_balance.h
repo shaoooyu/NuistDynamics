@@ -7,6 +7,7 @@
 
 typedef struct {
     float kp, ki, kd, output_limit;
+    float integral_limit, d_cutoff_hz, terms; /* bits P=1 I=2 D=4; D on error */
 } app_balance_pid_params_t;
 
 /* Parameter layout also forms the versioned settings payload. */
@@ -14,9 +15,12 @@ typedef struct {
     app_balance_pid_params_t loop[3]; /* wheel speed, roll, roll rate */
     float upright_rad;
     float roll_reference_limit_rad;
+    struct { float mode, k, w, rate_high, rate_low, cutoff_hz; } dynamic;
+    struct { float mode, cutoff_hz; } filter;
+    float wheel_limit_rpm;
 } app_balance_tuning_t;
 
-/* Runtime PID state for debugging. Change parameters through app_storage. */
+/* Runtime PID state for debugging. Change parameters through app_config. */
 extern pid_controller_t app_balance_speed_pid;
 extern pid_controller_t app_balance_roll_pid;
 extern pid_controller_t app_balance_rate_pid;
@@ -33,6 +37,7 @@ typedef struct {
      * exclude identification injection. Added = candidate raw - nominal raw. */
     float rate_slow_rad_s;
     float nominal_raw_nm;
+    float nominal_limited_nm, nominal_roll_ref_rad, nominal_rate_ref_rad_s;
     float dynamic_added_nm;
     float dynamic_shadow_nm;
     float dynamic_roll_ref_rad;
@@ -58,21 +63,18 @@ typedef struct {
 /* Balance calculation only. No rear-wheel motion, steering, run permission,
  * HAL, drivers or I/O. Lifecycle is managed by app_control. */
 void app_balance_init(void);
+/* Single factory configuration shared by boot and explicit reset. */
+const app_balance_tuning_t *app_balance_defaults(void);
+uint32_t app_balance_revision(void);
 /* Owner-context APIs: caller validates parameters and excludes control ticks.
  * Configure copies parameters and clears history; reset only clears history.
  * Main-loop readers use app_storage_get_tuning() for an atomic snapshot. */
 void app_balance_configure(const app_balance_tuning_t *tuning);
 const app_balance_tuning_t *app_balance_current_tuning(void);
 void app_balance_reset(void);
-/* Owner-context only: console must exclude control and verify stopped output
- * and inactive capture. 0 bypass, 1 shadow, 2 active; not persisted. */
-bool app_balance_set_rate_filter(unsigned mode);
+/* Read-only applied modes. All edits go through app_config transactions. */
 unsigned app_balance_rate_filter_mode(void);
-/* Same owner/STOP requirements as the LP8 selector. Nonzero mode uses a
- * fixed candidate; saved PID remains the nominal controller for off/shadow.
- * Returns a reason if LP8/pure-P/finite limits are unsuitable, NULL if ready. */
 const char *app_balance_dynamic_blocker(void);
-bool app_balance_set_dynamic(unsigned mode);
 unsigned app_balance_dynamic_mode(void);
 /* Positive roll is right lean. Positive wheel speed/torque is about the same
  * body-forward axis: positive torque accelerates the wheel positively and

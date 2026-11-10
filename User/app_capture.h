@@ -1,6 +1,7 @@
 #ifndef APP_CAPTURE_H
 #define APP_CAPTURE_H
 
+#include "app_config.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -17,7 +18,7 @@ typedef struct {
 bool app_capture_init(void); /* before TIM7 starts; enables the DWT counter */
 bool app_capture_start(bool imu_only, uint32_t divider);
 bool app_capture_stream_start(uint32_t divider);
-bool app_capture_identification_start(void); /* schema 3/4, 500 Hz only */
+bool app_capture_identification_start(void); /* schema 5/6/7, 500 Hz only */
 bool app_capture_identification(void);
 bool app_capture_identification_ready(void); /* caller excludes TIM7 */
 const char *app_capture_identification_blocker(void); /* NULL if ready; caller excludes TIM7 */
@@ -41,20 +42,22 @@ void app_capture_perf_reset(void); /* main loop only; preserves samples/faults *
  * after the final row. No sample buffers or private layout cross this API. */
 int app_capture_format_row(uint32_t row, char *line, size_t capacity);
 
-/* Main-loop stream consumer: peek is repeatable; advance only after DMA accepts
+/* Main-loop stream consumer: peek is repeatable; advance only after UART accepts
  * the row. Producer drops NEW samples on full, never overwrites queued rows.
- * format_row(0..3) supplies headers; once draining and empty, (4..5) the footer.
+ * format_row(0..HEADER_ROWS-1) supplies headers; HEADER_ROWS and +1 the footer.
  * finish is called after the final footer is submitted. */
 int app_capture_stream_peek(char *line, size_t capacity);
 void app_capture_stream_advance(void);
 void app_capture_stream_finish(void);
 
-/* NDB1/NDB2 wire protocol. See DEBUG_BINARY.md; never transmit a native struct. */
+/* NDB1/NDB3 wire protocol. See DEBUG_BINARY.md; never transmit a native struct. */
 #define APP_CAPTURE_BINARY_FRAME_SIZE 100U
 #define APP_CAPTURE_BINARY_PAYLOAD_SIZE 84U
-#define APP_CAPTURE_DYNAMIC_FRAME_SIZE 128U
-#define APP_CAPTURE_DYNAMIC_PAYLOAD_SIZE 112U
+#define APP_CAPTURE_DYNAMIC_FRAME_SIZE 164U
+#define APP_CAPTURE_DYNAMIC_PAYLOAD_SIZE 148U
 #define APP_CAPTURE_IDENT_META_ROWS 4U
+#define APP_CAPTURE_HEADER_ROWS (4U+APP_CONFIG_META_ROWS+2U)
+int app_capture_config_meta(unsigned row, char *line, size_t capacity);
 #define APP_CAPTURE_BINARY_FIRST 0x80U
 #define APP_CAPTURE_BINARY_LAST 0x40U
 enum { APP_CAPTURE_BINARY_BEGIN = 1, APP_CAPTURE_BINARY_SAMPLE, APP_CAPTURE_BINARY_META,
@@ -63,7 +66,8 @@ enum { APP_CAPTURE_BINARY_BEGIN = 1, APP_CAPTURE_BINARY_SAMPLE, APP_CAPTURE_BINA
 /* Main-loop encoding; payload length must fit app_capture_binary_sample_bytes().
  * Buffer ownership and DMA scheduling stay with the caller. */
 /* Allocate MAX (dynamic) sizes; legacy streams still send exactly 100 bytes.
- * Dynamic schema 4 uses NDB2, 128 bytes, preserving every schema 3 field. */
+ * Identification schema 5 uses NDB3, 164 bytes, including nominal PID state;
+ * schema 6 records slow-reference diagnostics and schema 7 observer diagnostics. */
 uint16_t app_capture_binary_frame_bytes(void);
 uint16_t app_capture_binary_sample_bytes(void);
 unsigned app_capture_binary_schema(void);

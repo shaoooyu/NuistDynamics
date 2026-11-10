@@ -1,5 +1,6 @@
 #include "app_control.h"
 #include "app_balance.h"
+#include "app_capture.h"
 #include "app_identify.h"
 #include "app_fault.h"
 #include "app_debug.h"
@@ -14,6 +15,20 @@
 volatile app_control_mode_t app_control_mode;
 volatile float app_control_torque_nm;
 static bool initialized;
+static app_control_margin_t saturation;
+app_control_margin_t app_control_margins(void) {
+    uint32_t mask=__get_PRIMASK(); __disable_irq();
+    app_control_margin_t m=saturation;
+    float rpm=driver_motor_feedback[0].speed_rpm;
+    const app_balance_tuning_t *c=app_balance_current_tuning();
+    m.speed_valid=app_fault_motor_feedback_fresh(HAL_GetTick()) && isfinite(rpm);
+    m.speed_positive=m.speed_valid ? c->wheel_limit_rpm-rpm : NAN;
+    m.speed_negative=m.speed_valid ? c->wheel_limit_rpm+rpm : NAN;
+    m.command_positive=c->loop[2].output_limit-app_control_torque_nm;
+    m.command_negative=c->loop[2].output_limit+app_control_torque_nm;
+    __set_PRIMASK(mask); return m;
+}
+
 static volatile bool parameter_update_active;
 static volatile bool balance_requested;
 static volatile bool preparation_requested;
@@ -79,6 +94,8 @@ static void change_mode(app_control_mode_t mode)
         app_identify_abort(IDENT_MODE);
         app_debug_mode_changed((uint32_t)app_control_mode, (uint32_t)mode);
         app_control_mode = mode;
+        saturation.base_continuous_ms=saturation.final_continuous_ms=0;
+        if(mode==APP_CONTROL_BALANCE) saturation=(app_control_margin_t){0};
         app_balance_reset();
     }
 }
@@ -103,6 +120,7 @@ void app_control_init(void)
     preparation_requested = false;
     app_fault_clear();
     app_balance_init();
+    saturation=(app_control_margin_t){0};
     app_identify_init();
     initialized = true;
 }
@@ -208,7 +226,7 @@ void app_control_check_start(app_control_start_check_t *check)
     check->wheel_rpm = motor.speed_rpm;
     if (!isfinite(check->roll_error_rad) || fabsf(check->roll_error_rad) >= BALANCE_ARM_ROLL_RAD)
         blocks |= APP_START_ANGLE;
-    if (!isfinite(motor.speed_rpm) || fabsf(motor.speed_rpm) >= WHEEL_ARM_SPEED_RPM) blocks |= APP_START_SPEED;
+    if (!isfinite(motor.speed_rpm) || fabsf(motor.speed_rpm) >= fminf(WHEEL_ARM_SPEED_RPM,app_balance_current_tuning()->wheel_limit_rpm)) blocks |= APP_START_SPEED;
     if (faults) blocks |= APP_START_FAULT;
     check->blockers = blocks;
 }
@@ -217,8 +235,10 @@ bool app_control_begin_parameter_update(void)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    if (!initialized || parameter_update_active ||
-        app_control_mode != APP_CONTROL_STOP || balance_requested ||
+    app_capture_state_t capture_state=app_capture_status().state;
+    if (!initialized || parameter_update_active || app_fault_flags || app_identify_active() ||
+        capture_state==APP_CAPTURE_RUNNING || capture_state==APP_CAPTURE_STREAMING || capture_state==APP_CAPTURE_DRAINING ||
+        app_control_mode != APP_CONTROL_STOP || balance_requested || preparation_requested ||
         !driver_motor_stopped()) {
         __set_PRIMASK(mask);
         return false;
@@ -355,7 +375,16 @@ void app_control_tick(void)
         float injection = app_identify_update(input.roll_rad, input.roll_rate_rad_s,
             input.reaction_wheel_speed_rad_s / RAD_S_PER_RPM, app_control_torque_nm,
             limit, ref_clipped, now_ms);
-        app_control_torque_nm = fmaxf(-limit, fminf(limit, app_control_torque_nm + injection));
+        bool base_clip=app_balance_dynamic_mode()==2 ?
+            (app_balance_debug.dynamic_flags & APP_DYNAMIC_TORQUE_CLIPPED)!=0 :
+            app_balance_debug.nominal_raw_nm!=app_balance_debug.nominal_limited_nm;
+        float total=app_control_torque_nm+injection;
+        bool final_clip=fabsf(total)>limit;
+        saturation.base_continuous_ms=base_clip ? saturation.base_continuous_ms+CONTROL_PERIOD_MS : 0;
+        saturation.final_continuous_ms=final_clip ? saturation.final_continuous_ms+CONTROL_PERIOD_MS : 0;
+        if(base_clip) saturation.base_total_ms+=CONTROL_PERIOD_MS;
+        if(final_clip) saturation.final_total_ms+=CONTROL_PERIOD_MS;
+        app_control_torque_nm = fmaxf(-limit, fminf(limit, total));
         if (!driver_motor_set_torque(DRIVER_MOTOR_REACTION_WHEEL,
                                      app_control_torque_nm)) {
             enter_fault(APP_FAULT_CONTROL);

@@ -38,6 +38,12 @@ extern volatile app_control_mode_t app_control_mode;
 /* Last commanded reaction-wheel torque, not measured torque. */
 extern volatile float app_control_torque_nm;
 
+typedef struct {
+    bool speed_valid;
+    float speed_positive, speed_negative, command_positive, command_negative;
+    uint32_t base_continuous_ms, base_total_ms, final_continuous_ms, final_total_ms;
+} app_control_margin_t;
+app_control_margin_t app_control_margins(void);
 void app_control_init(void);
 /* Requests return APP_REQUEST_OK (zero) on acceptance, otherwise a reason. */
 app_control_request_result_t app_control_request_prepare(void);

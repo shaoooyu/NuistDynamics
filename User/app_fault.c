@@ -55,7 +55,7 @@ uint32_t app_fault_check(uint32_t now_ms, bool require_motor_ready)
     if (app_fault_motor_feedback_fresh(now_ms)) {
         float speed = driver_motor_feedback[DRIVER_MOTOR_REACTION_WHEEL].speed_rpm;
         if (!isfinite(speed)) return APP_FAULT_CONTROL;
-        float speed_limit = require_motor_ready ? WHEEL_TRIP_SPEED_RPM : WHEEL_ARM_SPEED_RPM;
+        float speed_limit = require_motor_ready ? app_balance_current_tuning()->wheel_limit_rpm : fminf(WHEEL_ARM_SPEED_RPM,app_balance_current_tuning()->wheel_limit_rpm);
         if (fabsf(speed) >= speed_limit) return APP_FAULT_OVERSPEED;
     }
     return APP_FAULT_NONE;

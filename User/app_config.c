@@ -1,0 +1,156 @@
+#include "app_config.h"
+#include "app_control.h"
+#include "app_storage.h"
+#include "config.h"
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
+#include <errno.h>
+#include <stdio.h>
+_Static_assert(sizeof(app_balance_tuning_t)==128, "Configuration layout changed");
+const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
+    {"pid.speed.kp","speed Kp","SI",offsetof(app_balance_tuning_t,loop[0].kp),0,1,1,0.001,0},
+    {"pid.speed.ki","speed Ki","SI/s",offsetof(app_balance_tuning_t,loop[0].ki),0,100,1,0.001,0},
+    {"pid.speed.kd","speed Kd","SI*s",offsetof(app_balance_tuning_t,loop[0].kd),0,100,1,0.001,0},
+    {"limit.speed_trim_rad","speed Limit","rad",offsetof(app_balance_tuning_t,loop[0].output_limit),1e-06,0.26,1,0.001,0},
+    {"pid.speed.integral_limit","speed I max","rad",offsetof(app_balance_tuning_t,loop[0].integral_limit),0,0.26,1,0.001,0},
+    {"pid.speed.d_cutoff_hz","speed D filter","Hz",offsetof(app_balance_tuning_t,loop[0].d_cutoff_hz),0,100,1,0.1,0},
+    {"pid.speed.terms","speed PID bits","P1_I2_D4",offsetof(app_balance_tuning_t,loop[0].terms),0,7,1,1,1},
+    {"pid.angle.kp","angle Kp","SI",offsetof(app_balance_tuning_t,loop[1].kp),0,500,1,0.001,0},
+    {"pid.angle.ki","angle Ki","SI/s",offsetof(app_balance_tuning_t,loop[1].ki),0,100,1,0.001,0},
+    {"pid.angle.kd","angle Kd","SI*s",offsetof(app_balance_tuning_t,loop[1].kd),0,100,1,0.001,0},
+    {"limit.rate_ref_rad_s","angle Limit","rad/s",offsetof(app_balance_tuning_t,loop[1].output_limit),1e-06,10,1,0.001,0},
+    {"pid.angle.integral_limit","angle I max","rad/s",offsetof(app_balance_tuning_t,loop[1].integral_limit),0,10,1,0.001,0},
+    {"pid.angle.d_cutoff_hz","angle D filter","Hz",offsetof(app_balance_tuning_t,loop[1].d_cutoff_hz),0,100,1,0.1,0},
+    {"pid.angle.terms","angle PID bits","P1_I2_D4",offsetof(app_balance_tuning_t,loop[1].terms),0,7,1,1,1},
+    {"pid.rate.kp","rate Kp","SI",offsetof(app_balance_tuning_t,loop[2].kp),0,100,1,0.001,0},
+    {"pid.rate.ki","rate Ki","SI/s",offsetof(app_balance_tuning_t,loop[2].ki),0,100,1,0.001,0},
+    {"pid.rate.kd","rate Kd","SI*s",offsetof(app_balance_tuning_t,loop[2].kd),0,100,1,0.001,0},
+    {"limit.torque_nm","rate Limit","Nm",offsetof(app_balance_tuning_t,loop[2].output_limit),1e-06,1.6,1,0.001,0},
+    {"pid.rate.integral_limit","rate I max","Nm",offsetof(app_balance_tuning_t,loop[2].integral_limit),0,1.6,1,0.001,0},
+    {"pid.rate.d_cutoff_hz","rate D filter","Hz",offsetof(app_balance_tuning_t,loop[2].d_cutoff_hz),0,100,1,0.1,0},
+    {"pid.rate.terms","rate PID bits","P1_I2_D4",offsetof(app_balance_tuning_t,loop[2].terms),0,7,1,1,1},
+    {"reference.trim_deg","Upright","deg",offsetof(app_balance_tuning_t,upright_rad),-15,15,57.2957795131,0.001,0},
+    {"limit.roll_ref_rad","Roll ref max","rad",offsetof(app_balance_tuning_t,roll_reference_limit_rad),1e-06,0.26,1,0.001,0},
+    {"dynamic.mode","Dynamic mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,dynamic.mode),0,2,1,1,1},
+    {"dynamic.k","Dynamic K","Nm/rad",offsetof(app_balance_tuning_t,dynamic.k),0.01,1000,1,0.1,0},
+    {"dynamic.w","Dynamic W","Nm/(rad/s)",offsetof(app_balance_tuning_t,dynamic.w),0,1,1,1e-06,0},
+    {"dynamic.rate_high","Rate high","Nm/(rad/s)",offsetof(app_balance_tuning_t,dynamic.rate_high),0.01,100,1,0.1,0},
+    {"dynamic.rate_low","Rate low","Nm/(rad/s)",offsetof(app_balance_tuning_t,dynamic.rate_low),0.01,100,1,0.1,0},
+    {"dynamic.cutoff_hz","Shelf cutoff","Hz",offsetof(app_balance_tuning_t,dynamic.cutoff_hz),0.05,100,1,0.1,0},
+    {"filter.rate.mode","Rate LP mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,filter.mode),0,2,1,1,1},
+    {"filter.rate.cutoff_hz","Rate LP cutoff","Hz",offsetof(app_balance_tuning_t,filter.cutoff_hz),0.05,100,1,0.1,0},
+    {"limit.wheel_rpm","Speed trip","rpm",offsetof(app_balance_tuning_t,wheel_limit_rpm),100,2000,1,10,0},
+};
+static app_balance_tuning_t draft;
+static app_config_source_t owner;
+static uint32_t base_revision;
+float app_config_value(const app_balance_tuning_t *c, unsigned f) {
+    return *(const float *)((const unsigned char *)c+app_config_fields[f].offset)*app_config_fields[f].scale;
+}
+static bool field_valid(float v, const app_config_field_t *f) {
+    return isfinite(v) && v>=f->min && v<=f->max && (!f->integer || floorf(v)==v);
+}
+const char *app_config_validate(const app_balance_tuning_t *c) {
+    if (!c) return "NULL_CONFIG";
+    for (unsigned i=0;i<APP_CONFIG_FIELD_COUNT;++i)
+        if (!field_valid(app_config_value(c,i),&app_config_fields[i])) return app_config_fields[i].name;
+    if (c->loop[2].output_limit>MOTOR_TORQUE_LIMIT_NM) return "limit.torque_nm";
+    if (c->dynamic.rate_low<c->dynamic.rate_high) return "dynamic.rate_low";
+    if (c->dynamic.mode && (!APP_DYNAMIC_ENABLE || c->filter.mode!=2)) return "LP8_ON_REQUIRED";
+    if (c->filter.mode && !APP_RATE_FILTER_ENABLE) return "FILTER_DISABLED";
+    return NULL;
+}
+uint32_t app_config_id(const app_balance_tuning_t *c) {
+    uint32_t hash=2166136261U;
+    /* Canonical descriptor order, IEEE float bits little endian, normalized zero.
+       No native padding enters this digest. Units are stored SI, not display. */
+    for(unsigned i=0;i<APP_CONFIG_FIELD_COUNT;++i) {
+        float v=*(const float *)((const unsigned char *)c+app_config_fields[i].offset);
+        uint32_t bits=0; if(v!=0) memcpy(&bits,&v,4);
+        for(unsigned j=0;j<4;++j) { hash^=(bits>>(8*j))&255U; hash*=16777619U; }
+    }
+    return hash;
+}
+uint32_t app_config_revision(void) { return app_balance_revision(); }
+const app_balance_tuning_t *app_config_draft(void) { return owner ? &draft : NULL; }
+app_config_source_t app_config_owner(void) { return owner; }
+uint32_t app_config_base_revision(void) { return base_revision; }
+static const char *editable(app_config_source_t source) {
+    if(owner!=source || !source) return "DRAFT_CONFLICT";
+    if(base_revision!=app_config_revision()) return "STALE_DRAFT";
+    if(!app_control_begin_parameter_update()) return "BUSY_STOP_ACK_REQUIRED";
+    app_control_end_parameter_update(); return NULL;
+}
+const char *app_config_begin(app_config_source_t source) {
+    if(owner) return "DRAFT_CONFLICT";
+    if(!source) return "BAD_SOURCE";
+    if(!app_control_begin_parameter_update()) return "BUSY_STOP_ACK_REQUIRED";
+    draft=*app_balance_current_tuning(); base_revision=app_config_revision(); owner=source;
+    app_control_end_parameter_update(); return NULL;
+}
+const char *app_config_set(app_config_source_t source,const char *name,const char *value) {
+    const char *e=editable(source); if(e) return e;
+    if(!strncmp(name,"momentum.",9)) return "UNSUPPORTED";
+    for(unsigned i=0;i<APP_CONFIG_FIELD_COUNT;++i) if(!strcmp(name,app_config_fields[i].name)) {
+        const app_config_field_t *f=&app_config_fields[i];
+        float v; char *end; errno=0;
+        if(f->integer && f->max==2 && !strcmp(value,"off")) v=0;
+        else if(f->integer && f->max==2 && !strcmp(value,"shadow")) v=1;
+        else if(f->integer && f->max==2 && !strcmp(value,"on")) v=2;
+        else { v=strtof(value,&end); if(errno || end==value || *end) return "BAD_NUMBER"; }
+        if(!field_valid(v,f)) return "OUT_OF_RANGE";
+        *(float *)((unsigned char *)&draft+f->offset)=v/f->scale; return NULL;
+    }
+    return "UNKNOWN_FIELD";
+}
+const char *app_config_defaults(app_config_source_t source) {
+    const char *e=editable(source); if(e) return e;
+    draft=*app_balance_defaults(); return NULL;
+}
+static const char *storage_error(app_storage_result_t r) {
+    return r==APP_STORAGE_OK ? NULL : r==APP_STORAGE_BUSY ? "BUSY_STOP_ACK_REQUIRED" : r==APP_STORAGE_INVALID ? "INVALID_SLOT_OR_CONFIG" : "FLASH_IO_ERROR";
+}
+const char *app_config_publish(const app_balance_tuning_t *c) {
+    const char *e=app_config_validate(c); if(e) return e;
+    return storage_error(app_storage_commit_current(c));
+}
+const char *app_config_apply(app_config_source_t source) {
+    const char *e=editable(source); if(e) return e;
+    e=app_config_publish(&draft); if(!e) owner=CONFIG_NONE; return e;
+}
+const char *app_config_cancel(app_config_source_t source) {
+    if(owner && owner!=source) return "DRAFT_CONFLICT";
+    owner=CONFIG_NONE; return NULL;
+}
+const char *app_config_load(unsigned slot) {
+    if(slot==0 || slot>=APP_STORAGE_SLOTS) return "BAD_SLOT";
+    if(owner) return "DRAFT_CONFLICT";
+    app_balance_tuning_t saved; if(!app_storage_read_slot(slot,&saved)) return "EMPTY_SLOT";
+    return app_config_publish(&saved);
+}
+const char *app_config_save(unsigned slot) {
+    if(slot==0 || slot>=APP_STORAGE_SLOTS) return "BAD_SLOT";
+    app_balance_tuning_t c=*app_balance_current_tuning();
+    app_storage_result_t r=app_storage_save(slot,&c);
+    return storage_error(r);
+}
+const char *app_config_quick(const char *field,const char *value) {
+    const char *e=app_config_begin(CONFIG_SERIAL); if(e) return e;
+    e=app_config_set(CONFIG_SERIAL,field,value);
+    if(!e) e=app_config_apply(CONFIG_SERIAL);
+    /* A failed Flash commit is retryable with param apply/cancel. */
+    if(e && strcmp(e,"FLASH_IO_ERROR")) (void)app_config_cancel(CONFIG_SERIAL);
+    return e;
+}
+int app_config_format(const app_balance_tuning_t *c,uint32_t revision,unsigned row,char *out,size_t size) {
+    int n;
+    if(row==0) n=snprintf(out,size,"# config version=%u revision=%lu id=%08lx fields=%u pid_d=error_v1 momentum=unsupported\r\n",APP_CONFIG_VERSION,(unsigned long)revision,(unsigned long)app_config_id(c),APP_CONFIG_FIELD_COUNT);
+    else if(row<=APP_CONFIG_FIELD_COUNT) {
+        uint32_t bits; memcpy(&bits,(const unsigned char *)c+app_config_fields[row-1].offset,4);
+        n=snprintf(out,size,"# cfg %s=%.9g bits=%08lx\r\n",app_config_fields[row-1].name,(double)app_config_value(c,row-1),(unsigned long)bits);
+    }
+    else return 0;
+    return n<0 || (size_t)n>=size ? -1 : n;
+}
+bool app_reference_manager_supported(void) { return false; }

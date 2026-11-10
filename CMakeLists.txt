@@ -49,6 +49,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/app_ui.c
     User/app_storage.c
     User/driver_flash.c
+    User/app_config.c
     User/app_balance.c
     User/app_identify.c
     User/pid.c

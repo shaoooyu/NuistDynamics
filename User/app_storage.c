@@ -1,14 +1,15 @@
 #include "app_storage.h"
 #include "app_control.h"
+#include "app_config.h"
 #include "driver_flash.h"
 #include "main.h"
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
 
-#define STORAGE_MAGIC 0x4E445031UL
-/* Vehicle tuning defaults changed; deliberately discard earlier profiles. */
-#define STORAGE_VERSION 4UL
+#define STORAGE_MAGIC 0x4E444335UL
+/* New configuration layout; legacy v4 records are intentionally ignored. */
+#define STORAGE_VERSION 5UL
 #define STORAGE_COMMIT UINT64_C(0x53A6C901B24E7D08)
 typedef struct {
     uint32_t magic, version, sequence, active, occupied;
@@ -16,10 +17,11 @@ typedef struct {
     uint32_t crc, reserved[2];
     uint64_t commit;
 } storage_record_t;
-_Static_assert(sizeof(app_balance_tuning_t) == 56U, "Bump storage version when tuning layout changes");
-_Static_assert(offsetof(storage_record_t, commit) == 368U, "Storage layout must be stable");
-_Static_assert(sizeof(storage_record_t) == 376U, "Storage layout must be stable");
-
+_Static_assert(sizeof(app_balance_tuning_t) == 128U, "Bump storage version when tuning layout changes");
+_Static_assert(offsetof(storage_record_t, commit) == 800U, "Storage layout must be stable");
+_Static_assert(sizeof(storage_record_t) == 808U, "Storage layout must be stable");
+_Static_assert(sizeof(storage_record_t)<=DRIVER_FLASH_AREA_SIZE,"Record exceeds flash area");
+_Static_assert(offsetof(storage_record_t,commit)%8==0,"Flash alignment");
 static storage_record_t stored_record;
 static int stored_area;
 
@@ -34,27 +36,15 @@ void app_storage_get_tuning(app_balance_tuning_t *tuning)
 
 bool app_storage_tuning_valid(const app_balance_tuning_t *tuning)
 {
-    if (tuning == NULL || !isfinite(tuning->upright_rad) ||
-        !isfinite(tuning->roll_reference_limit_rad) ||
-        tuning->roll_reference_limit_rad < 0.0f) return false;
-    for (unsigned int i = 0; i < 3U; ++i) {
-        const app_balance_pid_params_t *p = &tuning->loop[i];
-        if (!isfinite(p->kp) || p->kp < 0.0f ||
-            !isfinite(p->ki) || p->ki < 0.0f ||
-            !isfinite(p->kd) || p->kd < 0.0f ||
-            !isfinite(p->output_limit) || p->output_limit < 0.0f) return false;
-    }
-    return true;
+    return app_config_validate(tuning)==NULL;
 }
 
 bool app_storage_apply_tuning(const app_balance_tuning_t *tuning)
 {
-    if (!app_storage_tuning_valid(tuning) ||
-        !app_control_begin_parameter_update()) return false;
-    app_balance_configure(tuning);
-    app_control_end_parameter_update();
-    return true;
+    return app_config_owner()==CONFIG_NONE && app_config_publish(tuning)==NULL;
 }
+
+bool app_storage_has_saved(void) { return stored_area>=0; }
 
 static uint32_t crc32(const void *data, size_t size)
 {
@@ -110,11 +100,18 @@ bool app_storage_read_slot(unsigned int slot, app_balance_tuning_t *tuning)
     return true;
 }
 
-app_storage_result_t app_storage_save(unsigned int slot, const app_balance_tuning_t *tuning)
+static app_storage_result_t store(unsigned int slot, const app_balance_tuning_t *tuning, bool apply)
 {
     if (slot >= APP_STORAGE_SLOTS || !app_storage_tuning_valid(tuning)) return APP_STORAGE_INVALID;
     if (!app_control_begin_parameter_update()) return APP_STORAGE_BUSY;
-    bool changed = !(stored_record.occupied & 1U) ||
+    if (!apply && memcmp(tuning,app_balance_current_tuning(),sizeof(*tuning))) {
+        app_control_end_parameter_update(); return APP_STORAGE_INVALID;
+    }
+    /* Viewing/confirming unchanged factory defaults is not a first save. */
+    if (apply && stored_area<0 && !memcmp(tuning,app_balance_current_tuning(),sizeof(*tuning))) {
+        app_control_end_parameter_update(); return APP_STORAGE_OK;
+    }
+    bool changed = stored_record.version!=STORAGE_VERSION || !(stored_record.occupied & 1U) ||
                    memcmp(&stored_record.slots[0], tuning, sizeof(*tuning)) != 0 ||
                    !(stored_record.occupied & (1U << slot)) ||
                    memcmp(&stored_record.slots[slot], tuning, sizeof(*tuning)) != 0;
@@ -146,10 +143,23 @@ app_storage_result_t app_storage_save(unsigned int slot, const app_balance_tunin
         stored_record = next;
         stored_area = (int)area;
     }
-    /* Already holding the control update guard; do not acquire it again. */
-    app_balance_configure(tuning);
+    /* Commit and verify before publishing RAM, under the SAME STOP guard.
+     * Failed writes leave applied/revision untouched. No-op commits must not
+     * reset controller history or invalidate another unchanged draft. */
+    if (apply && memcmp(tuning,app_balance_current_tuning(),sizeof(*tuning)))
+        app_balance_configure(tuning);
     result = APP_STORAGE_OK;
 done:
     app_control_end_parameter_update();
     return result;
+}
+
+app_storage_result_t app_storage_commit_current(const app_balance_tuning_t *tuning)
+{
+    return store(0U, tuning, true);
+}
+
+app_storage_result_t app_storage_save(unsigned int slot, const app_balance_tuning_t *tuning)
+{
+    return store(slot, tuning, false);
 }
