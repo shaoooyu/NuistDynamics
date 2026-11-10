@@ -1,5 +1,6 @@
 #include "app_balance.h"
 #include "config.h"
+#include "app_observer.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -75,6 +76,8 @@ const app_balance_tuning_t *app_balance_defaults(void)
         .filter = {APP_RATE_FILTER_DEFAULT_MODE,8}, .wheel_limit_rpm=WHEEL_TRIP_SPEED_RPM,
         .slow = {0,7.2828e-7f,0.1f,0.001745329252f,0.00003490658504f,
                  0.005235987756f,0.00436332313f,2000},
+        .observer = {0,0.6f,0.00872664626f,0.00610865238f,0.0f,0.000872664626f,
+                     0.005235987756f,2000}
     };
     return &defaults;
 }
@@ -101,6 +104,7 @@ void app_balance_configure(const app_balance_tuning_t *tuning)
     dynamic_b=t/(1+t); dynamic_a=(1-t)/(1+t);
     slow_alpha=-expm1f(-2.0f*3.14159265359f*tuning->slow.cutoff_hz*CONTROL_PERIOD_MS*.001f);
     slow_correction=slow_wheel=0; slow_quiet_ms=0; slow_initialized=false;
+    app_observer_configure(&next->observer);
     app_balance_debug = (app_balance_debug_t){0};
     pid_controller_t *const loops[] = {
         &app_balance_speed_pid, &app_balance_roll_pid, &app_balance_rate_pid
@@ -119,6 +123,7 @@ void app_balance_reset(void)
     filter_initialized = false;
     dynamic_initialized = false;
     slow_correction=slow_wheel=0; slow_quiet_ms=0; slow_initialized=false;
+    app_observer_reset();
     app_balance_debug = (app_balance_debug_t){0};
     pid_reset(&app_balance_speed_pid);
     pid_reset(&app_balance_roll_pid);

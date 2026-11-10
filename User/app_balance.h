@@ -6,6 +6,11 @@
 #include <stdint.h>
 
 typedef struct {
+    float mode, cutoff_hz, correction_limit_rad, slew_rad_s,
+          bias_ki, bias_limit_rad_s, motion_gate_rad_s, quiet_ms;
+} app_observer_tuning_t;
+
+typedef struct {
     float kp, ki, kd, output_limit;
     float integral_limit, d_cutoff_hz, terms; /* bits P=1 I=2 D=4; D on error */
 } app_balance_pid_params_t;
@@ -21,6 +26,7 @@ typedef struct {
     /* Appended v6 fields; v5 prefix must remain byte-for-byte compatible. */
     struct { float mode, ki, cutoff_hz, limit_rad, slew_rad_s,
                    rate_gate_rad_s, angle_gate_rad, quiet_ms; } slow;
+    app_observer_tuning_t observer;
 } app_balance_tuning_t;
 
 /* Runtime PID state for debugging. Change parameters through app_config. */

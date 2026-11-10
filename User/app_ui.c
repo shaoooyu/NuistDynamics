@@ -409,7 +409,8 @@ static const control_item_t ct_angle_adv[]={CF("P/I/D terms",13),CF("Integral ma
 static const control_item_t ct_rate_adv[]={CF("P/I/D terms",20),CF("Integral max",18),CF("D filter Hz",19)};
 static const control_item_t ct_reference[]={CF("Upright trim",21),CF("Slow mode",32),CF("Slow Ki",33),CF("Wheel LP Hz",34),
     CF("Slow range deg",35),CF("Slow slew deg/s",36),CF("Quiet rate",37),CF("Quiet angle",38),CF("Quiet hold ms",39),
-};
+    CF("Observer mode",40),CF("Observer Hz",41),CF("Observer limit",42),CF("Observer slew",43),
+    CF("Bias Ki",44),CF("Bias limit",45),CF("Motion gate",46),CF("Observer hold",47)};
 static const control_item_t ct_limits[]={CF("Speed trim",3),CF("Roll reference",22),CF("Rate reference",10),CF("Torque",17),CF("Wheel trip RPM",31)};
 static const control_item_t ct_draft[]={CA("Validate",5),CA("Discard changes",6),CA("Review A / D",7)};
 #define CM(title,items,parent,selection) {title,items,sizeof(items)/sizeof(items[0]),parent,selection}

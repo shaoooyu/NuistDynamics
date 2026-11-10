@@ -808,7 +808,7 @@ static void dispatch(char *input)
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
-        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=6");
+        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=7 observer=off,shadow,on");
         reply(id, "result=capabilities identify=%u identify_schema=%u profiles=1..%u",
               (unsigned)APP_IDENTIFICATION_ENABLE, APP_IDENTIFICATION_ENABLE ? 6U : 0U,
               (unsigned)IDENT_PROFILE_MAX);

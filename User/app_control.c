@@ -1,4 +1,5 @@
 #include "app_control.h"
+#include "app_observer.h"
 #include "app_balance.h"
 #include "app_capture.h"
 #include "app_identify.h"
@@ -352,8 +353,28 @@ void app_control_tick(void)
             enter_fault(fault);
             break;
         }
+        float observer_roll=app_observer_update(&app_balance_current_tuning()->observer,
+            driver_imu_data.roll_rad, driver_imu_data.roll_rate_rad_s,
+            driver_imu_data.sequence, app_identify_active(),
+            (saturation.final_continuous_ms != 0U || saturation.base_continuous_ms != 0U), CONTROL_PERIOD_MS);
+        if (!isfinite(observer_roll)) {
+            /* Save rejection diagnostics across the balance reset at fault
+             * entry. Never switch to a possibly held/jumping raw angle. */
+            app_observer_debug_t failed=app_observer_debug;
+            enter_fault(APP_FAULT_CONTROL);
+            app_observer_debug=failed;
+            break;
+        }
+        /* A held raw angle must not hide a fall seen by the selected estimate.
+         * In OFF/SHADOW this is the same raw-angle check as app_fault_check. */
+        if (fabsf(observer_roll-app_balance_current_tuning()->upright_rad) >= BALANCE_FALL_ROLL_RAD) {
+            app_observer_debug_t failed=app_observer_debug;
+            enter_fault(APP_FAULT_FALL);
+            app_observer_debug=failed;
+            break;
+        }
         app_balance_input_t input = {
-            .roll_rad = driver_imu_data.roll_rad,
+            .roll_rad = observer_roll,
             .roll_rate_rad_s = driver_imu_data.roll_rate_rad_s,
             .reaction_wheel_speed_rad_s =
                 driver_motor_feedback[DRIVER_MOTOR_REACTION_WHEEL].speed_rpm *
@@ -374,7 +395,7 @@ void app_control_tick(void)
             (app_balance_debug.dynamic_flags & (APP_DYNAMIC_TRIM_CLIPPED |
              APP_DYNAMIC_ROLL_CLIPPED | APP_DYNAMIC_RATE_CLIPPED))) ref_clipped = true;
         float limit = fminf(tuning->loop[2].output_limit, MOTOR_TORQUE_LIMIT_NM);
-        float injection = app_identify_update(input.roll_rad, input.roll_rate_rad_s,
+        float injection = app_identify_update(driver_imu_data.roll_rad, input.roll_rate_rad_s,
             input.reaction_wheel_speed_rad_s / RAD_S_PER_RPM, app_control_torque_nm,
             limit, ref_clipped, now_ms);
         bool base_clip=app_balance_dynamic_mode()==2 ?

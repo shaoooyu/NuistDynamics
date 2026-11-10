@@ -8,8 +8,9 @@
 #include <string.h>
 
 #define STORAGE_MAGIC 0x4E444335UL
-/* Migrate v5 settings in RAM; new slow-reference fields default to OFF. */
-#define STORAGE_VERSION 6UL
+/* v5/v6 are read-only migrated to v7, preserving old fields and defaulting
+ * newly added observer fields to OFF. */
+#define STORAGE_VERSION 7UL
 #define STORAGE_COMMIT UINT64_C(0x53A6C901B24E7D08)
 typedef struct {
     uint32_t magic, version, sequence, active, occupied;
@@ -17,9 +18,9 @@ typedef struct {
     uint32_t crc, reserved[2];
     uint64_t commit;
 } storage_record_t;
-_Static_assert(sizeof(app_balance_tuning_t) == 160U, "Bump storage version when tuning layout changes");
-_Static_assert(offsetof(storage_record_t, commit) == 992U, "Storage layout must be stable");
-_Static_assert(sizeof(storage_record_t) == 1000U, "Storage layout must be stable");
+_Static_assert(sizeof(app_balance_tuning_t) == 192U, "Bump storage version when tuning layout changes");
+_Static_assert(offsetof(storage_record_t, commit) == 1184U, "Storage layout must be stable");
+_Static_assert(sizeof(storage_record_t) == 1192U, "Storage layout must be stable");
 typedef struct {
     uint32_t magic, version, sequence, active, occupied;
     unsigned char slots[APP_STORAGE_SLOTS][128];
@@ -27,6 +28,14 @@ typedef struct {
     uint64_t commit;
 } storage_v5_t;
 _Static_assert(offsetof(storage_v5_t,commit)==800 && sizeof(storage_v5_t)==808,"v5 migration layout");
+typedef struct {
+    uint32_t magic, version, sequence, active, occupied;
+    unsigned char slots[APP_STORAGE_SLOTS][160];
+    uint32_t crc, reserved[2];
+    uint64_t commit;
+} storage_v6_t;
+_Static_assert(offsetof(storage_v6_t,commit)==992 && sizeof(storage_v6_t)==1000,"v6 migration layout");
+
 _Static_assert(sizeof(storage_record_t)<=DRIVER_FLASH_AREA_SIZE,"Record exceeds flash area");
 _Static_assert(offsetof(storage_record_t,commit)%8==0,"Flash alignment");
 static storage_record_t stored_record;
@@ -70,7 +79,17 @@ static bool read_record(unsigned int area, storage_record_t *record)
     uint64_t commit;
     uint32_t header[2];
     if(!driver_flash_read(area,0,header,sizeof(header)) || header[0]!=STORAGE_MAGIC) return false;
-    if(header[1]==5U) {
+    if(header[1]==5U || header[1]==6U) {
+        if (header[1] == 6U) {
+            static storage_v6_t legacy6;
+            if(!driver_flash_read(area,0,&legacy6,sizeof(legacy6)) || legacy6.active!=0 || !legacy6.occupied ||
+               (legacy6.occupied&~((1U<<APP_STORAGE_SLOTS)-1U)) || !(legacy6.occupied&1U) ||
+               legacy6.commit!=STORAGE_COMMIT || legacy6.crc!=crc32(&legacy6,offsetof(storage_v6_t,crc))) return false;
+            memset(record,0,sizeof(*record)); record->magic=STORAGE_MAGIC; record->version=6U;
+            record->sequence=legacy6.sequence; record->occupied=legacy6.occupied;
+            for(unsigned i=0;i<APP_STORAGE_SLOTS;++i) { record->slots[i]=*app_balance_defaults(); memcpy(&record->slots[i],legacy6.slots[i],160); if((legacy6.occupied&(1U<<i)) && !app_storage_tuning_valid(&record->slots[i])) return false; }
+            return true;
+        }
         static storage_v5_t legacy;
         if(!driver_flash_read(area,offsetof(storage_v5_t,commit),&commit,sizeof(commit)) || commit!=STORAGE_COMMIT ||
            !driver_flash_read(area,0,&legacy,sizeof(legacy)) || legacy.active!=0 || !legacy.occupied ||

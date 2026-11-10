@@ -7,8 +7,9 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <stdio.h>
-_Static_assert(sizeof(app_balance_tuning_t)==160, "Configuration layout changed");
+_Static_assert(sizeof(app_balance_tuning_t)==192, "Configuration layout changed");
 _Static_assert(offsetof(app_balance_tuning_t,slow)==128, "Keep v5 prefix for migration");
+_Static_assert(offsetof(app_balance_tuning_t,observer)==160, "Keep v6 prefix for migration");
 const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"pid.speed.kp","speed Kp","SI",offsetof(app_balance_tuning_t,loop[0].kp),0,1,1,0.001,0},
     {"pid.speed.ki","speed Ki","SI/s",offsetof(app_balance_tuning_t,loop[0].ki),0,100,1,0.001,0},
@@ -50,6 +51,14 @@ const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"slow.rate_gate_deg_s","Quiet rate","deg/s",offsetof(app_balance_tuning_t,slow.rate_gate_rad_s),0.05,1,57.2957795131,0.05,0},
     {"slow.angle_gate_deg","Quiet angle","deg",offsetof(app_balance_tuning_t,slow.angle_gate_rad),0.05,1,57.2957795131,0.05,0},
     {"slow.quiet_ms","Quiet hold","ms",offsetof(app_balance_tuning_t,slow.quiet_ms),500,10000,1,100,1},
+    {"observer.mode","Observer mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,observer.mode),0,2,1,1,1},
+    {"observer.cutoff_hz","Observer correction Hz","Hz",offsetof(app_balance_tuning_t,observer.cutoff_hz),0.01,2,1,0.01,0},
+    {"observer.limit_deg","Observer innovation limit","deg",offsetof(app_balance_tuning_t,observer.correction_limit_rad),0.05,5,57.2957795131,0.01,0},
+    {"observer.slew_deg_s","Observer correction slew","deg/s",offsetof(app_balance_tuning_t,observer.slew_rad_s),0.0001,10,57.2957795131,0.01,0},
+    {"observer.bias_ki","Observer bias Ki","1",offsetof(app_balance_tuning_t,observer.bias_ki),0,10,1,0.001,0},
+    {"observer.bias_limit_deg_s","Observer bias limit","deg/s",offsetof(app_balance_tuning_t,observer.bias_limit_rad_s),0.001,2,57.2957795131,0.001,0},
+    {"observer.motion_gate_deg_s","Observer motion gate","deg/s",offsetof(app_balance_tuning_t,observer.motion_gate_rad_s),0.01,5,57.2957795131,0.01,0},
+    {"observer.quiet_ms","Observer quiet hold","ms",offsetof(app_balance_tuning_t,observer.quiet_ms),500,10000,1,100,1},
 };
 static app_balance_tuning_t draft;
 static app_config_source_t owner;
@@ -73,6 +82,8 @@ const char *app_config_validate(const app_balance_tuning_t *c) {
         if(c->dynamic.mode!=2 || c->filter.mode!=2 || c->dynamic.w<=0) return "SLOW_REQUIRES_DYNAMIC_ON";
         if(fabsf(c->upright_rad)+c->slow.limit_rad>c->roll_reference_limit_rad) return "SLOW_REFERENCE_RANGE";
     }
+    if(c->observer.mode && !APP_OBSERVER_ENABLE) return "OBSERVER_DISABLED";
+    /* The observer is an independent angle-estimation branch. */
     return NULL;
 }
 uint32_t app_config_id(const app_balance_tuning_t *c) {
@@ -159,7 +170,7 @@ const char *app_config_quick(const char *field,const char *value) {
 }
 int app_config_format(const app_balance_tuning_t *c,uint32_t revision,unsigned row,char *out,size_t size) {
     int n;
-    if(row==0) n=snprintf(out,size,"# config version=%u revision=%lu id=%08lx fields=%u pid_d=error_v1 slow=gated_integral_v1 momentum=unsupported\r\n",APP_CONFIG_VERSION,(unsigned long)revision,(unsigned long)app_config_id(c),APP_CONFIG_FIELD_COUNT);
+    if(row==0) n=snprintf(out,size,"# config version=%u revision=%lu id=%08lx fields=%u pid_d=error_v1 slow=gated_integral_v1 observer=" APP_OBSERVER_ALGORITHM " momentum=unsupported\r\n",APP_CONFIG_VERSION,(unsigned long)revision,(unsigned long)app_config_id(c),APP_CONFIG_FIELD_COUNT);
     else if(row<=APP_CONFIG_FIELD_COUNT) {
         uint32_t bits; memcpy(&bits,(const unsigned char *)c+app_config_fields[row-1].offset,4);
         n=snprintf(out,size,"# cfg %s=%.9g bits=%08lx\r\n",app_config_fields[row-1].name,(double)app_config_value(c,row-1),(unsigned long)bits);

@@ -49,6 +49,28 @@
 #if APP_SLOW_REFERENCE_ENABLE != 0U && APP_SLOW_REFERENCE_ENABLE != 1U
 #error "APP_SLOW_REFERENCE_ENABLE must be 0 or 1"
 #endif
+/* Observer factory OFF; ON selects the angle. Gyro and raw protections remain;
+ * the selected observer angle is also checked against the fall threshold. */
+#ifndef APP_OBSERVER_ENABLE
+#define APP_OBSERVER_ENABLE 1U
+#endif
+#if APP_OBSERVER_ENABLE != 0U && APP_OBSERVER_ENABLE != 1U
+#error "APP_OBSERVER_ENABLE must be 0 or 1"
+#endif
+/* Hold-aware v4 adds a delayed, rate-limited weak return to a held angle.
+ * This is a low-frequency prior, NOT a new independent angle observation.
+ * Short holds keep gyro prediction; the raw projection remains forbidden.
+ * >0.02 deg disagreement for 8 s raises a latched warning and
+ * freezes bias learning; prediction/correction remain continuous. Only >1 deg
+ * disagreement/nonfinite estimates reject ON; NEVER project onto raw.
+ * These engineering thresholds are not statistical estimation error bounds. */
+#define APP_OBSERVER_ALGORITHM "gyro_hold_v4"
+#define APP_OBSERVER_HELD_GRACE_MS 8000U
+#define APP_OBSERVER_HELD_CUTOFF_HZ 0.02f
+#define APP_OBSERVER_HELD_SLEW_RAD_S 0.0000523598776f /* 0.003 deg/s */
+#define APP_OBSERVER_PREDICTION_MAX_MS 8000U
+#define APP_OBSERVER_PREDICTION_EVIDENCE_RAD 0.00034906585f /* 0.02 deg */
+#define APP_OBSERVER_REJECT_DEVIATION_RAD 0.01745329252f /* 1 deg */
 /* Live UI snapshots: 20 Hz; unchanged regions are not retransmitted. */
 #define UI_PERIOD_MS           50U
 #define IMU_TIMEOUT_MS         20U

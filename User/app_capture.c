@@ -4,6 +4,7 @@
 #include "app_control.h"
 #include "app_debug.h"
 #include "app_fault.h"
+#include "app_observer.h"
 #include "config.h"
 #include "driver_imu.h"
 #include "driver_motor.h"
@@ -306,7 +307,14 @@ static void capture_control_end(void)
         app_balance_debug.nominal_rate_ref_rad_s,app_balance_speed_pid.integral,app_balance_roll_pid.integral,
         app_balance_rate_pid.integral,app_balance_speed_pid.derivative,app_balance_roll_pid.derivative,app_balance_rate_pid.derivative};
     memcpy(capture.pending.nominal,nominal,sizeof(nominal));
-    if(capture.tuning.slow.mode) {
+    if(capture.tuning.observer.mode) {
+        capture.pending.nominal[3]=app_observer_debug.estimate_rad;
+        capture.pending.nominal[4]=app_observer_debug.predicted_rad;
+        capture.pending.nominal[5]=app_observer_debug.bias_rad_s;
+        capture.pending.nominal[6]=app_observer_debug.innovation_rad;
+        capture.pending.nominal[7]=app_observer_debug.correction_rad;
+        memcpy(&capture.pending.nominal[8],&app_observer_debug.flags,4);
+    } else if(capture.tuning.slow.mode) {
         capture.pending.nominal[3]=app_balance_debug.slow_applied_rad;
         capture.pending.nominal[4]=app_balance_debug.slow_next_rad;
         capture.pending.nominal[5]=app_balance_debug.slow_wheel_rad_s;
@@ -398,7 +406,7 @@ static uint32_t binary_crc32(const uint8_t *data, size_t size)
 }
 unsigned app_capture_binary_schema(void)
 {
-    return capture.identify ? (capture.tuning.slow.mode ? 6U : 5U) : 1U;
+    return capture.identify ? (capture.tuning.observer.mode ? 7U : capture.tuning.slow.mode ? 6U : 5U) : 1U;
 }
 uint16_t app_capture_binary_frame_bytes(void)
 {
@@ -489,7 +497,7 @@ bool app_capture_stream_peek_binary(uint8_t *payload)
             for (unsigned i=0; i<6U; ++i) binary_f32(payload+84U+i*4U, extra[i]);
             binary_u32(payload+108U, s.dynamic_flags);
             for(unsigned i=0;i<9;++i) binary_f32(payload+112U+4U*i,s.nominal[i]);
-            if(app_capture_binary_schema()==6U) {
+            if(app_capture_binary_schema()==6U || app_capture_binary_schema()==7U) {
                 uint32_t sf; memcpy(&sf,&s.nominal[8],4); binary_u32(payload+144U,sf);
             }
         }
@@ -580,6 +588,7 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
     if (row == 3U) {
         if (capture.identify) return snprintf(line, capacity,
             "tick,ms,imu_seq,rate_filtered_rad_s,motor_age_ms,run_id,ident_tick,mode,ident_phase,ident_reason,ident_profile,flags,faults,filter_valid,roll_rad,rate_rad_s,wheel_rpm,base_nm,requested_nm,applied_nm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s,iq_cmd_ma,iq_ma,foc_status,ilimit_ma,tx_seq,ack_seq,vq_mv,vbus_mv%s\r\n",
+            app_capture_binary_schema() == 7U ? ",rate_slow_rad_s,nominal_raw_nm,dynamic_added_nm,dynamic_shadow_nm,dynamic_roll_ref_rad,dynamic_rate_ref_rad_s,dynamic_flags,nominal_limited_nm,nominal_roll_ref_rad,nominal_rate_ref_rad_s,observer_estimate_rad,observer_predicted_rad,observer_bias_rad_s,observer_innovation_rad,observer_correction_rad,observer_flags" :
             app_capture_binary_schema() == 6U ? ",rate_slow_rad_s,nominal_raw_nm,dynamic_added_nm,dynamic_shadow_nm,dynamic_roll_ref_rad,dynamic_rate_ref_rad_s,dynamic_flags,nominal_limited_nm,nominal_roll_ref_rad,nominal_rate_ref_rad_s,slow_applied_rad,slow_next_rad,slow_wheel_rad_s,slow_candidate_nm,slow_quiet_ms,slow_flags" :
             app_capture_binary_schema() == 5U ? ",rate_slow_rad_s,nominal_raw_nm,dynamic_added_nm,dynamic_shadow_nm,dynamic_roll_ref_rad,dynamic_rate_ref_rad_s,dynamic_flags,nominal_limited_nm,nominal_roll_ref_rad,nominal_rate_ref_rad_s,speed_i,angle_i,rate_i,speed_d,angle_d,rate_d" : "");
         return snprintf(line, capacity, "tick,ms,cycles,period_cycles,work_cycles,imu_seq,imu_age_cycles,motor_age_ms,mode,faults,flags,roll_rad,rate_rad_s,wheel_rpm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s,iq_cmd_ma,iq_ma,foc_status,ilimit_ma,tx_seq,ack_seq,vq_mv,vbus_mv\r\n");
