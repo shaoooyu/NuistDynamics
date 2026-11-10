@@ -6,7 +6,7 @@
 
 typedef struct __UART_HandleTypeDef UART_HandleTypeDef;
 
-#define DRIVER_UART_TX_CAPACITY 512U
+#define DRIVER_UART_TX_CAPACITY 1024U
 #define DRIVER_UART_RX_CAPACITY 512U
 
 typedef struct {
@@ -27,10 +27,16 @@ typedef struct {
  * 当前 driver_uart 尚未在发送前检查 RTS；确认无线模块协议后再接入。
  * UART3_CMD 已删除，当前只保留基础 DMA 收发。 */
 bool driver_uart_init(void);
-/* Nonblocking DMA send, up to DRIVER_UART_TX_CAPACITY bytes per call.
- * Copies data internally; caller may reuse it immediately. True means DMA
- * started, not delivery confirmed. False on busy/oversize/HAL start error;
- * no TX queue or automatic retransmission. Zero size sends no bytes.
+/* Service a pending DMA start after a transient HAL rejection. Main loop only. */
+void driver_uart_process(void);
+/* Room for one packet (two owned slots: one on wire, one prepared ahead).
+ * tx_busy in stats remains true until ALL accepted packets finish. */
+bool driver_uart_can_write(void);
+/* Nonblocking send, up to DRIVER_UART_TX_CAPACITY bytes per call.
+ * Copies data internally; caller may reuse it immediately. True means accepted
+ * into the two-slot queue, not delivery confirmed. False on full/oversize.
+ * A failed DMA start is retried by process; an aborted on-wire packet is NOT
+ * retransmitted. Zero size sends no bytes.
  * Do not use HAL transmit/receive/abort directly on the selected UART. */
 bool driver_uart_write(const uint8_t *data, uint16_t size);
 /* Send as-is; append "\r\n" in the caller. printf supports 255 formatted bytes. */

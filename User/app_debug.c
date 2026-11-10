@@ -1011,6 +1011,7 @@ static void binary_process(void)
 void app_debug_process(void)
 {
     if (!initialized) return;
+    driver_uart_process();
     driver_uart_stats_t uart;
     driver_uart_get_stats(&uart);
     if (binary.finishing && !uart.tx_busy) {
@@ -1031,7 +1032,9 @@ void app_debug_process(void)
     driver_uart_get_stats(&uart);
     /* END may finish during process_input. Defer cleanup to the next entry
      * instead of submitting END twice in that completion window. */
-    if (uart.tx_busy || binary.finishing) return;
+    /* Prepare the next packet while DMA sends the first; cleanup above waits
+     * until every accepted packet, including END, has drained. */
+    if (!driver_uart_can_write() || binary.finishing) return;
     if (binary.active) { binary_process(); return; }
     if (console.tx_resync) {
         if (driver_uart_puts("\r\n")) console.tx_resync = false;

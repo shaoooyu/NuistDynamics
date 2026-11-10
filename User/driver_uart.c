@@ -8,10 +8,13 @@
 #include <string.h>
 
 #define DEBUG_RX_DMA_SIZE 256U
+#define DEBUG_TX_SLOTS 2U
 
 typedef struct {
     UART_HandleTypeDef *uart;
-    uint8_t tx[DRIVER_UART_TX_CAPACITY];
+    uint8_t tx[DEBUG_TX_SLOTS][DRIVER_UART_TX_CAPACITY];
+    uint16_t tx_size[DEBUG_TX_SLOTS];
+    volatile uint32_t tx_head, tx_tail;
     uint8_t rx[DRIVER_UART_RX_CAPACITY];
     uint8_t rx_dma[DEBUG_RX_DMA_SIZE];
     /* One writer per counter: callback produces, main loop consumes. */
@@ -79,24 +82,49 @@ void driver_uart_discard_rx(void)
     __set_PRIMASK(mask);
 }
 
+/* Called with interrupts masked, or from equal-priority UART/DMA callbacks.
+ * The main loop publishes a slot only after its copy is complete. */
+static void tx_start(void)
+{
+    if (debug.tx_busy || debug.tx_head == debug.tx_tail) return;
+    unsigned slot = debug.tx_tail % DEBUG_TX_SLOTS;
+    __DMB();
+    debug.tx_busy = true;
+    if (HAL_UART_Transmit_DMA(debug.uart, debug.tx[slot], debug.tx_size[slot]) != HAL_OK)
+        debug.tx_busy = false; /* Slot stays owned; main loop retries. */
+}
+
+void driver_uart_process(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    tx_start();
+    __set_PRIMASK(mask);
+}
+
+bool driver_uart_can_write(void)
+{
+    return debug.tx_head - debug.tx_tail < DEBUG_TX_SLOTS;
+}
+
 bool driver_uart_write(const uint8_t *data, uint16_t size)
 {
     if (size == 0U) {
         return true;
     }
-    if (debug.tx_busy || size > DRIVER_UART_TX_CAPACITY) {
+    if (!driver_uart_can_write() || size > DRIVER_UART_TX_CAPACITY) {
         return false;
     }
-    memcpy(debug.tx, data, size);
+    unsigned slot = debug.tx_head % DEBUG_TX_SLOTS;
+    memcpy(debug.tx[slot], data, size);
+    debug.tx_size[slot] = size;
+    __DMB();
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    debug.tx_busy = true;
-    HAL_StatusTypeDef result = HAL_UART_Transmit_DMA(debug.uart, debug.tx, size);
-    if (result != HAL_OK) {
-        debug.tx_busy = false;
-    }
+    ++debug.tx_head;
+    tx_start();
     __set_PRIMASK(mask);
-    return result == HAL_OK;
+    return true;
 }
 
 bool driver_uart_puts(const char *text)
@@ -131,7 +159,7 @@ void driver_uart_get_stats(driver_uart_stats_t *stats)
     stats->uart_errors = debug.uart_errors;
     stats->tx_aborts = debug.tx_aborts;
     stats->rx_available = (uint16_t)(debug.rx_head - debug.rx_tail);
-    stats->tx_busy = debug.tx_busy;
+    stats->tx_busy = debug.tx_head != debug.tx_tail;
     stats->rx_running = debug.rx_running;
 }
 
@@ -169,7 +197,10 @@ void driver_uart_rx_event(UART_HandleTypeDef *uart, uint16_t size)
 void driver_uart_tx_complete(UART_HandleTypeDef *uart)
 {
     if (uart == debug.uart) {
+        if (!debug.tx_busy) return;
+        ++debug.tx_tail;
         debug.tx_busy = false;
+        tx_start();
     }
 }
 
@@ -187,8 +218,10 @@ void driver_uart_abort_transmit_complete(UART_HandleTypeDef *uart)
     if (uart == debug.uart) {
         if (debug.tx_busy) {
             ++debug.tx_aborts;
+            ++debug.tx_tail; /* Possibly partial packet: never retransmit. */
         }
         debug.tx_busy = false;
+        tx_start();
     }
 }
 
