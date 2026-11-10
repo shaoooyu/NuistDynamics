@@ -41,6 +41,14 @@
 #endif
 /* Metadata contract; coefficients come exclusively from applied configuration. */
 #define APP_DYNAMIC_VERSION 2U
+/* Slow reference: runtime off/shadow/on, factory OFF, zero-speed target.
+ * ON requires dynamic ON. Compile-out rejects nonzero saved modes. */
+#ifndef APP_SLOW_REFERENCE_ENABLE
+#define APP_SLOW_REFERENCE_ENABLE 1U
+#endif
+#if APP_SLOW_REFERENCE_ENABLE != 0U && APP_SLOW_REFERENCE_ENABLE != 1U
+#error "APP_SLOW_REFERENCE_ENABLE must be 0 or 1"
+#endif
 /* Live UI snapshots: 20 Hz; unchanged regions are not retransmitted. */
 #define UI_PERIOD_MS           50U
 #define IMU_TIMEOUT_MS         20U

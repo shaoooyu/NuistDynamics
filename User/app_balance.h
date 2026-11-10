@@ -18,6 +18,9 @@ typedef struct {
     struct { float mode, k, w, rate_high, rate_low, cutoff_hz; } dynamic;
     struct { float mode, cutoff_hz; } filter;
     float wheel_limit_rpm;
+    /* Appended v6 fields; v5 prefix must remain byte-for-byte compatible. */
+    struct { float mode, ki, cutoff_hz, limit_rad, slew_rad_s,
+                   rate_gate_rad_s, angle_gate_rad, quiet_ms; } slow;
 } app_balance_tuning_t;
 
 /* Runtime PID state for debugging. Change parameters through app_config. */
@@ -43,7 +46,15 @@ typedef struct {
     float dynamic_roll_ref_rad;
     float dynamic_rate_ref_rad_s;
     uint32_t dynamic_flags;
+    float slow_applied_rad, slow_next_rad, slow_wheel_rad_s;
+    float slow_candidate_nm, slow_quiet_ms;
+    uint32_t slow_flags;
 } app_balance_debug_t;
+enum {
+    APP_SLOW_VALID=1U, APP_SLOW_ON=2U, APP_SLOW_UPDATING=4U,
+    APP_SLOW_IDENT=8U, APP_SLOW_MOTION=16U, APP_SLOW_SATURATION=32U,
+    APP_SLOW_SETTLING=64U, APP_SLOW_LIMIT=128U, APP_SLOW_SLEW=256U
+};
 enum {
     APP_DYNAMIC_VALID = 1U, APP_DYNAMIC_TRIM_CLIPPED = 2U,
     APP_DYNAMIC_ROLL_CLIPPED = 4U, APP_DYNAMIC_RATE_CLIPPED = 8U,
@@ -58,6 +69,10 @@ typedef struct {
     /* Wheel speed relative to the body, rad/s. Assumes direct drive; any
      * gearing and encoder sign conversion must be handled by the caller. */
     float reaction_wheel_speed_rad_s;
+    /* Supplied by control owner before this tick; baseline recording alone
+     * is NOT identification. Previous final saturation is a second guard. */
+    bool identification_active;
+    bool previous_final_clipped;
 } app_balance_input_t;
 
 /* Balance calculation only. No rear-wheel motion, steering, run permission,

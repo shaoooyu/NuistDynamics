@@ -25,11 +25,17 @@ static bool dynamic_initialized;
 static float filter_previous_raw, filter_previous_output;
 #endif
 static bool filter_initialized;
+static float slow_correction, slow_wheel, slow_alpha;
+static uint32_t slow_quiet_ms;
+static bool slow_initialized;
+
 unsigned app_balance_rate_filter_mode(void) { return rate_filter_mode; }
 unsigned app_balance_dynamic_mode(void) { return dynamic_mode; }
 const char *app_balance_dynamic_blocker(void)
 {
     if (!APP_DYNAMIC_ENABLE) return "DYNAMIC_DISABLED";
+    if (current_tuning.slow.mode && (!APP_SLOW_REFERENCE_ENABLE || dynamic_mode != 2U || current_tuning.dynamic.w<=0))
+        return "SLOW_REQUIRES_DYNAMIC_ON";
     if (rate_filter_mode != 2U) return "LP8_ON_REQUIRED";
     for (unsigned i = 0; i < 3U; ++i) {
         const app_balance_pid_params_t *p = &current_tuning.loop[i];
@@ -67,6 +73,8 @@ const app_balance_tuning_t *app_balance_defaults(void)
         .roll_reference_limit_rad = 0.0523598776f,
         .dynamic = {APP_DYNAMIC_DEFAULT_MODE,100,0.0036414f,8,10.5f,1.5f},
         .filter = {APP_RATE_FILTER_DEFAULT_MODE,8}, .wheel_limit_rpm=WHEEL_TRIP_SPEED_RPM,
+        .slow = {0,7.2828e-7f,0.1f,0.001745329252f,0.00003490658504f,
+                 0.005235987756f,0.00436332313f,2000},
     };
     return &defaults;
 }
@@ -91,6 +99,8 @@ void app_balance_configure(const app_balance_tuning_t *tuning)
     filter_b=t/(1+t); filter_a=(1-t)/(1+t);
     t = tanf(3.14159265359f * tuning->dynamic.cutoff_hz * CONTROL_PERIOD_MS * .001f);
     dynamic_b=t/(1+t); dynamic_a=(1-t)/(1+t);
+    slow_alpha=-expm1f(-2.0f*3.14159265359f*tuning->slow.cutoff_hz*CONTROL_PERIOD_MS*.001f);
+    slow_correction=slow_wheel=0; slow_quiet_ms=0; slow_initialized=false;
     app_balance_debug = (app_balance_debug_t){0};
     pid_controller_t *const loops[] = {
         &app_balance_speed_pid, &app_balance_roll_pid, &app_balance_rate_pid
@@ -108,6 +118,7 @@ void app_balance_reset(void)
 {
     filter_initialized = false;
     dynamic_initialized = false;
+    slow_correction=slow_wheel=0; slow_quiet_ms=0; slow_initialized=false;
     app_balance_debug = (app_balance_debug_t){0};
     pid_reset(&app_balance_speed_pid);
     pid_reset(&app_balance_roll_pid);
@@ -120,6 +131,7 @@ float app_balance_update(const app_balance_input_t *input,
     const app_balance_tuning_t *c=app_balance_current_tuning();
     if (input == NULL || dt_ms != CONTROL_PERIOD_MS ||
         (dynamic_mode && app_balance_dynamic_blocker() != NULL) ||
+        (current_tuning.slow.mode && (dynamic_mode!=2U || !APP_SLOW_REFERENCE_ENABLE)) ||
         !isfinite(input->roll_rad) ||
         !isfinite(input->roll_rate_rad_s) ||
         !isfinite(input->reaction_wheel_speed_rad_s)) {
@@ -149,6 +161,12 @@ float app_balance_update(const app_balance_input_t *input,
     /* Encoder measures relative speed; the model uses absolute wheel speed. */
     const float wheel_speed = input->reaction_wheel_speed_rad_s +
                               input->roll_rate_rad_s;
+    app_balance_debug.slow_applied_rad=0;
+    app_balance_debug.slow_next_rad=0;
+    app_balance_debug.slow_wheel_rad_s=0;
+    app_balance_debug.slow_candidate_nm=0;
+    app_balance_debug.slow_quiet_ms=0;
+    app_balance_debug.slow_flags=0;
     /* Speed loop: zero wheel-speed target -> roll correction. */
     const float roll_trim = pid_update(&app_balance_speed_pid, -wheel_speed, dt_s);
     const float roll_ref = clamp_symmetric(
@@ -188,7 +206,10 @@ float app_balance_update(const app_balance_input_t *input,
          * Nominal PIDs still run unchanged in shadow, and are not re-tuned. */
         const float trim_raw = -(c->dynamic.w / c->dynamic.k) * wheel_speed;
         const float trim = clamp_symmetric(trim_raw, c->loop[0].output_limit);
-        const float roll_raw = c->upright_rad + trim;
+        /* Apply the state from the PREVIOUS tick. Candidate shadow and ON use
+         * identical estimator timing; shadow cannot alter actual references. */
+        const float applied_slow = c->slow.mode == 2U ? slow_correction : 0.0f;
+        const float roll_raw = c->upright_rad + applied_slow + trim;
         const float dyn_roll_ref = clamp_symmetric(roll_raw, c->roll_reference_limit_rad);
         const float rate_raw = (c->dynamic.k / c->dynamic.rate_high) *
                                (dyn_roll_ref - input->roll_rad);
@@ -211,6 +232,54 @@ float app_balance_update(const app_balance_input_t *input,
         app_balance_debug.dynamic_roll_ref_rad = dyn_roll_ref;
         app_balance_debug.dynamic_rate_ref_rad_s = dyn_rate_ref;
         app_balance_debug.dynamic_flags = flags;
+#if APP_SLOW_REFERENCE_ENABLE
+        if (c->slow.mode) {
+            uint32_t sf=APP_SLOW_VALID | (c->slow.mode==2U ? APP_SLOW_ON : 0U);
+            /* Counterfactual candidate at current state, including ALL limits. */
+            float shadow_roll=clamp_symmetric(c->upright_rad+slow_correction+trim,c->roll_reference_limit_rad);
+            float shadow_rate_raw=(c->dynamic.k/c->dynamic.rate_high)*(shadow_roll-input->roll_rad);
+            float shadow_rate=clamp_symmetric(shadow_rate_raw,c->loop[1].output_limit);
+            float shadow_raw=c->dynamic.rate_high*(filtered-shadow_rate)+(c->dynamic.rate_low-c->dynamic.rate_high)*slow;
+            app_balance_debug.slow_candidate_nm=clamp_symmetric(shadow_raw,c->loop[2].output_limit);
+            /* Gate against actual feedback error, not absolute IMU zero. */
+            if (fabsf(filtered)>c->slow.rate_gate_rad_s ||
+                fabsf(input->roll_rad-dyn_roll_ref)>c->slow.angle_gate_rad) sf|=APP_SLOW_MOTION;
+            if (input->identification_active) sf|=APP_SLOW_IDENT;
+            if ((flags&62U) || input->previous_final_clipped ||
+                shadow_roll!=c->upright_rad+slow_correction+trim || shadow_rate!=shadow_rate_raw ||
+                fabsf(shadow_raw)>=c->loop[2].output_limit) sf|=APP_SLOW_SATURATION;
+            if (sf&(APP_SLOW_IDENT|APP_SLOW_MOTION|APP_SLOW_SATURATION)) {
+                slow_quiet_ms=0; slow_initialized=false;
+                /* Reset the wheel LP to the current value; do not integrate
+                 * a stale impact transient after the quiet admission period. */
+                slow_wheel=wheel_speed;
+            } else {
+                if (!slow_initialized) { slow_wheel=wheel_speed; slow_initialized=true; }
+                else slow_wheel+=slow_alpha*(wheel_speed-slow_wheel);
+                if (slow_quiet_ms<(uint32_t)c->slow.quiet_ms) slow_quiet_ms+=dt_ms;
+                if (slow_quiet_ms<(uint32_t)c->slow.quiet_ms) sf|=APP_SLOW_SETTLING;
+                else {
+                    float velocity=-c->slow.ki*slow_wheel;
+                    float bounded=clamp_symmetric(velocity,c->slow.slew_rad_s);
+                    if (velocity!=bounded) sf|=APP_SLOW_SLEW;
+                    float proposal=slow_correction+bounded*dt_s;
+                    /* The integral state itself is projected: no hidden windup.
+                     * Manual trim remains unchanged; total reference bound wins. */
+                    float lo=fmaxf(-c->slow.limit_rad,-c->roll_reference_limit_rad-c->upright_rad);
+                    float hi=fminf(c->slow.limit_rad,c->roll_reference_limit_rad-c->upright_rad);
+                    float next=fmaxf(lo,fminf(hi,proposal));
+                    if(next!=proposal) sf|=APP_SLOW_LIMIT;
+                    slow_correction=next; sf|=APP_SLOW_UPDATING;
+                }
+            }
+            if (!isfinite(slow_wheel) || !isfinite(slow_correction)) { app_balance_reset(); return NAN; }
+            app_balance_debug.slow_applied_rad=applied_slow;
+            app_balance_debug.slow_next_rad=slow_correction;
+            app_balance_debug.slow_wheel_rad_s=slow_wheel;
+            app_balance_debug.slow_quiet_ms=(float)slow_quiet_ms;
+            app_balance_debug.slow_flags=sf;
+        }
+#endif
         if (dynamic_mode == 2U) {
             app_balance_debug.roll_ref_rad = dyn_roll_ref;
             app_balance_debug.rate_ref_rad_s = dyn_rate_ref;

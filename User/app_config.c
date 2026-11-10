@@ -7,7 +7,8 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <stdio.h>
-_Static_assert(sizeof(app_balance_tuning_t)==128, "Configuration layout changed");
+_Static_assert(sizeof(app_balance_tuning_t)==160, "Configuration layout changed");
+_Static_assert(offsetof(app_balance_tuning_t,slow)==128, "Keep v5 prefix for migration");
 const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"pid.speed.kp","speed Kp","SI",offsetof(app_balance_tuning_t,loop[0].kp),0,1,1,0.001,0},
     {"pid.speed.ki","speed Ki","SI/s",offsetof(app_balance_tuning_t,loop[0].ki),0,100,1,0.001,0},
@@ -41,6 +42,14 @@ const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"filter.rate.mode","Rate LP mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,filter.mode),0,2,1,1,1},
     {"filter.rate.cutoff_hz","Rate LP cutoff","Hz",offsetof(app_balance_tuning_t,filter.cutoff_hz),0.05,100,1,0.1,0},
     {"limit.wheel_rpm","Speed trip","rpm",offsetof(app_balance_tuning_t,wheel_limit_rpm),100,2000,1,10,0},
+    {"slow.mode","Slow mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,slow.mode),0,2,1,1,1},
+    {"slow.ki","Slow Ki","1",offsetof(app_balance_tuning_t,slow.ki),0,1e-5,1,1e-7,0},
+    {"slow.cutoff_hz","Wheel LP","Hz",offsetof(app_balance_tuning_t,slow.cutoff_hz),0.01,0.5,1,0.01,0},
+    {"slow.limit_deg","Slow range","deg",offsetof(app_balance_tuning_t,slow.limit_rad),0.001,0.3,57.2957795131,0.01,0},
+    {"slow.slew_deg_s","Slow slew","deg/s",offsetof(app_balance_tuning_t,slow.slew_rad_s),0.0001,0.01,57.2957795131,0.0001,0},
+    {"slow.rate_gate_deg_s","Quiet rate","deg/s",offsetof(app_balance_tuning_t,slow.rate_gate_rad_s),0.05,1,57.2957795131,0.05,0},
+    {"slow.angle_gate_deg","Quiet angle","deg",offsetof(app_balance_tuning_t,slow.angle_gate_rad),0.05,1,57.2957795131,0.05,0},
+    {"slow.quiet_ms","Quiet hold","ms",offsetof(app_balance_tuning_t,slow.quiet_ms),500,10000,1,100,1},
 };
 static app_balance_tuning_t draft;
 static app_config_source_t owner;
@@ -59,6 +68,11 @@ const char *app_config_validate(const app_balance_tuning_t *c) {
     if (c->dynamic.rate_low<c->dynamic.rate_high) return "dynamic.rate_low";
     if (c->dynamic.mode && (!APP_DYNAMIC_ENABLE || c->filter.mode!=2)) return "LP8_ON_REQUIRED";
     if (c->filter.mode && !APP_RATE_FILTER_ENABLE) return "FILTER_DISABLED";
+    if(c->slow.mode) {
+        if(!APP_SLOW_REFERENCE_ENABLE) return "SLOW_DISABLED";
+        if(c->dynamic.mode!=2 || c->filter.mode!=2 || c->dynamic.w<=0) return "SLOW_REQUIRES_DYNAMIC_ON";
+        if(fabsf(c->upright_rad)+c->slow.limit_rad>c->roll_reference_limit_rad) return "SLOW_REFERENCE_RANGE";
+    }
     return NULL;
 }
 uint32_t app_config_id(const app_balance_tuning_t *c) {
@@ -145,7 +159,7 @@ const char *app_config_quick(const char *field,const char *value) {
 }
 int app_config_format(const app_balance_tuning_t *c,uint32_t revision,unsigned row,char *out,size_t size) {
     int n;
-    if(row==0) n=snprintf(out,size,"# config version=%u revision=%lu id=%08lx fields=%u pid_d=error_v1 momentum=unsupported\r\n",APP_CONFIG_VERSION,(unsigned long)revision,(unsigned long)app_config_id(c),APP_CONFIG_FIELD_COUNT);
+    if(row==0) n=snprintf(out,size,"# config version=%u revision=%lu id=%08lx fields=%u pid_d=error_v1 slow=gated_integral_v1 momentum=unsupported\r\n",APP_CONFIG_VERSION,(unsigned long)revision,(unsigned long)app_config_id(c),APP_CONFIG_FIELD_COUNT);
     else if(row<=APP_CONFIG_FIELD_COUNT) {
         uint32_t bits; memcpy(&bits,(const unsigned char *)c+app_config_fields[row-1].offset,4);
         n=snprintf(out,size,"# cfg %s=%.9g bits=%08lx\r\n",app_config_fields[row-1].name,(double)app_config_value(c,row-1),(unsigned long)bits);
@@ -153,4 +167,4 @@ int app_config_format(const app_balance_tuning_t *c,uint32_t revision,unsigned r
     else return 0;
     return n<0 || (size_t)n>=size ? -1 : n;
 }
-bool app_reference_manager_supported(void) { return false; }
+bool app_reference_manager_supported(void) { return APP_SLOW_REFERENCE_ENABLE!=0; }

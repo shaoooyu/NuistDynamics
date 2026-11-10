@@ -357,7 +357,9 @@ void app_control_tick(void)
             .roll_rate_rad_s = driver_imu_data.roll_rate_rad_s,
             .reaction_wheel_speed_rad_s =
                 driver_motor_feedback[DRIVER_MOTOR_REACTION_WHEEL].speed_rpm *
-                RAD_S_PER_RPM
+                RAD_S_PER_RPM,
+            .identification_active = app_identify_active(),
+            .previous_final_clipped = saturation.final_continuous_ms != 0U
         };
         app_control_torque_nm = app_balance_update(&input, CONTROL_PERIOD_MS);
         fault = app_fault_check_torque(app_control_torque_nm);

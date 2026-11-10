@@ -515,6 +515,7 @@ typedef enum {
     CMD_IDENT_17, CMD_IDENT_18, CMD_IDENT_19, CMD_IDENT_20, CMD_IDENT_21, CMD_IDENT_22,
     CMD_FILTER_OFF, CMD_FILTER_SHADOW, CMD_FILTER_ON, CMD_FILTER_STATUS,
     CMD_DYNAMIC_OFF, CMD_DYNAMIC_SHADOW, CMD_DYNAMIC_ON, CMD_DYNAMIC_STATUS,
+    CMD_SLOW_OFF, CMD_SLOW_SHADOW, CMD_SLOW_ON, CMD_SLOW_STATUS,
     CMD_IDENT_RECORD, CMD_IDENT_START, CMD_IDENT_ABORT, CMD_IDENT_HEARTBEAT, CMD_IDENT_STATUS
 } command_t;
 static const struct { const char *name; command_t command; } commands[] = {
@@ -549,6 +550,8 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"rate filter on", CMD_FILTER_ON}, {"rate filter status", CMD_FILTER_STATUS},
     {"balance dynamic off", CMD_DYNAMIC_OFF}, {"balance dynamic shadow", CMD_DYNAMIC_SHADOW},
     {"balance dynamic on", CMD_DYNAMIC_ON}, {"balance dynamic status", CMD_DYNAMIC_STATUS},
+    {"balance slow off",CMD_SLOW_OFF},{"balance slow shadow",CMD_SLOW_SHADOW},
+    {"balance slow on",CMD_SLOW_ON},{"balance slow status",CMD_SLOW_STATUS},
     {"ident record", CMD_IDENT_RECORD}, {"ident start", CMD_IDENT_START},
     {"ident abort", CMD_IDENT_ABORT}, {"ident heartbeat", CMD_IDENT_HEARTBEAT},
     {"ident status", CMD_IDENT_STATUS}
@@ -656,6 +659,21 @@ static void dispatch(char *input)
         return;
     }
     switch (cmd) {
+    case CMD_SLOW_OFF: case CMD_SLOW_SHADOW: case CMD_SLOW_ON: {
+        const char *e=app_config_quick("slow.mode",cmd==CMD_SLOW_OFF ? "off" : cmd==CMD_SLOW_SHADOW ? "shadow" : "on");
+        if(e) { reply(id,"result=error code=%s",e); break; }
+    }
+    /* fall through */
+    case CMD_SLOW_STATUS: {
+        uint32_t mask=__get_PRIMASK(); __disable_irq();
+        app_balance_debug_t s=app_balance_debug;
+        float mode=app_balance_current_tuning()->slow.mode;
+        __set_PRIMASK(mask);
+        reply(id,"result=ok slow=%u applied_rad=%.9g next_rad=%.9g wheel_lp_rad_s=%.9g quiet_ms=%.9g flags=%lu",
+            (unsigned)mode,(double)s.slow_applied_rad,(double)s.slow_next_rad,(double)s.slow_wheel_rad_s,
+            (double)s.slow_quiet_ms,(unsigned long)s.slow_flags);
+        break;
+    }
     case CMD_DYNAMIC_OFF: case CMD_DYNAMIC_SHADOW: case CMD_DYNAMIC_ON: {
         const char *e=app_config_quick("dynamic.mode",cmd==CMD_DYNAMIC_OFF ? "off" : cmd==CMD_DYNAMIC_SHADOW ? "shadow" : "on");
         if(e) { reply(id,"result=error code=%s",e); break; }
@@ -783,16 +801,16 @@ static void dispatch(char *input)
     }
     case CMD_HELP:
         reply(id,"result=help param=show,fields,begin,set,defaults,diff,validate,apply,cancel profile=slots,save,load");
-        reply(id,"result=help usage=param_set_<field>_<value> reset=param_defaults_confirm slots=1..5 param_apply=save_current profile_load=save_current momentum=UNSUPPORTED");
+        reply(id,"result=help usage=param_set_<field>_<value> reset=param_defaults_confirm slots=1..5 param_apply=save_current profile_load=save_current slow=off,shadow,on momentum=UNSUPPORTED");
         (void)begin_job(JOB_HELP,id); break;
     case CMD_INFO:
         reply(id, "result=ok protocol=3 can_protocol=4 app=balance uart=%u period_ms=%u build=\"%s %s\"",
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
-        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=5");
+        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=6");
         reply(id, "result=capabilities identify=%u identify_schema=%u profiles=1..%u",
-              (unsigned)APP_IDENTIFICATION_ENABLE, APP_IDENTIFICATION_ENABLE ? 5U : 0U,
+              (unsigned)APP_IDENTIFICATION_ENABLE, APP_IDENTIFICATION_ENABLE ? 6U : 0U,
               (unsigned)IDENT_PROFILE_MAX);
         break;
     case CMD_STATUS: case CMD_DETAIL: case CMD_PERF: {

@@ -8,8 +8,8 @@
 #include <string.h>
 
 #define STORAGE_MAGIC 0x4E444335UL
-/* New configuration layout; legacy v4 records are intentionally ignored. */
-#define STORAGE_VERSION 5UL
+/* Migrate v5 settings in RAM; new slow-reference fields default to OFF. */
+#define STORAGE_VERSION 6UL
 #define STORAGE_COMMIT UINT64_C(0x53A6C901B24E7D08)
 typedef struct {
     uint32_t magic, version, sequence, active, occupied;
@@ -17,9 +17,16 @@ typedef struct {
     uint32_t crc, reserved[2];
     uint64_t commit;
 } storage_record_t;
-_Static_assert(sizeof(app_balance_tuning_t) == 128U, "Bump storage version when tuning layout changes");
-_Static_assert(offsetof(storage_record_t, commit) == 800U, "Storage layout must be stable");
-_Static_assert(sizeof(storage_record_t) == 808U, "Storage layout must be stable");
+_Static_assert(sizeof(app_balance_tuning_t) == 160U, "Bump storage version when tuning layout changes");
+_Static_assert(offsetof(storage_record_t, commit) == 992U, "Storage layout must be stable");
+_Static_assert(sizeof(storage_record_t) == 1000U, "Storage layout must be stable");
+typedef struct {
+    uint32_t magic, version, sequence, active, occupied;
+    unsigned char slots[APP_STORAGE_SLOTS][128];
+    uint32_t crc, reserved[2];
+    uint64_t commit;
+} storage_v5_t;
+_Static_assert(offsetof(storage_v5_t,commit)==800 && sizeof(storage_v5_t)==808,"v5 migration layout");
 _Static_assert(sizeof(storage_record_t)<=DRIVER_FLASH_AREA_SIZE,"Record exceeds flash area");
 _Static_assert(offsetof(storage_record_t,commit)%8==0,"Flash alignment");
 static storage_record_t stored_record;
@@ -61,6 +68,26 @@ static uint32_t crc32(const void *data, size_t size)
 static bool read_record(unsigned int area, storage_record_t *record)
 {
     uint64_t commit;
+    uint32_t header[2];
+    if(!driver_flash_read(area,0,header,sizeof(header)) || header[0]!=STORAGE_MAGIC) return false;
+    if(header[1]==5U) {
+        static storage_v5_t legacy;
+        if(!driver_flash_read(area,offsetof(storage_v5_t,commit),&commit,sizeof(commit)) || commit!=STORAGE_COMMIT ||
+           !driver_flash_read(area,0,&legacy,sizeof(legacy)) || legacy.active!=0 || !legacy.occupied ||
+           (legacy.occupied&~((1U<<APP_STORAGE_SLOTS)-1U)) || !(legacy.occupied&1U) ||
+           legacy.crc!=crc32(&legacy,offsetof(storage_v5_t,crc))) return false;
+        memset(record,0,sizeof(*record));
+        record->magic=STORAGE_MAGIC; record->version=5U;
+        record->sequence=legacy.sequence; record->occupied=legacy.occupied;
+        for(unsigned i=0;i<APP_STORAGE_SLOTS;++i) {
+            record->slots[i]=*app_balance_defaults();
+            memcpy(&record->slots[i],legacy.slots[i],128);
+            if((legacy.occupied&(1U<<i)) && !app_storage_tuning_valid(&record->slots[i])) return false;
+        }
+        /* No boot-time Flash write. First explicit save commits a v6 record
+         * to the alternate area; the old committed copy remains recoverable. */
+        return true;
+    }
     /* Read commit first: an interrupted payload must never be used. */
     if (!driver_flash_read(area, offsetof(storage_record_t, commit), &commit, sizeof(commit)) ||
         commit != STORAGE_COMMIT || !driver_flash_read(area, 0, record, sizeof(*record))) return false;

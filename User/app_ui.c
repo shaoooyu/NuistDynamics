@@ -407,7 +407,9 @@ static const control_item_t ct_rate[]={CF("Kp",14),CF("Ki",15),CF("Kd",16),CN("A
 static const control_item_t ct_speed_adv[]={CF("P/I/D terms",6),CF("Integral max",4),CF("D filter Hz",5)};
 static const control_item_t ct_angle_adv[]={CF("P/I/D terms",13),CF("Integral max",11),CF("D filter Hz",12)};
 static const control_item_t ct_rate_adv[]={CF("P/I/D terms",20),CF("Integral max",18),CF("D filter Hz",19)};
-static const control_item_t ct_reference[]={CF("Upright trim",21)};
+static const control_item_t ct_reference[]={CF("Upright trim",21),CF("Slow mode",32),CF("Slow Ki",33),CF("Wheel LP Hz",34),
+    CF("Slow range deg",35),CF("Slow slew deg/s",36),CF("Quiet rate",37),CF("Quiet angle",38),CF("Quiet hold ms",39),
+};
 static const control_item_t ct_limits[]={CF("Speed trim",3),CF("Roll reference",22),CF("Rate reference",10),CF("Torque",17),CF("Wheel trip RPM",31)};
 static const control_item_t ct_draft[]={CA("Validate",5),CA("Discard changes",6),CA("Review A / D",7)};
 #define CM(title,items,parent,selection) {title,items,sizeof(items)/sizeof(items[0]),parent,selection}
@@ -903,6 +905,8 @@ static void margin_page(void) {
     row(7,UI_TEXT,"CMD+ %.5g Nm",(double)m.command_positive); row(8,UI_TEXT,"CMD- %.5g Nm",(double)m.command_negative);
     row(10,UI_MUTED,"Base ms %lu/%lu",(unsigned long)m.base_continuous_ms,(unsigned long)m.base_total_ms);
     row(11,UI_MUTED,"Final ms %lu/%lu",(unsigned long)m.final_continuous_ms,(unsigned long)m.final_total_ms);
+    unsigned slow = (unsigned)app_balance_current_tuning()->slow.mode;
+    row(13,UI_MUTED,"Slow: %s", slow==0U ? "OFF" : slow==1U ? "SHADOW" : "ON");
     row(14,UI_MUTED,"Momentum: reserved");
     app_capture_perf_t perf=app_capture_perf(); row(16,UI_MUTED,"Overruns %lu",(unsigned long)perf.overruns);
 }
