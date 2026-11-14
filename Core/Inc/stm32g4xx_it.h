@@ -70,7 +70,8 @@ void DMA2_Channel2_IRQHandler(void);
 void DMA2_Channel3_IRQHandler(void);
 void DMA2_Channel4_IRQHandler(void);
 /* USER CODE BEGIN EFP */
-
+void EXTI4_IRQHandler(void);
+void SPI1_IRQHandler(void);
 /* USER CODE END EFP */
 
 #ifdef __cplusplus

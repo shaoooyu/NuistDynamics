@@ -125,32 +125,6 @@ int main(void)
   }
 #endif
 
-  /* Set to false to restore the normal application. */
-  const bool servo_test_enable = false;
-  if (servo_test_enable)
-  {
-    const float test_angles_deg[] = {0.0f, -30.0f, 0.0f, 30.0f};
-
-    if (!driver_servo_init())
-    {
-      Error_Handler();
-    }
-
-    /* Standalone test: the control scheduler has not been started. */
-    while (1)
-    {
-      for (uint32_t i = 0U;
-           i < sizeof(test_angles_deg) / sizeof(test_angles_deg[0]); ++i)
-      {
-        if (!driver_servo_set_angle(test_angles_deg[i] * 0.01745329252f))
-        {
-          Error_Handler();
-        }
-        HAL_Delay(1000U);
-      }
-    }
-  }
-
 #if APP_CONTROL_ENABLE
   static const driver_motor_config_t motor_config[DRIVER_MOTOR_COUNT] = {
     {0x203U, 0x281U}, /* Reaction wheel: v4 classic extended CAN, three RX IDs. */
@@ -168,8 +142,6 @@ int main(void)
   {
     Error_Handler();
   }
-
-  driver_servo_set_angle(0.0);
 
   app_control_init();
   app_storage_init();
