@@ -1,4 +1,10 @@
+> 2026-11-05 配置 v5 重构已实施。当前操作、存档、schema 5 和测试入口见 [重构操作说明](../docs/CONTROL_REFACTOR_OPERATIONS_20261105.md)。下文保留历史接口/实验说明，与新版冲突时以上述说明为准。
+
+> 2026-11-06：发送端已改为双槽DMA流水发送，500Hz/schema5保持不变。故障定位及上板操作见[采集丢样修复](../docs/CAPTURE_TRANSPORT_FIX_20261106.md)。下文单发送缓冲说明为历史实现。
+
 # 连续采集二进制协议 NDB1 / version 1
+
+2026-11-06：新增 [profile22](PROFILE22_IDENTIFICATION.md)，0.70 Hz、18 mN·m、AB、184 秒。沿用现行 schema5 / identify version6，wave version4 的 `tone_peak_nm=0.018`；解码器的 profile 上限同步扩为 22，17～21 的波形定义不变。
 
 仅适用于正常应用的连续采集。有限采集仍为 CSV；普通控制台仍为文本。
 

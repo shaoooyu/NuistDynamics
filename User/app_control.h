@@ -9,7 +9,8 @@ typedef enum {
     APP_CONTROL_ARMING,
     APP_CONTROL_BALANCE,
     APP_CONTROL_FAULT,
-    APP_CONTROL_PREPARING /* Explicit FOC calibration, never auto-starts balance. */
+    APP_CONTROL_PREPARING, /* Explicit FOC calibration, never auto-starts balance. */
+    APP_CONTROL_REAR_TEST /* Independent bench operation; flywheel stays disabled. */
 } app_control_mode_t;
 
 /* Request admission is shared by the buttons and console. Readiness for
@@ -53,6 +54,27 @@ app_control_request_result_t app_control_request_prepare(void);
  * Stop requests are always accepted. */
 app_control_request_result_t app_control_request_balance(bool enable);
 bool app_control_balance_requested(void);
+/* Rear bench commands, main-loop only. Torque pulses require confirmed ARM,
+ * use motor-shaft N*m, last 1..MOTOR_REAR_TEST_MAX_MS, and end with STOP.
+ * Returned strings are stable console error codes; NULL means accepted. */
+const char *app_control_rear_prepare(void);
+const char *app_control_rear_arm(void);
+const char *app_control_rear_torque(float torque_nm, uint32_t duration_ms);
+/* FOC-local speed control: duration_ms=0 runs until stopped; nonzero is timed.
+ * STOP starts rear-only operation;
+ * BALANCE keeps the flywheel running. Requires INIT, auto-ARM_SPEED.
+ * Zero rpm actively regulates to zero; rear stop disables the power stage. */
+const char *app_control_rear_speed(float rpm, uint32_t duration_ms);
+/* Shared UI/console setpoint, retained across stops until reboot. Updating it
+ * changes an active local speed command without extending its duration. */
+const char *app_control_rear_set_target(float rpm);
+typedef struct {
+    bool speed_active, ready, serial, host_inhibited, continuous;
+    float target_rpm, setpoint_rpm;
+} app_control_rear_status_t;
+app_control_rear_status_t app_control_rear_status(void);
+const char *app_control_rear_clear(void);
+void app_control_rear_stop(void);
 /* Main-loop only, after withdrawing the start request. May also be used in
  * STOP to recover a motor/CAN fault; it never auto-starts. */
 app_control_request_result_t app_control_clear_fault(void);

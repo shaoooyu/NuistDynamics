@@ -116,7 +116,35 @@
 #define MOTOR_START_TIMEOUT_MS 50U
 #define MOTOR_STOP_TIMEOUT_MS 200U
 
-/* Enable the balance application; host communication and rear drive are pending. */
+/* 2026-11-12 rear restored to 1 mOhm, 21:1 VBUS; match FOC 50 A ceiling. */
+#ifndef MOTOR_REAR_ILIMIT_MA
+#define MOTOR_REAR_ILIMIT_MA 50000U
+#endif
+#ifndef MOTOR_REAR_IQ_MA_PER_NM
+#define MOTOR_REAR_IQ_MA_PER_NM MOTOR_IQ_MA_PER_NM
+#endif
+#ifndef MOTOR_REAR_SIGN
+#define MOTOR_REAR_SIGN 1
+#endif
+#define MOTOR_REAR_TORQUE_LIMIT_NM ((float)MOTOR_REAR_ILIMIT_MA / MOTOR_REAR_IQ_MA_PER_NM)
+#define MOTOR_REAR_TRIP_RPM WHEEL_TRIP_SPEED_RPM
+#define MOTOR_REAR_TEST_MAX_MS 600000U
+#define MOTOR_REAR_DEFAULT_TARGET_RPM 20.0f
+/* Rear speed PI runs locally in FOC; host streams RPM at 50 Hz.
+ * Motor-shaft rpm; no wheel/gear conversion or host tuning override. */
+#define MOTOR_REAR_CONTROL_MS 20U
+#define MOTOR_REAR_ACK_TIMEOUT_MS 60U
+#define MOTOR_REAR_FEEDBACK_TIMEOUT_MS 80U
+#define MOTOR_REAR_START_TIMEOUT_MS 100U
+#define MOTOR_REAR_SPEED_LIMIT_RPM WHEEL_TRIP_SPEED_RPM /* Exclusive: do not command the trip point. */
+#if MOTOR_REAR_ILIMIT_MA < 50U || MOTOR_REAR_ILIMIT_MA > 50000U
+#error "Rear 1 mOhm current limit must be 50..50000 mA"
+#endif
+#if MOTOR_REAR_SIGN != 1 && MOTOR_REAR_SIGN != -1
+#error "MOTOR_REAR_SIGN must be +1 or -1"
+#endif
+
+/* Enable the balance application; host command reception remains pending. */
 #ifndef APP_CONTROL_ENABLE
 #define APP_CONTROL_ENABLE      1U
 #endif
@@ -154,7 +182,7 @@
 /* Debug byte transport: 3 = wireless, 1 = wired DAPLink (default).
  * Only the selected UART starts debug DMA reception. Rebuild to switch. */
 #ifndef APP_DEBUG_UART
-#define APP_DEBUG_UART          1U
+#define APP_DEBUG_UART          3U
 #endif
 
 /* Shared capture storage: 144 bytes/sample (512 = 72 KiB).

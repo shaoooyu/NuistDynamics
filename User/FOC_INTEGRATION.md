@@ -1,5 +1,13 @@
 # 正常应用的 FOC 接入与联调
 
+## 单电机飞轮速度台架测试（2026-11-12）
+
+机械上装飞轮、逻辑上使用后轮接口：只连接一块 CAN 地址 1、母线分压 21:1 的 FOC，主控使用 REAR INIT / `rear init` 和 `rear speed`，不启动平衡。本次主控允许地址 0 从未在线的单节点测试：STOP 状态不再将未发现飞轮节点的查询超时升级为整机故障。驱动仍保留该节点的超时诊断；一旦收到过飞轮反馈，其故障仍按原逻辑处理。飞轮 INIT、平衡启动仍要求飞轮有新鲜的停止反馈，未放宽。
+
+配套 FOC：`D:/shaoy/Desktop/FOC/G431FOC/output/flywheel_bench_addr1_21x_20261112/G431FOC.hex`；主控：`build/Debug/NuistDynamics.hex`。烧录后两板重新上电，以清除上次地址 0 会话及故障状态。屏幕 MENU → EXPERIMENT → REAR MOTOR → INIT；也可发送 `rear init`。等 `rear status` 显示 `prepared=1 stopped=1 fault=0`，再发送 `rear speed 30 3000`，结束后自动停止；手动停止使用 `rear stop`。用 `rear status`、`rear speed`、`rear diag` 看实际转速、目标及诊断。此时 `motor init` / FOC INIT 对应未连接的地址 0，不用于这次测试。
+
+主控集成回归覆盖地址 0 超时后保持 STOP、无 IMU 的后轮 INIT/速度运行、手动停止与再次启动、后轮掉线停止、禁止缺席飞轮进入平衡，以及已观察到的飞轮故障仍阻止后轮启动。未进行实机验证。
+
 适用于 `APP_FOC_CURRENT_TEST=0`。本页统一维护当前配置、协议和上板流程。独立台架模式见 [FOC 测试](FOC_CURRENT_TEST.md)，串口命令见 [DEBUG.md](DEBUG.md)。实验、研究及测试链接指向本地资料，相关目录目前不随 Git 提交。
 
 ## 当前源码配置
@@ -24,7 +32,71 @@
 
 ## CAN v4
 
-经典 CAN、1 Mbps、29 位扩展数据帧，FD/BRS 关闭，多字节字段小端。当前固定 ID 只支持一块动量轮 FOC，后轮寻址尚未实现。断电连接 CANH/CANL、参考地和总线两端终端电阻，使用收发器接口，不将 MCU 引脚直接当 CANH/CANL。
+**2026-11-10 当前后轮固件：`D:/shaoy/Desktop/FOC/G431FOC/output/codex_foc_speed_31x_node1/G431FOC.hex`。它增加 FOC 本地速度闭环的 CAN 入口，并保留用户确认的 node 1 实装分压 31:1；飞轮 node 0 保持 21:1。配套主控为 `D:/shaoy/Desktop/NuistDynamics/NuistDynamics/build/Debug/NuistDynamics.hex`，本次无须重烧飞轮。** ADC 脚 0.74 V 对应约 22.94 V。源码 `board_pins.h` 与产物 `hardware_profile.txt` 均标注硬件差异；换回原设计电阻时须同步恢复软件分压比例。较早的 `codex_rear_31x_node1` 不支持 ARM_SPEED。
+
+经典 CAN、1 Mbps、29 位扩展数据帧，FD/BRS 关闭，多字节字段小端。节点 0 控制飞轮，节点 1 控制后轮；后轮运行限流跟随飞轮，默认 50 A、力矩 ±1.6 N·m、速度保护 2000 rpm。两块 FOC 必须分别烧录 node 0 和 node 1 构建。断电连接 CANH/CANL、参考地和总线两端终端电阻，使用收发器接口，不将 MCU 引脚直接当 CANH/CANL。
+
+| 用途 | 飞轮 node 0 | 后轮 node 1 |
+|---|---:|---:|
+| 力矩/Iq 命令 | `0x203` | `0x213` |
+| QUERY / INIT / ARM / CLEAR | `0x202` | `0x212` |
+| 反馈分片 | `0x281..0x283` | `0x291..0x293` |
+| 普通 STOP | `0x081` | `0x091` |
+| 节点急停 | `0x082` | `0x092` |
+| 广播急停 | `0x080` | `0x080` |
+
+两块 FOC 保留协议 v4 原有负载格式，通过 CAN ID 区分节点；本次增加 ARM_SPEED 和 `0x214` 速度帧。后轮速度 PI 在 FOC 内部 2 kHz 执行，主控只发目标 rpm；飞轮继续使用电流帧。飞轮目标周期 2 ms（500 Hz），后轮目标周期 20 ms（50 Hz）；每节点最多一个待确认 TX 请求，独立跟踪硬件槽位，提交新帧前回收已完成请求。普通仲裁争用不当作发送故障，停止和配置请求不受后轮目标周期限制。
+
+FOC 的经典 CAN 反馈跟随命令返回，并有 20 ms 心跳，因此降低后轮命令频率也会降低正常后轮反馈频率。FOC 的 100 ms 命令看门狗保持有效。后轮主控 ACK 超时 60 ms、完整反馈有效期 80 ms、首次运行确认超时 100 ms；飞轮原有超时保持不变。
+
+FOC 正常 ARM 和 ARM_SPEED 都只清理旧接收命令、建立新会话并保留 CAN 在线，避免另一节点运行时受到重置扰动；故障后的外设恢复仍保留。当前烧录产物以上方“当前后轮固件”为准。FOC Cortex-M4 模拟回归覆盖正常 ARM 不停止/重建 CAN、旧目标丢弃及排队急停优先。
+
+## 后轮速度闭环（2026-11-10）
+
+支持只连接飞轮 FOC：本次主控上电后从未收到后轮完整反馈、也未请求后轮操作时，后轮缺席不阻止飞轮 INIT 或平衡启动。一旦观察到后轮反馈，或请求过后轮操作，启动前仍要求其停止确认，断线不能作为输出已关闭的证明。修正前的双节点主控可能在仅接飞轮时显示 MOTOR BUSY，此问题只需更新主控固件。
+
+`rear speed` 通过 `driver_motor_set_speed()` 请求 ARM_SPEED 并发送转速目标；FOC 调用现有 `FOC_MotionStep()`。按用户要求完全使用 `foc_control.h` 的默认参数，无主控增益/斜坡覆盖。主控速度 PI 模块、参数及其历史离线回归已删除；主控仅管理速度会话、转速目标和启停保护，状态接口不再提供未上报的内部斜坡转速或计算力矩占位字段。目标与反馈均为电机轴 rpm，尚未换算轮胎线速度或减速比。`MOTOR_REAR_SIGN` 同时映射命令和反馈方向。
+
+| 参数 | 当前默认值 |
+|---|---:|
+| 速度环 / 电流环 | FOC 本地 2 kHz / 20 kHz |
+| Kp | 0.30 A/rpm（FOC 默认） |
+| Ki | 0.40 A/(rpm·s)（FOC 默认） |
+| 目标转速范围 | 绝对值小于 2000 rpm（不接受保护触发点） |
+| 目标加减速斜坡 | 10 rpm/s（FOC 默认） |
+| 速度 PI 输出 Iq 斜坡 | 增幅 5 A/s、回落 30 A/s；换向先回零（FOC 默认） |
+| 运行限流 / 力矩 | 50 A / ±1.6 N·m，与飞轮配置联动 |
+| 超速保护 | 2000 rpm，与飞轮相同 |
+| 串口单次运行时间 | 默认 1000 ms，最多 5000 ms |
+
+这些是用户指定的 FOC 默认参数，尚未按后轮实际负载验证；本次不加入 Flash 参数或调参菜单。INIT 电流仍由 FOC 校准流程单独管理。以默认 10 rpm/s，从静止到参考 30 rpm 约需 3 秒，实际转速还受负载影响。
+
+原有最大电流、力矩、目标转速限幅及飞轮平衡参数保持不变。STOP、到期和故障直接关闭输出，不等待速度斜坡。CAN 速度模式使用独立 100 ms 看门狗，只有合法且序号推进的速度帧才能续期；查询、PING、重复帧和电流帧不能续期。超时锁存 fault=13，不能通过恢复发包自动重启。
+
+INIT 拒绝原因通过 v4 setup_result 扩展值返回，帧格式不变，旧主控仍会按 >=4 拒绝处理。16–29 依次为 INIT_BUSY、INIT_CANCELLED、CONTROL_UNHEALTHY、POWER_LOCK、NOT_STOPPED、FOC_FAULT、ENCODER_READ、SPEED_INVALID、NOT_STATIONARY、ADC_ZERO、ADC_READ、VBUS_RANGE、ZERO_RESIDUAL、CHECK_START。新主控 `rear status` / `rear diag` 解码 cause；首次停止原因在后续 ESTOP 中保留。FOC 当前电压反馈可能是缓存，确诊电源仍以拒绝原因及实测供电为准。新产物位于 `output/codex_limits_node0` / `output/codex_limits_node1`，主控为 `build/Debug/NuistDynamics.hex`。
+
+架空后轮，先 `rear init`，等待 `rear status` 显示 prepared=1、stopped=1、fault=0，再执行 `rear speed 30 5000`。主控自动 ARM_SPEED；FOC 收到首个有效速度目标才启动，并从实测转速初始化参考。`rear speed` 返回 `controller=FOC tuning=foc_default`、目标和 ready；不再显示主控 PI 参数或虚构的本地参考。`rear status` 查看实际 rpm/Iq，`rear diag` 第三行显示模式和已发送转速（raw FOC 轴、0.1 rpm 单位）。FOC 串口 `MOTION` 可读取真实参考、Iq 输出和 `mode=CAN_SPEED target_unit=rpm_x10`。accepted 仅代表请求受理，ready 还需匹配的模式回复及实际运行反馈。
+
+速度命令支持在 STOP 下独立调试，也支持在 BALANCE 下运行后轮。BALANCE 下须已单独完成后轮 INIT；`rear stop` 只停止后轮并将转向回中，`balance stop`、倾倒或整机故障停止两路。单独后轮失联/故障停止后轮，飞轮继续保持平衡；共享 CAN 总线故障仍可能停止两路。
+
+运行中再次 `rear speed <rpm> [ms]` 更新目标并续期，不重置 FOC 积分和斜坡。运行时长从命令受理起算（包含 ARM 等待），到期关闭输出；`rear speed 0 1000` 是主动调节到零速，`rear stop` 是关闭输出，不能保证立即机械停转。保留 `rear torque` 独立力矩调试；电流与速度模式双向切换均须先 `rear stop`，确认输出关闭并满足重新启动的轮速条件。`rear arm` 属于电流模式，启动速度模式无需先发它。
+
+原有 `driver_comm_command` 的 run/目标 rpm/时间戳入口已接到速度环，仅在 BALANCE 下生效，过期 200 ms 或 run=false 停止后轮。串口速度命令优先；手动停止/异常/串口到期后，不恢复仍在持续的旧 run=true 命令，需要先观察到 run=false 或指令过期再接收新 run。RK3588 的 SPI 收发仍是占位，当前实际联调使用串口。辨识运行与后轮速度驱动互斥，避免混入推进扰动。
+
+主机回归覆盖 ARM_SPEED、正反方向、零速、非法输入、旧 FOC 无回复不启动、双路 500/50 Hz 并发、后轮超时/停止和主控串口到 CAN 链路；FOC 回归覆盖本地默认斜坡、保留积分、100 ms 超时、序号回绕、停止竞态及旧电流协议。仍需实板验证方向、电流、负载速度跟随、双电机 CAN 错误计数及掉线保护。
+
+速度通信为 v4 的兼容扩展：后轮 `0x212` 新增 op=4 ARM_SPEED，参数仍为运行限流 mA。主控等待对应操作、序号和 OK，再使用 `0x214`：字节 0–3 为 int32 rpm_x10，4–5 保留且必须为 0（使用 FOC 默认），6–7 为 uint16 序号。速度与电流会话各自拒绝另一种指令，不混用。`0x291..293` 的 21 字节反馈布局不变，模式确认依赖 ARM_SPEED 回复和实际应用的指令 ACK；状态高字节仍是故障码。旧后轮固件不确认 ARM_SPEED，主控会超时停止，不回退为电流控制。飞轮继续原 v4 电流协议，无须本次更新。
+
+## 协议构建与反馈
+
+在 FOC 工程目录用其 Arm GNU 工具链分别构建不同固件：
+
+```powershell
+python tools/build_gcc.py --node 0 --output output/node0
+python tools/build_gcc.py --node 1 --output output/node1
+```
+
+必须把 node 0 固件烧到飞轮 FOC、node 1 固件烧到后轮 FOC。节点号在固件编译期固定；两板仍需独立初始化。
 
 | ID | 内容 |
 | --- | --- |
@@ -74,7 +146,7 @@ Upright trim 填机械直立时的 IMU 倾角。总倾角参考默认相对 IMU 
 
 ## 运行诊断与兼容处理
 
-- 目标每 2 ms 更新序号，即使电流为零；一个硬件 TX 请求在途，超过 4 ms 未完成故障，驱动调度间隔超过 10 ms 也停止。
+- 飞轮目标每 2 ms、后轮目标每 20 ms 更新序号，即使电流为零；每节点至多一个硬件 TX 请求在途，超过 4 ms 未完成故障。驱动仍每 2 ms 检查保护，调度间隔超过 10 ms 也停止。
 - 有效 ACK 必须属于已提交范围并推进；重复心跳不替代回执。检查实际反馈限流是否与本次配置一致。
 - 结合 `iq_cmd_ma`、`iq_ma`、Vq/Vbus、`tx_seq/ack_seq` 和数据年龄判断，逐行电流不严格同步，命令力矩不是测量值。
 - HAL 错误、FIFO 丢失、bus-off 等按驱动保护处理。显式恢复不在关中断区等待 SysTick，仍需 STOP/QUERY/CLEAR 与新鲜反馈确认。
@@ -84,3 +156,8 @@ Upright trim 填机械直立时的 IMU 倾角。总倾角参考默认相对 IMU 
 驱动状态编号为 QUERY=0、IDLE=1、SEND=2、WAIT=3、STREAM=4、STOPPING=5、FAULT=6；应用状态见 [固件开发说明](README.md)。不要混用两套编号。
 
 当前源码和本地主机测试不等于实车验收。旧协议排障、40 A 构建数据和产物路径已移到 [历史联调记录](../docs/research/firmware_integration_20261028_30.md)，不作为当前 50 A / v4 的验证结论。
+
+
+## Rear motor screen (2026-11-10)
+
+Home LEFT -> MENU -> EXPERIMENT -> REAR MOTOR. UP/DOWN selects REAR INIT, REAR STOP or REAR CLEAR; CENTER executes. INIT uses the same admission and asynchronous calibration as `rear init`, then leaves output disabled. On acceptance the selection moves to REAR STOP for cancellation. The page shows link, stop acknowledgement, operation/phase and results including VBUS RANGE. READY means calibration is complete with fresh stopped feedback. LEFT returns to EXPERIMENT without cancelling calibration. Stop balance before starting rear initialization.

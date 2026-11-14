@@ -29,7 +29,7 @@
 #define REPORT_ROWS 7U
 #define FAULT_META_ROWS 5U
 
-typedef enum { JOB_NONE, JOB_CONFIG, JOB_FIELDS, JOB_DIFF, JOB_HELP, JOB_STATUS, JOB_DETAIL, JOB_FAULT, JOB_CHECK, JOB_LOG, JOB_CAPTURE, JOB_STREAM } job_t;
+typedef enum { JOB_NONE, JOB_CONFIG, JOB_FIELDS, JOB_DIFF, JOB_HELP, JOB_STATUS, JOB_DETAIL, JOB_FAULT, JOB_CHECK, JOB_LOG, JOB_CAPTURE, JOB_STREAM, JOB_REAR_TRACE } job_t;
 typedef enum { LOG_INFO, LOG_WARN, LOG_ERROR } level_t;
 typedef enum { EV_BOOT, EV_MODE, EV_FAULT, EV_MOTOR_STOP,
     EV_REQUEST, EV_UART, EV_CAPTURE, EV_INPUT, EV_TX_ABORT } event_kind_t;
@@ -251,6 +251,7 @@ static const char *mode_name(uint32_t mode)
     case APP_CONTROL_BALANCE: return "BALANCE";
     case APP_CONTROL_FAULT: return "FAULT";
     case APP_CONTROL_PREPARING: return "PREPARING";
+    case APP_CONTROL_REAR_TEST: return "REAR_TEST";
     default: return "UNKNOWN";
     }
 }
@@ -501,11 +502,12 @@ static void control_reply(app_debug_operation_t op, uint32_t id, app_control_req
 }
 
 typedef enum {
-    CMD_HELP, CMD_INFO, CMD_STATUS, CMD_DETAIL, CMD_PERF, CMD_PERF_RESET, CMD_CHECK, CMD_INIT, CMD_START, CMD_STOP,
+    CMD_HELP, CMD_REAR_HELP, CMD_INFO, CMD_STATUS, CMD_DETAIL, CMD_PERF, CMD_PERF_RESET, CMD_CHECK, CMD_INIT, CMD_START, CMD_STOP,
     CMD_FAULT_SHOW, CMD_FAULT_CLEAR, CMD_FAULT_FORGET, CMD_LOG_SHOW, CMD_LOG_CLEAR,
     CMD_FOLLOW_ON, CMD_FOLLOW_OFF, CMD_LEVEL_INFO, CMD_LEVEL_WARN, CMD_LEVEL_ERROR,
-    CMD_CAPTURE_CONTROL, CMD_CAPTURE_IMU, CMD_CAPTURE_LONG, CMD_CAPTURE_STOP,
+    CMD_CAPTURE_REAR, CMD_CAPTURE_CONTROL, CMD_CAPTURE_IMU, CMD_CAPTURE_LONG, CMD_CAPTURE_STOP,
     CMD_CAPTURE_STATUS, CMD_CAPTURE_FETCH, CMD_CAPTURE_CLEAR,
+    CMD_REAR_STREAM_50, CMD_REAR_STREAM_100,
     CMD_STREAM_100, CMD_STREAM_250, CMD_STREAM_500,
     CMD_BIN_100, CMD_BIN_250, CMD_BIN_500, CMD_CANCEL,
     CMD_IDENT_1, CMD_IDENT_2, CMD_IDENT_3, CMD_IDENT_4,
@@ -522,12 +524,21 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"help", CMD_HELP}, {"info", CMD_INFO}, {"status", CMD_STATUS}, {"status detail", CMD_DETAIL}, {"check", CMD_CHECK},
     {"perf", CMD_PERF}, {"perf reset", CMD_PERF_RESET},
     {"motor init", CMD_INIT}, {"balance start", CMD_START}, {"balance stop", CMD_STOP},
+    {"rear status", CMD_REAR_HELP}, {"rear init", CMD_REAR_HELP}, {"rear arm", CMD_REAR_HELP},
+    {"rear torque <Nm> [ms=1000]", CMD_REAR_HELP}, {"rear stop", CMD_REAR_HELP},
+    {"rear speed <rpm> [ms; default=continuous]", CMD_REAR_HELP},
+    {"rear speed", CMD_REAR_HELP},
+    {"rear trace roll", CMD_REAR_HELP}, {"rear trace start", CMD_REAR_HELP}, {"rear trace status", CMD_REAR_HELP},
+    {"rear trace fetch", CMD_REAR_HELP}, {"rear clear", CMD_REAR_HELP}, {"rear diag", CMD_REAR_HELP},
     {"fault show", CMD_FAULT_SHOW}, {"fault clear", CMD_FAULT_CLEAR}, {"fault forget", CMD_FAULT_FORGET},
     {"log show", CMD_LOG_SHOW}, {"log clear", CMD_LOG_CLEAR},
     {"log follow on", CMD_FOLLOW_ON}, {"log follow off", CMD_FOLLOW_OFF},
     {"log level info", CMD_LEVEL_INFO}, {"log level warn", CMD_LEVEL_WARN}, {"log level error", CMD_LEVEL_ERROR},
-    {"capture control", CMD_CAPTURE_CONTROL}, {"capture imu", CMD_CAPTURE_IMU}, {"capture long", CMD_CAPTURE_LONG},
+    {"capture rear", CMD_CAPTURE_REAR}, {"capture control", CMD_CAPTURE_CONTROL}, {"capture imu", CMD_CAPTURE_IMU}, {"capture long", CMD_CAPTURE_LONG},
     {"capture stop", CMD_CAPTURE_STOP}, {"capture status", CMD_CAPTURE_STATUS},
+    {"capture rear stream", CMD_REAR_STREAM_100},
+    {"capture rear stream 50", CMD_REAR_STREAM_50}, {"capture rear stream 100", CMD_REAR_STREAM_100},
+    {"capture rear stream 50 csv", CMD_REAR_STREAM_50}, {"capture rear stream 100 csv", CMD_REAR_STREAM_100},
     {"capture stream 100", CMD_STREAM_100}, {"capture stream 250", CMD_STREAM_250},
     {"capture stream 500", CMD_STREAM_500},
     {"capture stream 100 csv", CMD_STREAM_100}, {"capture stream 250 csv", CMD_STREAM_250},
@@ -619,6 +630,239 @@ static bool profile_command(char *input,uint32_t id)
     return true;
 }
 
+static const char *motor_setup_result_name(uint8_t code)
+{
+    static const char *const base[]={"NONE","PENDING","BUSY","OK","REJECTED","FAILED","CANCELLED"};
+    static const char *const init[]={"INIT_BUSY","INIT_CANCELLED","CONTROL_UNHEALTHY",
+        "POWER_LOCK","NOT_STOPPED","FOC_FAULT","ENCODER_READ","SPEED_INVALID",
+        "NOT_STATIONARY","ADC_ZERO","ADC_READ","VBUS_RANGE","ZERO_RESIDUAL","CHECK_START"};
+    if (code < sizeof(base)/sizeof(base[0])) return base[code];
+    if (code >= 16U && code-16U < sizeof(init)/sizeof(init[0])) return init[code-16U];
+    return "UNKNOWN";
+}
+
+/* Only a header and one sample are buffered on the main board. CAN word
+ * transactions are asynchronous; UART backpressure never drops a sample. */
+static struct {
+    unsigned operation, phase, word;
+    uint16_t generation, samples;
+    uint32_t header[11], point[7], crc;
+    bool waiting, extended;
+} rear_trace;
+
+static void rear_trace_error(uint32_t code)
+{
+    static const char *const errors[]={"NONE","UNSUPPORTED","BUSY","STOP_AND_CAPTURE_FIRST",
+        "CAPTURE_CHANGED","BAD_INDEX","START_REJECTED","PROTOCOL","CAN_TIMEOUT"};
+    driver_motor_trace_cancel();
+    reply(output.id,"result=error rear_trace=1 code=%s detail=%lu incomplete=1",
+          code<9U ? errors[code] : "BAD_METADATA",(unsigned long)code);
+    output.kind=JOB_NONE;
+}
+
+static bool rear_trace_word(uint16_t word, uint32_t *value)
+{
+    if (!rear_trace.waiting) {
+        if (!driver_motor_trace_request(word,rear_trace.generation)) { rear_trace_error(2U); return false; }
+        rear_trace.waiting=true;
+    }
+    unsigned state=driver_motor_trace_poll(value);
+    if (state==1U) return false;
+    rear_trace.waiting=false;
+    driver_motor_trace_cancel();
+    if (state!=2U) { rear_trace_error(state==3U ? *value : 8U); return false; }
+    return true;
+}
+
+static void rear_trace_crc(uint32_t value)
+{
+    for (unsigned byte=0;byte<4U;++byte) {
+        rear_trace.crc^=(value>>(8U*byte))&255U;
+        for (unsigned bit=0;bit<8U;++bit)
+            rear_trace.crc=(rear_trace.crc>>1) ^ ((rear_trace.crc&1U) ? 0xedb88320U : 0U);
+    }
+}
+
+static void rear_trace_process(void)
+{
+    uint32_t value;
+    if (rear_trace.phase==0U) {
+        if (!rear_trace_word(0xfffeU,&value)) return;
+        rear_trace.generation=(uint16_t)(value>>16);
+        rear_trace.samples=(uint16_t)(value&1023U);
+        rear_trace.extended=(value&0x8000U)!=0U;
+        if (!(value&0x2000U)) { rear_trace_error(1U); return; }
+        if (rear_trace.operation==0U) {
+            reply(output.id,"result=ok rear_trace=1 state=%lu samples=%u readable=%lu generation=%u rolling=%lu",
+                  (unsigned long)((value>>10)&3U),rear_trace.samples,
+                  (unsigned long)((value>>12)&1U),rear_trace.generation,(unsigned long)((value>>14)&1U));
+            finish_job(); return;
+        }
+        if (rear_trace.operation==2U && (!(value&0x1000U) || rear_trace.samples>512U)) {
+            rear_trace_error(3U); return;
+        }
+        rear_trace.phase=1U;
+    }
+    if (rear_trace.operation==1U || rear_trace.operation==3U) {
+        if (!rear_trace_word(rear_trace.operation==3U ? 0xfffcU : 0xffffU,&value)) return;
+        reply(output.id,"result=ok rear_trace=%s generation=%lu period_ms=4 capacity=512 motor_command=unchanged",
+              rear_trace.operation==3U ? "rolling" : "started",(unsigned long)value);
+        finish_job(); return;
+    }
+    if (rear_trace.phase==1U) {
+        if (!rear_trace_word((uint16_t)rear_trace.word,&value)) return;
+        rear_trace.header[rear_trace.word++]=value; rear_trace_crc(value);
+        if (rear_trace.word<11U) return;
+        const uint32_t *h=rear_trace.header;
+        if (h[0]!=1U || h[1]!=2U || h[2]!=rear_trace.samples || h[3]!=512U || h[4]!=4U ||
+            h[5]!=1U || !h[6] || (h[10]!=1U && h[10]!=UINT32_MAX)) { rear_trace_error(9U); return; }
+        rear_trace.phase=2U;
+    }
+    if (rear_trace.phase==2U) {
+        const uint32_t *h=rear_trace.header;
+        int n=snprintf(output.line,sizeof(output.line),
+            "OK SPEEDTRACE source=rear_can generation=%u supported=1 state=2 samples=%lu capacity=%lu period_ms=%lu readable=1 cpr=%lu zero=%lu edir=%ld limit_ma=%lu fault=%lu schema=%u\r\n",
+            rear_trace.generation,(unsigned long)h[2],(unsigned long)h[3],(unsigned long)h[4],
+            (unsigned long)h[6],(unsigned long)h[7],(long)(int32_t)h[10],(unsigned long)h[8],(unsigned long)h[9],rear_trace.extended ? 2U : 1U);
+        if (send_line(n)) rear_trace.phase=3U;
+        return;
+    }
+    if (rear_trace.phase==3U) {
+        if (driver_uart_puts(rear_trace.extended ?
+            "SPEEDTRACE_CSV index,t_ms,encoder,rpm_x10,target_x10,i_ma,cmd_ma,ref_ma,iq_ma,id_ma,adc_age_ms,filtered_rpm_x10,p_ma\r\n" :
+            "SPEEDTRACE_CSV index,t_ms,encoder,rpm_x10,target_x10,i_ma,cmd_ma,ref_ma,iq_ma,id_ma,adc_age_ms\r\n"))
+            rear_trace.phase=4U;
+        return;
+    }
+    if (rear_trace.phase==4U && output.row<rear_trace.samples) {
+        unsigned part=(rear_trace.word-11U)%6U;
+        if (!rear_trace_word((uint16_t)rear_trace.word,&value)) return;
+        rear_trace.point[part]=value; rear_trace_crc(value); ++rear_trace.word;
+        if (part<5U) return;
+        rear_trace.phase=rear_trace.extended ? 7U : 5U;
+    }
+    if (rear_trace.phase==7U) {
+        if (!rear_trace_word((uint16_t)(0x8000U+output.row),&value)) return;
+        rear_trace.point[6]=value; rear_trace_crc(value);
+        rear_trace.phase=5U;
+    }
+    if (rear_trace.phase==5U) {
+        const uint32_t *p=rear_trace.point;
+        int n=snprintf(output.line,sizeof(output.line),"SPEEDTRACE_ROW %lu,%lu,%u,%ld,%d,%ld,%ld,%ld,%ld,%ld,%u",
+            (unsigned long)output.row,(unsigned long)p[0],(unsigned)(p[2]&65535U),(long)(int32_t)p[1],
+            (int)(int16_t)(p[5]>>16),(long)(int16_t)p[3]*10L,(long)(int16_t)(p[3]>>16)*10L,
+            (long)(int16_t)p[5]*10L,(long)(int16_t)p[4]*10L,(long)(int16_t)(p[4]>>16)*10L,
+            (unsigned)(p[2]>>16));
+        if (n<0 || (size_t)n>=sizeof(output.line)) { rear_trace_error(9U); return; }
+        n+=snprintf(output.line+n,sizeof(output.line)-(size_t)n,
+            rear_trace.extended ? ",%d,%ld\r\n" : "\r\n",
+            (int)(int16_t)p[6],(long)(int16_t)(p[6]>>16)*10L);
+        if (send_line(n)) { ++output.row; rear_trace.phase=4U; }
+        return;
+    }
+    if (rear_trace.phase==4U && output.row==rear_trace.samples) {
+        if (!rear_trace_word(0xfffeU,&value)) return;
+        if ((uint16_t)(value>>16)!=rear_trace.generation || !(value&0x1000U) ||
+            (value&1023U)!=rear_trace.samples) { rear_trace_error(4U); return; }
+        rear_trace.phase=6U;
+    }
+    if (rear_trace.phase==6U) {
+        int n=snprintf(output.line,sizeof(output.line),"OK SPEEDTRACE END samples=%u crc32=%08lx\r\n",
+                       rear_trace.samples,(unsigned long)(rear_trace.crc^UINT32_MAX));
+        if (send_line(n)) finish_job();
+    }
+}
+
+static bool rear_command(char *input, uint32_t id)
+{
+    if (strncmp(input, "rear ", 5)) return false;
+    const char *verb = input + 5;
+    /* STOP must execute even when the reply queue is full. */
+    unsigned reply_slots = !strcmp(verb, "diag") ? 2U : 1U;
+    if (strcmp(verb, "stop") && console.head-console.tail + reply_slots >= REPLY_COUNT) {
+        ++console.lost; ++console.rejected; return true;
+    }
+    const char *error = NULL;
+    if (!strncmp(verb,"trace ",6)) {
+        const char *action=verb+6;
+        unsigned op=!strcmp(action,"status") ? 0U : !strcmp(action,"start") ? 1U : !strcmp(action,"fetch") ? 2U : !strcmp(action,"roll") ? 3U : 4U;
+        if (op==4U) reply(id,"result=error code=SYNTAX hint=rear_trace_start_roll_status_fetch");
+        else if (op==2U && !driver_motor_stopped_for(DRIVER_MOTOR_REAR_WHEEL))
+            reply(id,"result=error code=REAR_STOP_FIRST");
+        else if (begin_job(JOB_REAR_TRACE,id)) {
+            memset(&rear_trace,0,sizeof(rear_trace)); rear_trace.operation=op; rear_trace.crc=UINT32_MAX;
+            output.row=0U; driver_motor_trace_cancel();
+        }
+        return true;
+    }
+    if (!strcmp(verb, "status")) {
+        uint32_t mask = __get_PRIMASK(); __disable_irq();
+        driver_motor_feedback_t f = driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL];
+        driver_motor_protocol_feedback_t p = driver_motor_protocol_feedback[DRIVER_MOTOR_REAR_WHEEL];
+        bool prepared = driver_motor_prepared_for(DRIVER_MOTOR_REAR_WHEEL);
+        bool stopped = driver_motor_stopped_for(DRIVER_MOTOR_REAR_WHEEL);
+        uint32_t now = HAL_GetTick();
+        __set_PRIMASK(mask);
+        reply(id, "result=ok rear=1 prepared=%u stopped=%u enabled=%u fault=%u age_ms=%lu rpm=%.6g iq_ma=%ld limit_ma=%u op=%u result_code=%u phase=%u cause=%s",
+            prepared, stopped, f.enabled, f.fault,
+            (unsigned long)(f.valid ? now-f.timestamp_ms : UINT32_MAX),
+            (double)(f.valid && now-f.timestamp_ms <= MOTOR_REAR_FEEDBACK_TIMEOUT_MS ? f.speed_rpm : NAN),
+            (long)p.iq_ma, p.ilimit_ma, p.setup_operation, p.setup_result, p.init_phase,
+            motor_setup_result_name(p.setup_result));
+        return true;
+    } else if (!strcmp(verb, "diag")) {
+        driver_motor_diag_t d; driver_motor_get_diag_for(DRIVER_MOTOR_REAR_WHEEL, &d);
+        driver_motor_protocol_feedback_t p;
+        uint32_t mask=__get_PRIMASK(); __disable_irq();
+        p=driver_motor_protocol_feedback[DRIVER_MOTOR_REAR_WHEEL];
+        __set_PRIMASK(mask);
+        reply(id, "result=ok rear=1 state=%lu tx=%lu rx=%lu bad=%lu can_errors=%lu ack_age_ms=%lu iq_cmd_ma=%ld stop_valid=%lu stop=%s peer_status=0x%04X",
+            (unsigned long)d.setup_state, (unsigned long)d.tx_control, (unsigned long)d.rx_valid,
+            (unsigned long)d.rx_bad, (unsigned long)d.can_errors, (unsigned long)d.ack_age_ms,
+            (long)d.last_control_iq_ma, (unsigned long)d.first_stop.valid,
+            stop_reason_name(d.first_stop.reason), d.first_stop.peer.status);
+        reply(id, "result=ok rear=1 current_status=0x%04X foc_fault=%u vbus_mv=%u op=%u result_code=%u cause=%s first_op=%u first_result=%u first_cause=%s",
+            p.status, p.status>>8, p.vbus_mv, p.setup_operation, p.setup_result,
+            motor_setup_result_name(p.setup_result), d.first_stop.peer.setup_operation,
+            d.first_stop.peer.setup_result, motor_setup_result_name(d.first_stop.peer.setup_result));
+        reply(id, "result=ok rear=1 control_mode=%s rpm_cmd_x10=%ld first_mode=%s first_rpm_cmd_x10=%ld",
+            d.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.last_control_rpm_x10,
+            d.first_stop.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.first_stop.speed_cmd_rpm_x10);
+        return true;
+    } else if (!strcmp(verb, "speed")) {
+        app_control_rear_status_t s = app_control_rear_status();
+        reply(id, "result=ok rear=1 controller=FOC speed_active=%u ready=%u serial=%u host_inhibited=%u target_rpm=%.6g period_ms=%u tuning=foc_default continuous=%u set_rpm=%.6g",
+            s.speed_active, s.ready, s.serial, s.host_inhibited, (double)s.target_rpm,
+            MOTOR_REAR_CONTROL_MS,s.continuous,(double)s.setpoint_rpm);
+        return true;
+    } else if (!strcmp(verb, "init")) error = app_control_rear_prepare();
+    else if (!strcmp(verb, "arm")) error = app_control_rear_arm();
+    else if (!strcmp(verb, "stop")) app_control_rear_stop();
+    else if (!strcmp(verb, "clear")) error = app_control_rear_clear();
+    else if (!strncmp(verb, "torque ", 7) || !strncmp(verb, "speed ", 6)) {
+        bool speed = !strncmp(verb, "speed ", 6);
+        const char *value_start = verb + (speed ? 6 : 7);
+        char *end;
+        errno = 0;
+        float torque = strtof(value_start, &end);
+        unsigned long duration = speed ? 0U : 1000U;
+        if (errno || end == value_start || !isfinite(torque)) error = "REAR_RANGE";
+        else if (*end) {
+            if (*end != ' ' || end[1] < '0' || end[1] > '9') error = "SYNTAX";
+            else {
+                const char *value = end+1;
+                errno = 0; duration = strtoul(value, &end, 10);
+                if (errno || *end || duration == 0U || duration > MOTOR_REAR_TEST_MAX_MS) error = "REAR_RANGE";
+            }
+        }
+        if (!error) error = speed ? app_control_rear_speed(torque, (uint32_t)duration) :
+                                   app_control_rear_torque(torque, (uint32_t)duration);
+    } else error = "UNKNOWN_REAR_COMMAND";
+    if (error) reply(id, "result=error rear=1 code=%s", error);
+    else reply(id, "result=ok rear=1 accepted=1");
+    return true;
+}
+
 static void dispatch(char *input)
 {
     /* Normalize whitespace in place, preserving token boundaries. */
@@ -642,7 +886,7 @@ static void dispatch(char *input)
         }
         if (*input++ != ' ') { reply(id, "result=error code=BAD_COMMAND"); return; }
     }
-    if(param_command(input,id) || profile_command(input,id)) return;
+    if(rear_command(input,id) || param_command(input,id) || profile_command(input,id)) return;
     const size_t n = sizeof(commands) / sizeof(commands[0]);
     size_t index;
     for (index = 0U; index < n; ++index) if (strcmp(input, commands[index].name) == 0) break;
@@ -659,6 +903,7 @@ static void dispatch(char *input)
         return;
     }
     switch (cmd) {
+    case CMD_REAR_HELP: reply(id, "result=error code=SYNTAX"); break;
     case CMD_SLOW_OFF: case CMD_SLOW_SHADOW: case CMD_SLOW_ON: {
         const char *e=app_config_quick("slow.mode",cmd==CMD_SLOW_OFF ? "off" : cmd==CMD_SLOW_SHADOW ? "shadow" : "on");
         if(e) { reply(id,"result=error code=%s",e); break; }
@@ -753,6 +998,7 @@ static void dispatch(char *input)
                  output.stage < APP_CAPTURE_HEADER_ROWS+2U) reason="STREAM_NOT_READY";
         else if (app_control_mode != APP_CONTROL_BALANCE || !app_control_balance_requested()) reason="NOT_BALANCING";
         else if (app_fault_flags) reason="APP_FAULT";
+        else if (app_control_rear_status().speed_active) reason="REAR_ACTIVE";
         else if ((reason=app_capture_identification_blocker()) != NULL) { /* Report the capture guard. */ }
         else if (!driver_imu_data.valid || now-driver_imu_data.timestamp_ms > IMU_TIMEOUT_MS) reason="IMU_NOT_FRESH";
         else if (!driver_motor_feedback[0].valid || now-driver_motor_feedback[0].timestamp_ms > MOTOR_TIMEOUT_MS) reason="MOTOR_NOT_FRESH";
@@ -804,7 +1050,7 @@ static void dispatch(char *input)
         reply(id,"result=help usage=param_set_<field>_<value> reset=param_defaults_confirm slots=1..5 param_apply=save_current profile_load=save_current slow=off,shadow,on momentum=UNSUPPORTED");
         (void)begin_job(JOB_HELP,id); break;
     case CMD_INFO:
-        reply(id, "result=ok protocol=3 can_protocol=4 app=balance uart=%u period_ms=%u build=\"%s %s\"",
+        reply(id, "result=ok protocol=3 can_protocol=4 rear_trace_protocol=1 rear_trace_roll=1 rear_trace_fields=2 rear_stream=1 rear_continuous=1 rear_ui=1 app=balance uart=%u period_ms=%u build=\"%s %s\"",
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
@@ -872,20 +1118,29 @@ static void dispatch(char *input)
     case CMD_FOLLOW_OFF: history.following = false; reply(id, "result=ok follow=off"); break;
     case CMD_LEVEL_INFO: case CMD_LEVEL_WARN: case CMD_LEVEL_ERROR:
         history.level = (level_t)(cmd - CMD_LEVEL_INFO); reply(id, "result=ok"); break;
+    case CMD_CAPTURE_REAR: {
+        bool ok = output.kind != JOB_CAPTURE && output.kind != JOB_STREAM && app_capture_rear_start();
+        reply(id, ok ? "result=ok capture=rear sample_ms=10 source=can_cache" : "result=error code=CAPTURE_BUSY");
+        break;
+    }
     case CMD_CAPTURE_CONTROL: case CMD_CAPTURE_IMU: case CMD_CAPTURE_LONG: {
         bool ok = output.kind != JOB_CAPTURE && output.kind != JOB_STREAM && app_capture_start(cmd == CMD_CAPTURE_IMU,
                                 cmd == CMD_CAPTURE_LONG ? APP_DEBUG_LONG_DIVIDER : 1U);
         reply(id, ok ? "result=ok capture=running" : "result=error code=CAPTURE_BUSY"); break;
     }
     case CMD_STREAM_100: case CMD_STREAM_250: case CMD_STREAM_500:
+    case CMD_REAR_STREAM_50: case CMD_REAR_STREAM_100:
     case CMD_BIN_100: case CMD_BIN_250: case CMD_BIN_500: {
+        bool rear = cmd == CMD_REAR_STREAM_50 || cmd == CMD_REAR_STREAM_100;
         bool bin = cmd >= CMD_BIN_100 && cmd <= CMD_BIN_500;
-        unsigned rate_index = bin ? (unsigned)(cmd - CMD_BIN_100) : (unsigned)(cmd - CMD_STREAM_100);
+        unsigned rate_index = rear ? 0U : bin ? (unsigned)(cmd - CMD_BIN_100) : (unsigned)(cmd - CMD_STREAM_100);
         const uint32_t dividers[] = {APP_DEBUG_STREAM_100_DIVIDER,
             APP_DEBUG_STREAM_250_DIVIDER, APP_DEBUG_STREAM_500_DIVIDER};
         if (output.kind != JOB_NONE) {
             reply(id, "result=error code=OUTPUT_BUSY hint=output_cancel");
-        } else if (!app_capture_stream_start(dividers[rate_index])) {
+        } else if (!(rear ? app_capture_rear_stream_start(APP_DEBUG_STREAM_100_DIVIDER *
+                            (cmd == CMD_REAR_STREAM_50 ? 2U : 1U)) :
+                            app_capture_stream_start(dividers[rate_index]))) {
             reply(id, "result=error code=CAPTURE_BUSY");
         } else {
             if (bin) {
@@ -921,6 +1176,7 @@ static void dispatch(char *input)
         else { app_capture_clear(); reply(id, "result=ok"); }
         break;
     case CMD_CANCEL:
+        if (output.kind==JOB_REAR_TRACE) driver_motor_trace_cancel();
         if (binary.active) {
             if (!binary.finishing && (!binary.ending || binary.end[4] == 0U)) {
                 app_capture_stop();
@@ -1151,6 +1407,7 @@ void app_debug_process(void)
     case JOB_DETAIL:
         if (send_line(format_report(&output.report, output.stage)) && ++output.stage == REPORT_ROWS) finish_job();
         break;
+    case JOB_REAR_TRACE: rear_trace_process(); break;
     case JOB_FAULT: export_fault(); break;
     case JOB_CHECK: export_check(); break;
     case JOB_CAPTURE: {
@@ -1160,9 +1417,10 @@ void app_debug_process(void)
         break;
     }
     case JOB_STREAM: {
-        if (output.stage < APP_CAPTURE_HEADER_ROWS) {
+        unsigned header_rows = app_capture_stream_header_rows();
+        if (output.stage < header_rows) {
             if (send_line(app_capture_format_row(output.stage, output.line, sizeof(output.line)))) ++output.stage;
-        } else if (output.stage == APP_CAPTURE_HEADER_ROWS) {
+        } else if (output.stage == header_rows) {
             int length = app_capture_stream_peek(output.line, sizeof(output.line));
             if (length > 0) {
                 if (send_line(length)) app_capture_stream_advance();
@@ -1170,7 +1428,7 @@ void app_debug_process(void)
                 ++output.stage;
             }
         } else if (send_line(app_capture_format_row(output.stage - 1U, output.line, sizeof(output.line)))) {
-            if (++output.stage == APP_CAPTURE_HEADER_ROWS+3U) {
+            if (++output.stage == header_rows+3U) {
                 app_capture_stream_finish();
                 finish_job();
             }

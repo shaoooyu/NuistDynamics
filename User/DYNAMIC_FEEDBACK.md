@@ -1,3 +1,5 @@
+> 2026-11-05 配置 v5 重构已实施。当前操作、存档、schema 5 和测试入口见 [重构操作说明](../docs/CONTROL_REFACTOR_OPERATIONS_20261105.md)。下文保留历史接口/实验说明，与新版冲突时以上述说明为准。
+
 # 固定 K100 动态角速度反馈：2026-11-04
 
 已直接加入当前工程，正常 Debug 固件位于 `build/Debug/NuistDynamics.hex`。动态功能默认 **off**，LP8 默认也为 off；烧录不会自动启动电机。shadow、on 基线和 on p17 已完成实车记录，[分析结果](../experiments/2026-11-4_dynamic/analysis/report_20261104.md)已保存。当前下一步为 [profile 21 同次 6/18 mN·m 幅值对照](AMPLITUDE_BLOCK_IDENTIFICATION.md)。

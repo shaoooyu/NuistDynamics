@@ -17,6 +17,8 @@ typedef struct {
 
 bool app_capture_init(void); /* before TIM7 starts; enables the DWT counter */
 bool app_capture_start(bool imu_only, uint32_t divider);
+bool app_capture_rear_start(void); /* Finite 100 Hz CAN snapshots, no motor command. */
+bool app_capture_rear_stream_start(uint32_t divider); /* CSV CAN snapshots, no motor command. */
 bool app_capture_stream_start(uint32_t divider);
 bool app_capture_identification_start(void); /* schema 5/6/7, 500 Hz only */
 bool app_capture_identification(void);
@@ -44,8 +46,9 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity);
 
 /* Main-loop stream consumer: peek is repeatable; advance only after UART accepts
  * the row. Producer drops NEW samples on full, never overwrites queued rows.
- * format_row(0..HEADER_ROWS-1) supplies headers; HEADER_ROWS and +1 the footer.
+ * format_row(0..header_rows-1) supplies headers; header_rows and +1 the footer.
  * finish is called after the final footer is submitted. */
+unsigned app_capture_stream_header_rows(void);
 int app_capture_stream_peek(char *line, size_t capacity);
 void app_capture_stream_advance(void);
 void app_capture_stream_finish(void);

@@ -5,7 +5,7 @@
 
 /* Owns TIM2_CH1 PWM. */
 #define DRIVER_SERVO_MIN_PULSE_US       500U
-#define DRIVER_SERVO_CENTER_PULSE_US   1500U
+#define DRIVER_SERVO_CENTER_PULSE_US   1450U
 #define DRIVER_SERVO_MAX_PULSE_US     2500U
 
 bool driver_servo_init(void);

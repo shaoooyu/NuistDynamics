@@ -1,3 +1,5 @@
+> 2026-11-05 配置 v5 重构已实施。当前操作、存档、schema 5 和测试入口见 [重构操作说明](../docs/CONTROL_REFACTOR_OPERATIONS_20261105.md)。下文保留历史接口/实验说明，与新版冲突时以上述说明为准。
+
 # 串口控制台、故障记录与采集协议
 
 适用于正常应用 `APP_FOC_CURRENT_TEST=0`。默认 `APP_DEBUG_UART=1` 使用 USART1（921600、8N1）；设为 `3` 并重新构建可使用 USART3（921600、8N1），以 CubeMX 配置为准。独立标定使用另一套 [单字节命令](FOC_CURRENT_TEST.md)。电脑工具安装、保存路径和绘图命令统一见 [tools/README.md](../tools/README.md)。
@@ -26,6 +28,12 @@ motor init
 | `perf` / `perf reset` | 读取 / 重置持续计时窗口；reset 不清 UART、日志、故障或采集 |
 | `check` | 受理/就绪结论及失败项，角度/速度失败时列实际值和门限 |
 | `motor init` | 显式初始化，完成停在 STOP |
+| `rear status` / `rear diag` | 查看后轮状态和节点通信诊断 |
+| `rear init` / `rear arm` | 后轮单独校准 / 完成 ARM 并输出零电流 |
+| `rear torque <Nm> [ms]` | 后轮短时力矩脉冲；默认 1000 ms，最多 600000 ms，幅值限于 1.6 N·m（50 A，与飞轮相同） |
+| `rear speed <rpm> [ms]` | FOC 本地速度环，主控 50 Hz 刷新目标；绝对值小于 2000 电机轴 rpm；省略时长持续运行，显式时长 1..600000 ms；自动 ARM_SPEED，可独立运行或在平衡时运行 |
+| `rear speed` | 读取 controller=FOC、目标 rpm、ready、continuous、set_rpm、发送周期和 tuning=foc_default |
+| `rear stop` / `rear clear` | 仅停止后轮 / 清除后轮故障 |
 | `balance start` / `balance stop` | 请求启动 / 撤销启动、取消初始化或停止平衡 |
 | `fault show` | 首次故障现场及当时参数 |
 | `fault clear` | 清运行故障；先撤销启动请求，不自动重启 |
@@ -42,6 +50,12 @@ motor init
 | `capture fetch` | 重复导出冻结的有限采集，RAM 数据保留 |
 | `capture clear` | 清除/取消采集；不停止电机，导出中需先取消输出 |
 | `output cancel` | 取消输出；保留有限采集和首次故障，连续流则丢弃待发样本、无正常结束标记 |
+
+后轮先架空，`rear init` 后等待 `rear status` 确认 prepared=1、stopped=1、fault=0。直接 `rear speed 20`，无需 `rear arm`，自动 ARM_SPEED 并持续运行，直到 `rear stop`、屏幕主页下键或其他既有停机条件。主控持续刷新后轮 CAN 目标，无需反复发送串口命令。`rear speed 20 10000` 则运行 10 秒，到期关闭输出；重复命令更新目标，显式时长重新计时，省略时长切换为持续模式，保留后轮速度环积分。`rear speed 0` 主动控制零速，不等于停止输出。显式时长 0 被拒绝。速度环参数由后轮固件决定，当前配套 load23；以其 `SPEEDCFG` 为准。电流和速度模式之间先 STOP 再启动，不能在 `rear arm`/`rear torque` 运行中直接切为速度模式。
+
+力矩调试仍使用 `rear arm`，确认 enabled=1 后在当前配置的 600 秒 ARM 窗口内发送 `rear torque 0.02 500`。INIT 会转动校准；运行限流 50 A 不代表 INIT 校准电流。力矩脉冲仅在独立测试模式受理，速度命令可在 BALANCE 下受理；`rear stop` 保留飞轮平衡，`balance stop` 停止两路。参数、指令优先级和通信超时见 [FOC 接入说明](FOC_INTEGRATION.md)。
+
+`rear init` 的 accepted=1 仅表示主控受理。`rear status` 的 result_code=4 表示旧 FOC 拒绝请求；新固件增加 cause：ENCODER_READ / SPEED_INVALID / NOT_STATIONARY / ADC_ZERO / ADC_READ / VBUS_RANGE / ZERO_RESIDUAL / CHECK_START 等。`rear diag` 第二行区分当前 FOC 故障与首次停止现场，避免把拒绝后主控发送的急停误认为最初原因。出现故障后先记录两条查询，再 `rear clear`，等待 stopped=1、fault=0 后重新 INIT。限流仍为 500 mA 表示尚未应用成功后的运行配置，不能据此认定初始化拒绝是运行限流太小。
 
 正常应用不再解释旧 `i/c/l/d/s/x` 单字节命令。参数编辑与存档通过屏幕进行，控制台没有调参命令。
 
@@ -128,3 +142,78 @@ flags 的 bit0～7 分别为 IMU 有效、电机有效、IMU 新鲜、电机新�
 用相同固件分别测 STOP、稳定平衡、平衡+采集、串口负载；每组先 reset，结束后 perf，结合 UART/CAN 增量错误、数据年龄、故障和实际状态判断。连续流期间先 reset，正常收尾后再查询。不要用重复电机操作制造串口负载，也不要混入断点、单步或 Flash 擦写来评价正常时序。
 
 `app_debug` 统一解析/输出，`app_capture` 管理采样缓冲、CSV/二进制编码、CRC 和计时，`driver_uart` 负责 DMA。文本格式化、二进制编码和 CRC 都在主循环；发送接受后才前进，失败重试同一行/帧。回复优先，持续输入可能延迟批量报告和日志。正常运行禁止用断点暂停控制器。
+
+
+## 后轮完整诊断（2026-11-12）
+
+新增 `rear trace start`、`rear trace status`、`rear trace fetch`。通过主控 CAN 操作后轮 4 ms / 512 点本地记录器，停车后主控串口导出。两端均需对应固件；具体步骤、字段、错误及校验见 [后轮 CAN 采集说明](../docs/REAR_CAN_TRACE_20261112.md)。旧 `capture rear` 保持为 CAN 缓存的简略记录。
+
+
+后轮后期卡顿改用 `rear trace roll`：持续保留最后512点，STOP/故障后冻结。见 [load18与滚动采集](../docs/REAR_LOAD18_ROLL_20261112.md)。
+
+## 后轮连续 CSV（2026-11-13）
+
+主控新增 `capture rear stream`（默认 100 Hz）、`capture rear stream 100 [csv]`、
+`capture rear stream 50 [csv]`。只需更新主控，读取现有 CAN 缓存，不增加 CAN 请求、
+不启动电机、不修改速度目标或续期运行命令。`info` 中 `rear_stream=1` 表示支持。
+
+主控串口保持 921600 8N1，打开终端的原始文本保存后发送：
+
+```text
+capture rear stream
+```
+
+随后使用原来的电机控制方式运行；采集可以在运行前或运行中开始。
+`capture status` 查询 streaming、samples、queued、dropped。
+需要停止电机时用原来的停机操作或 `rear stop`；需要结束记录时发送 `capture stop`，
+继续保存直到 `# stream_end ...`、`# end`、启动请求对应的 `result=end`。
+`capture stop` 只结束采集，不停止电机；电机停机/故障后仍继续记录，便于保留现场。
+`output cancel` 立即取消输出并丢弃积压数据，没有正常结束标记。
+
+头标识为 `# rear_stream_v1`，数据列为：
+
+```text
+tick,ms,target_rpm,rpm,iq_ma,vq_mv,vbus_mv,limit_ma,feedback_age_ms,flags,foc_status,tx_seq,ack_seq
+```
+
+- tick 是主控控制周期序号，ms 是主控时间；100 Hz 相邻 tick 差 5，50 Hz 差 10。
+- target_rpm 是最后下发速度，rpm 是反馈速度，均使用原始 FOC 轴方向。
+- iq_ma 是反馈 Iq；vq_mv 是限幅后 q 轴电压指令；vbus_mv 是母线电压。
+- limit_ma 是配置电流上限，不是限流触发标记。
+- feedback_age_ms 是 CAN 缓存年龄，无效为 UINT32_MAX；flags 的电机位为
+  bit1 有效、bit3 新鲜、bit4 使能、bit5 故障，其余位沿用平衡采样定义。
+- foc_status 是原始 FOC 状态字；tx_seq/ack_seq 是下发/应用的控制指令序号，
+  不是 CAN 反馈帧序号。速度有效查看 foc_status.bit6。
+
+CAN 正常反馈约 50 Hz，100 Hz 记录可能重复同一反馈；各 CAN 反馈报文也不保证同时更新。
+本格式没有后轮内部 PI 积分项、Iq 指令/参考值、Id 或原始编码器角度。
+复用 512 条环形缓冲和 UART DMA，缓冲满丢新样本并累计 dropped，不阻塞控制；
+stream_end 的 samples 表示提交发送数，不保证电脑无丢失。CSV 无逐行 CRC。
+同一时间只能运行一种 capture，不能同时独立记录动量轮流。
+
+原 `capture rear` 有限采集保持可用。后轮连续输出本次只支持 CSV；
+现有 `record_debug.py` 和平衡数据分析器不识别后轮格式，使用串口终端保存原始文本。
+
+
+## Rear load22 trace extension (2026-11-13)
+
+`rear trace fetch` detects the optional rear diagnostics. Schema 2 appends
+`filtered_rpm_x10,p_ma` to the original 11 columns: filtered speed in 0.1 rpm,
+and the proportional term before current/slew limiting in mA. Schema 1 keeps
+the legacy fields. `capture rear stream` is unchanged. Main `info` reports
+`rear_trace_fields=2`. See [load22 notes](../docs/REAR_LOAD22_20261113.md).
+
+## 后轮主页启停与转速设置（2026-11-13）
+
+- 主页面上键：按保存的目标转速启动后轮，持续运行；已运行时应用该目标并切为持续模式。
+- 主页面下键：停止后轮；独立运行回到 STOP，平衡运行时保留飞轮平衡。
+- 中键的原有平衡启停逻辑保留。上/下键会取消尚未执行的中键长按启动候选。
+- 设置路径：主页左键 → EXPERIMENT → REAR MOTOR → RPM。
+- RPM 选中后按中键进入编辑，上/下调整，左/右切换 0.1 / 1 / 10 rpm 步长，中键确认生效，再左键返回。
+- 默认目标 20 rpm，允许负转速；与串口成功受理的速度目标共享。停止后保留，重启恢复默认，不写 Flash。
+- 运行中确认转速立即更新本地速度目标；若当前是定时运行，编辑不续期。仅编辑未确认不影响电机。
+- 主页 SET RPM 显示运行目标，停止时显示保存目标；REAR 状态显示 READY / START / RUN / STOP / FAULT / NO LINK 等。
+- 未校准时上键显示 RUN REAR INIT，不会自动执行校准。
+- 主控 info 增加 rear_continuous=1 rear_ui=1；rear speed 查询 continuous=1 表示本地持续运行，set_rpm 是保存目标。
+
+仅更新主控，后轮继续使用 load23。构建文件：build/rear_ui_continuous_20261113/NuistDynamics.hex。

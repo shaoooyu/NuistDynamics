@@ -51,6 +51,8 @@ typedef struct {
     driver_motor_stop_reason_t reason;
     uint32_t ack_age_ms;
     int32_t iq_cmd_ma;
+    int32_t speed_cmd_rpm_x10;
+    bool speed_mode;
     uint16_t tx_sequence;
     uint16_t request_sequence;
     uint8_t request_operation, goal;
@@ -73,6 +75,8 @@ typedef struct {
     uint32_t setup_state;
     uint32_t ack_age_ms; /* Filled by get_diag: valid advancing ACK age, UINT32_MAX if unavailable. */
     int32_t last_control_iq_ma; /* Last successfully submitted CAN target, raw FOC axis. */
+    int32_t last_control_rpm_x10; /* Speed frame only; raw FOC axis. */
+    bool speed_mode;
     uint16_t last_control_sequence; /* Meaningful only when tx_control != 0. */
     uint16_t request_sequence;
     uint8_t request_operation;
@@ -87,9 +91,16 @@ extern volatile driver_motor_diag_t driver_motor_diag;
 void driver_motor_get_diag(driver_motor_diag_t *diag);
 
 /* Owns FDCAN1 in normal app mode: classic CAN, 1 Mbps, extended data frames.
- * Only the reaction-wheel FOC is implemented; rear-wheel calls are stubs.
- * Current firmware uses fixed IDs; config does not provide node addressing. */
+ * Node 0 uses 0x202/203/281..283; node 1 adds 0x10 to these IDs.
+ * A zero rear config disables that node. */
 bool driver_motor_init(const driver_motor_config_t config[DRIVER_MOTOR_COUNT]);
+bool driver_motor_prepare_for(driver_motor_id_t id);
+bool driver_motor_prepared_for(driver_motor_id_t id);
+bool driver_motor_stopped_for(driver_motor_id_t id);
+bool driver_motor_busy_for(driver_motor_id_t id);
+bool driver_motor_present_for(driver_motor_id_t id);
+bool driver_motor_clear_fault_for(driver_motor_id_t id);
+void driver_motor_get_diag_for(driver_motor_id_t id, driver_motor_diag_t *diag);
 /* Explicit preparation may move the wheel (FOC's independent 8 A INIT).
  * It ends stopped and never queues a balance start. */
 bool driver_motor_prepare(void);
@@ -99,13 +110,21 @@ bool driver_motor_busy(void);
 /* RX publishes an atomic mailbox; driver_motor_tick consumes it and publishes
  * public feedback. Call state-changing APIs from TIM7 or with IRQs excluded. */
 bool driver_motor_enable(driver_motor_id_t id, bool enable);
-/* Reaction-wheel torque maps to Iq via the initial bench calibration in config.h.
- * Rear-wheel speed control is a stub; speeds use motor-shaft rpm. */
+/* Both motors accept shaft torque in a current session. Rejects an active
+ * speed session; STOP before selecting the other mode. */
 bool driver_motor_set_torque(driver_motor_id_t id, float torque_nm);
+/* Rear only: starts ARM_SPEED from prepared/stopped, or updates that session.
+ * Sends motor-shaft rpm to the FOC's default local speed PI at 50 Hz.
+ * Zero is active zero-speed control, not STOP. Rejects active torque mode. */
 bool driver_motor_set_speed(driver_motor_id_t id, float speed_rpm);
 
 /* Called from the fixed 2 ms scheduler. It never waits for a CAN frame. */
 void driver_motor_tick(void);
+/* Foreground diagnostic transaction, rear only. word: fffe=status, ffff=start,
+ * 0..10=header, 11+=six words per point. No motor/lease changes. */
+bool driver_motor_trace_request(uint16_t word, uint16_t generation);
+unsigned driver_motor_trace_poll(uint32_t *value); /* 0 idle, 1 pending, 2 OK, 3 error */
+void driver_motor_trace_cancel(void);
 
 /* Called only by the global HAL FDCAN callbacks. */
 void driver_motor_rx(uint32_t flags);

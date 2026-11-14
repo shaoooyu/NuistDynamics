@@ -41,7 +41,7 @@
 
 typedef enum {
     PAGE_HOME, PAGE_MENU, PAGE_PARAMS, PAGE_LOOP,
-    PAGE_DIAG, PAGE_SLOTS, PAGE_CALIBRATION, PAGE_PROFILES, PAGE_EXPERIMENT, PAGE_MARGIN
+    PAGE_DIAG, PAGE_SLOTS, PAGE_CALIBRATION, PAGE_PROFILES, PAGE_EXPERIMENT, PAGE_MARGIN, PAGE_REAR
 } ui_page_t;
 
 typedef tft_ui_band_t ui_row_t;
@@ -54,6 +54,9 @@ typedef struct {
     driver_imu_data_t imu;
     driver_motor_feedback_t motor[DRIVER_MOTOR_COUNT];
     uint16_t vbus_mv;
+    driver_motor_protocol_feedback_t rear;
+    bool rear_prepared, rear_stopped, rear_busy;
+    app_control_rear_status_t rear_control;
     driver_comm_command_t command;
     bool motor_stop_valid;
     driver_motor_stop_reason_t motor_stop_reason;
@@ -143,6 +146,11 @@ static void capture_snapshot(void)
     for (unsigned int i = 0; i < DRIVER_MOTOR_COUNT; ++i) {
         snapshot.motor[i] = driver_motor_feedback[i];
     }
+    snapshot.rear = driver_motor_protocol_feedback[DRIVER_MOTOR_REAR_WHEEL];
+    snapshot.rear_prepared = driver_motor_prepared_for(DRIVER_MOTOR_REAR_WHEEL);
+    snapshot.rear_stopped = driver_motor_stopped_for(DRIVER_MOTOR_REAR_WHEEL);
+    snapshot.rear_busy = driver_motor_busy_for(DRIVER_MOTOR_REAR_WHEEL);
+    snapshot.rear_control = app_control_rear_status();
     snapshot.command = driver_comm_command;
     snapshot.vbus_mv = driver_motor_protocol_feedback[DRIVER_MOTOR_REACTION_WHEEL].vbus_mv;
     /* Copy only the frozen fields used on screen, not the full CAN report. */
@@ -171,6 +179,7 @@ static const char *mode_name(void)
     case APP_CONTROL_BALANCE: return "BALANCE";
     case APP_CONTROL_FAULT: return "FAULT";
     case APP_CONTROL_PREPARING: return "FOC INIT";
+    case APP_CONTROL_REAR_TEST: return "REAR";
     default: return "UNKNOWN";
     }
 }
@@ -302,6 +311,7 @@ static const char *page_title(void)
     case PAGE_MENU: return "MENU";
     case PAGE_PARAMS: return "CONTROL";
     case PAGE_EXPERIMENT: return "EXPERIMENT";
+    case PAGE_REAR: return "REAR MOTOR";
     case PAGE_MARGIN: return "MARGINS";
     case PAGE_LOOP: return control_title();
     case PAGE_DIAG: return "DIAGNOSTICS";
@@ -345,15 +355,23 @@ static void header(void)
 static void footer(const char *left, const char *right)
 {
     row(18U, UI_MUTED, "");
-    field(18U, 0U, 12U, 100U, UI_MUTED, TFT_UI_LEFT, left);
-    field(18U, 1U, 128U, 100U, UI_MUTED, TFT_UI_RIGHT, right);
+    field(18U, 0U, 12U, 120U, UI_MUTED, TFT_UI_LEFT, left);
+    field(18U, 1U, 144U, 84U, UI_MUTED, TFT_UI_RIGHT, right);
     wanted[18U].spans[0].compact = true;
     wanted[18U].spans[1].compact = true;
+    /* Compact cells are 10 px, so restore text clipped by field's 12 px default. */
+    snprintf(wanted[18U].spans[0].text,sizeof(wanted[18U].spans[0].text),"%.12s",left);
+    snprintf(wanted[18U].spans[1].text,sizeof(wanted[18U].spans[1].text),"%.8s",right);
 }
 
 static bool control_field_selected(void);
 static void navigation_footer(void)
 {
+    if(page==PAGE_REAR) {
+        footer(editing ? "L/R STEP" : "< BACK",
+               selection==0 ? "OK INIT" : selection==1 ? "OK STOP" : selection==2 ? "OK CLEAR" : editing ? "OK APPLY" : "OK EDIT");
+        return;
+    }
     bool parameter_list = page == PAGE_CALIBRATION || control_field_selected();
     footer(editing ? "L/R STEP" : "< BACK",
            editing ? "OK DONE" : parameter_list ? "OK EDIT" : "OK OPEN");
@@ -503,6 +521,35 @@ static app_control_request_result_t log_request(app_debug_operation_t op,
     return result;
 }
 
+/* Rear requests use the same controller API as UART; never infer success
+ * from a cached display or auto-calibrate on an UP press. */
+static void rear_result(const char *error)
+{
+    if (!error) { notice=NULL; return; }
+    if (!strcmp(error,"REAR_NOT_PREPARED_OR_STOPPED")) notice="RUN REAR INIT";
+    else if (!strcmp(error,"REAR_STOP_PENDING")) notice="WAIT FOR REAR STOP";
+    else if (!strcmp(error,"REAR_STOP_BEFORE_MODE_CHANGE")) notice="STOP REAR FIRST";
+    else if (!strcmp(error,"REAR_FEEDBACK")) notice="CHECK REAR LINK";
+    else if (!strcmp(error,"NEED_STOP") || !strcmp(error,"FLYWHEEL_ACTIVE")) notice="STOP BALANCE FIRST";
+    else if (!strcmp(error,"REAR_NOT_STOPPED_OR_FAULT")) notice="CHECK LINK / CLEAR";
+    else if (!strcmp(error,"APP_FAULT")) notice="CLEAR APP FAULT";
+    else notice=error;
+}
+static void handle_rear_edit(driver_key_t key)
+{
+    if (key==DRIVER_KEY_LEFT) step_index=step_index==7 ? 5 : step_index+1;
+    else if (key==DRIVER_KEY_RIGHT) step_index=step_index==5 ? 7 : step_index-1;
+    else if (key==DRIVER_KEY_UP || key==DRIVER_KEY_DOWN) {
+        double next=edit_value+(key==DRIVER_KEY_UP ? steps[step_index] : -steps[step_index]);
+        if (fabs(next)<MOTOR_REAR_SPEED_LIMIT_RPM) edit_value=next;
+        else notice="REAR RANGE";
+    } else if (key==DRIVER_KEY_CENTER) {
+        const char *error=app_control_rear_set_target((float)edit_value);
+        rear_result(error);
+        if (!error) editing=false;
+    }
+}
+
 static void handle_home_key(driver_key_t key)
 {
     if (key == DRIVER_KEY_CENTER) {
@@ -515,7 +562,8 @@ static void handle_home_key(driver_key_t key)
         } else if (app_control_balance_requested() ||
                    app_control_mode == APP_CONTROL_BALANCE ||
                    app_control_mode == APP_CONTROL_ARMING ||
-                   app_control_mode == APP_CONTROL_PREPARING) {
+                   app_control_mode == APP_CONTROL_PREPARING ||
+                   app_control_mode == APP_CONTROL_REAR_TEST) {
             (void)log_request(APP_OP_STOP, app_control_request_balance(false));
         } else if (app_control_mode == APP_CONTROL_STOP) {
             balance_start_armed = true;
@@ -527,6 +575,14 @@ static void handle_home_key(driver_key_t key)
             !app_control_balance_requested()) {
             (void)log_request(APP_OP_START, app_control_request_balance(true));
         }
+    } else if (key == DRIVER_KEY_UP) {
+        balance_start_armed=false;
+        app_control_rear_status_t rear=app_control_rear_status();
+        rear_result(app_control_rear_speed(rear.setpoint_rpm,0U));
+    } else if (key == DRIVER_KEY_DOWN) {
+        balance_start_armed=false;
+        app_control_rear_stop();
+        notice="REAR STOP REQUEST";
     } else if (key == DRIVER_KEY_LEFT) {
         go(PAGE_MENU, ROOT_PARAMS);
     } else if (key == DRIVER_KEY_RIGHT) {
@@ -540,7 +596,8 @@ static unsigned menu_count(void) {
     if(page==PAGE_CALIBRATION) return APP_CONFIG_FIELD_COUNT;
     if(page==PAGE_PROFILES) return sizeof(profile_items)/sizeof(profile_items[0]);
     if(page==PAGE_SLOTS) return APP_STORAGE_SLOTS-1U;
-    if(page==PAGE_EXPERIMENT) return 4;
+    if(page==PAGE_EXPERIMENT) return 5;
+    if(page==PAGE_REAR) return 4;
     return 0;
 }
 static void activate_selection(void) {
@@ -574,14 +631,27 @@ static void activate_selection(void) {
             if(!app_control_begin_parameter_update()) result("BUSY_STOP_REQUIRED");
             else { bool ok=app_identify_configure((uint8_t)ident_profile); app_control_end_parameter_update(); result(ok ? NULL : "UNSUPPORTED"); }
         } else if(selection==2) { uint32_t irq=__get_PRIMASK(); __disable_irq(); app_identify_abort(IDENT_USER); __set_PRIMASK(irq); result(NULL); }
-        else (void)log_request(APP_OP_INIT,app_control_request_prepare());
+        else if(selection==3) (void)log_request(APP_OP_INIT,app_control_request_prepare());
+        else go(PAGE_REAR,0);
     }
+}
+static void handle_rear_action(void) {
+    const char *error = NULL;
+    if(selection==3) {
+        edit_value=app_control_rear_status().setpoint_rpm;
+        step_index=6; editing=true; return;
+    }
+    if(selection==0) error=app_control_rear_prepare();
+    else if(selection==1) app_control_rear_stop();
+    else error=app_control_rear_clear();
+    rear_result(error);
+    if(!error) selection=1;
 }
 static void handle_key(driver_key_t key) {
     if(key==DRIVER_KEY_NONE) return;
     refresh_needed=true; notice=NULL;
     if(key==DRIVER_KEY_CENTER_LONG) { if(page==PAGE_HOME) handle_home_key(key); return; }
-    if(editing) { handle_edit_key(key); return; }
+    if(editing) { if(page==PAGE_REAR) handle_rear_edit(key); else handle_edit_key(key); return; }
     if(page==PAGE_HOME) { handle_home_key(key); return; }
     if(page==PAGE_DIAG || page==PAGE_MARGIN) {
         if(key==DRIVER_KEY_LEFT || key==DRIVER_KEY_CENTER) go(PAGE_MENU,0);
@@ -600,13 +670,16 @@ static void handle_key(driver_key_t key) {
             const control_menu_t *m=&control_menus[control_node]; control_go(m->parent,m->parent_selection);
         } else if(page==PAGE_CALIBRATION) control_go(CT_DRAFT,2);
         else if(page==PAGE_SLOTS) go(PAGE_PROFILES,loading_slot ? 1 : 0);
+        else if(page==PAGE_REAR) go(PAGE_EXPERIMENT,4);
         else go(page==PAGE_MENU ? PAGE_HOME : PAGE_MENU,page==PAGE_PROFILES ? ROOT_PROFILES : 0);
         return;
     }
     unsigned count=menu_count(); if(!count) return;
     if(key==DRIVER_KEY_UP) selection=(selection+count-1)%count;
     else if(key==DRIVER_KEY_DOWN) selection=(selection+1)%count;
-    else if(key==DRIVER_KEY_CENTER || key==DRIVER_KEY_RIGHT) activate_selection();
+    else if(key==DRIVER_KEY_CENTER || key==DRIVER_KEY_RIGHT) {
+        if(page==PAGE_REAR) handle_rear_action(); else activate_selection();
+    }
 }
 static void home_page(void)
 {
@@ -627,11 +700,15 @@ static void home_page(void)
     field(9U, 1U, 132U, 96U, UI_MUTED, TFT_UI_LEFT, "M2 REAR");
     metric(10U, 0U, 12U, 100U, snapshot.motor[0].speed_rpm, 0U, fly_ok, UI_TEXT);
     metric(10U, 1U, 128U, 100U, snapshot.motor[1].speed_rpm, 0U, rear_ok, UI_TEXT);
-    section(12U, "HOST", "");
+    const char *rear_state=!rear_ok ? "NO LINK" : snapshot.motor[1].fault ? "FAULT" :
+        snapshot.rear_control.speed_active ? (snapshot.rear_control.ready ? "RUN" : "START") :
+        snapshot.motor[1].enabled ? "ENABLED" : snapshot.rear_prepared ? "READY" : "STOP";
+    section(12U, "REAR", rear_state);
     field(13U, 0U, 12U, 96U, UI_MUTED, TFT_UI_LEFT, "SERVO");
-    field(13U, 1U, 132U, 96U, UI_MUTED, TFT_UI_LEFT, "REAR");
+    field(13U, 1U, 132U, 96U, UI_MUTED, TFT_UI_LEFT, "SET RPM");
     metric(14U, 0U, 12U, 100U, snapshot.command.steering_rad * DEG_PER_RAD, 2U, host_ok, UI_TEXT);
-    metric(14U, 1U, 128U, 100U, snapshot.command.rear_motor_speed_rpm, 0U, host_ok, UI_TEXT);
+    metric(14U, 1U, 128U, 100U, snapshot.rear_control.speed_active ?
+           snapshot.rear_control.target_rpm : snapshot.rear_control.setpoint_rpm, 1U, true, UI_TEXT);
     wanted[3U].spans[0].fg = wanted[6U].spans[0].fg = UI_ACCENT;
     wanted[3U].spans[0].bold = wanted[6U].spans[0].bold = true;
     /* Keep the request and actual mode in the existing rounded paired panel.
@@ -646,7 +723,7 @@ static void home_page(void)
           TFT_UI_CENTER, mode_name());
     wanted[17U].spans[0].bold = true;
     wanted[17U].spans[1].bold = true;
-    footer("", "L:M R:D");
+    footer("U:RUN D:STOP", "L:M R:D");
     if (has_fault()) {
         row(16U, UI_WARNING, "%s", fault_summary());
         wanted[16U].bg = UI_STATE_FAULT;
@@ -892,8 +969,42 @@ static void experiment_page(void) {
     row(3,UI_MUTED,"phase %u cap %u",i.phase,c.state);
     item(5,0,"Next profile"); row(6,UI_TEXT,"Selected %u",ident_profile);
     item(8,1,"Configure profile"); item(10,2,"Abort excitation"); item(12,3,"FOC INIT");
-    row(14,UI_MUTED,"PC record + start"); row(15,UI_MUTED,"Heartbeat required");
+    item(14,4,"REAR MOTOR >"); row(15,UI_MUTED,"Init / stop / RPM");
     row(16,UI_MUTED,"Abort keeps balance");
+}
+static const char *rear_result_text(uint8_t code) {
+    static const char *const base[]={"--","REQUESTED","CALIBRATING","OK","REJECTED","FAILED","CANCELLED"};
+    static const char *const cause[]={"INIT BUSY","INIT CANCELLED","CONTROL UNHEALTHY",
+        "POWER LOCK","NOT STOPPED","FOC FAULT","ENCODER READ","SPEED INVALID",
+        "NOT STATIONARY","ADC ZERO","ADC READ","VBUS RANGE","ZERO RESIDUAL","CHECK START"};
+    if(code<sizeof(base)/sizeof(base[0])) return base[code];
+    if(code>=16 && code-16U<sizeof(cause)/sizeof(cause[0])) return cause[code-16U];
+    return "UNKNOWN RESULT";
+}
+static void rear_page(void) {
+    driver_motor_feedback_t f=snapshot.motor[DRIVER_MOTOR_REAR_WHEEL];
+    bool linked=fresh(f.valid,f.timestamp_ms,MOTOR_REAR_FEEDBACK_TIMEOUT_MS);
+    section(2,"REAR FOC","NODE 1");
+    const char *state=!linked ? "NO LINK" : f.fault ? "FAULT" :
+        snapshot.rear_control.speed_active ? (snapshot.rear_control.ready ? "RUNNING" : "STARTING") :
+        snapshot.rear_busy ? "WORKING" : snapshot.rear_prepared ? "READY" : "NOT READY";
+    row(3,linked && !f.fault ? UI_TEXT : UI_WARNING,"%s",state);
+    row(4,UI_MUTED,"Link %s Stop %u",link_state(f.valid,f.timestamp_ms,MOTOR_REAR_FEEDBACK_TIMEOUT_MS),snapshot.rear_stopped);
+    if(linked) {
+        row(5,UI_TEXT,"Op %u Phase %u",snapshot.rear.setup_operation,snapshot.rear.init_phase);
+        row(6,snapshot.rear.setup_result>=4 ? UI_WARNING : UI_TEXT,"%s",rear_result_text(snapshot.rear.setup_result));
+        row(7,UI_MUTED,"FOC fault %u",snapshot.rear.status>>8);
+    } else row(6,UI_MUTED,"Check power / CAN");
+    item(9,0,"REAR INIT");
+    item(11,1,"REAR STOP");
+    item(13,2,"REAR CLEAR");
+    item(15,3,"RPM");
+    wanted[15].spans[0].width=48U;
+    char target[20]; number(target,sizeof(target),editing ? edit_value : snapshot.rear_control.setpoint_rpm,1U);
+    field(15,1,72,156,editing ? UI_ACCENT : UI_TEXT,TFT_UI_RIGHT,target);
+    wanted[15].spans[1].bold=selection==3;
+    if(editing) row(16,UI_MUTED,"U/D change %.1g",steps[step_index]);
+    else row(16,UI_MUTED,"Home U run D stop");
 }
 static void margin_page(void) {
     app_control_margin_t m=app_control_margins();
@@ -919,6 +1030,7 @@ static void menu_page(void) {
     case PAGE_PROFILES: profiles_page(); break;
     case PAGE_SLOTS: slots_page(); break;
     case PAGE_EXPERIMENT: experiment_page(); break;
+    case PAGE_REAR: rear_page(); break;
     case PAGE_MARGIN: margin_page(); break;
     default: break;
     }
@@ -986,6 +1098,7 @@ static void finish_layout(void) {
     if(page==PAGE_HOME) home_layout();
     else if(page==PAGE_MENU) list_layout(5,3,3,1);
     else if(page==PAGE_DIAG) diagnostics_layout();
+    else if(page==PAGE_REAR) { panel(3,7,false,false); list_layout(4,9,2,0); }
     else if(page==PAGE_PROFILES) list_layout(2,5,3,1);
     else if(page==PAGE_PARAMS || page==PAGE_LOOP) {
         unsigned first=selection/4*4;
