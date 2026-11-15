@@ -1,4 +1,5 @@
 #include "comm_policy.h"
+#include "config.h"
 
 void comm_policy_receive(comm_policy_t *state, const uint8_t *frame,
                          size_t size, bool hardware_error, uint32_t now_ms)
@@ -28,12 +29,18 @@ void comm_policy_command(const comm_policy_t *state, uint32_t now_ms,
                          driver_comm_command_t *command)
 {
     *command = (driver_comm_command_t){0};
-    /* 只发布原值和独立转向有效位，不伪造wire run或速度单位。 */
+    /* 速度和转向分别校验；坏帧不续期，超时执行目标保持零。 */
     if (state->received) {
         command->raw_speed = state->raw.speed;
         command->pwm_us = state->raw.pwm;
         command->timestamp_ms = state->timestamp_ms;
-        command->steering_valid = comm_policy_fresh(state, now_ms) &&
+        command->valid = comm_policy_fresh(state, now_ms);
+        float rpm = (float)state->raw.speed;
+        command->speed_valid = command->valid &&
+            rpm > -MOTOR_REAR_SPEED_LIMIT_RPM && rpm < MOTOR_REAR_SPEED_LIMIT_RPM;
+        command->rear_motor_speed_rpm = command->speed_valid ? rpm : 0.0f;
+        command->run = command->speed_valid && state->raw.speed != 0;
+        command->steering_valid = command->valid &&
             command->pwm_us >= COMM_PWM_MIN_US && command->pwm_us <= COMM_PWM_MAX_US;
     }
 }
@@ -54,5 +61,5 @@ void comm_policy_snapshot(const comm_policy_t *state, uint32_t now_ms,
             (3.14159265359f / (float)(COMM_PWM_MAX_US - COMM_PWM_MIN_US));
     }
     /* 浮点值只是兼容旧API的归一化转角，非实测物理角度；实际执行直接使用pwm_us和steering_valid。
-     * 旧执行字段保持零，接收帧绝不启动后轮或平衡轮。 */
+     * 速度只发布请求；INIT、ARM_SPEED、运行保护由控制层负责，绝不启动平衡轮。 */
 }

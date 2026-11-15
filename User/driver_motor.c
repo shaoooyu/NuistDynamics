@@ -386,6 +386,9 @@ bool driver_motor_set_speed(driver_motor_id_t id, float speed_rpm) {
         m->diag->last_control_rpm_x10 = 0;
         m->goal = ARM_SPEED; transition(m, SETUP_QUERY, HAL_GetTick());
     }
+    /* A zero request (including the SPI watchdog) is sent on the next
+     * available control tick instead of waiting for the normal 20 ms slot. */
+    if (speed_rpm == 0.0f && m->speed_request_rpm != 0.0f) m->control_sent = false;
     m->speed_request_rpm = speed_rpm;
     return true;
 }
