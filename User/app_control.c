@@ -120,7 +120,7 @@ static void rear_speed_tick(uint32_t now)
     rear_speed_ready = true;
 }
 
-static void update_rear_outputs(uint32_t now_ms)
+static void update_rear_outputs(uint32_t now_ms, const driver_comm_command_t *command)
 {
     if (app_identify_active()) { app_control_rear_stop(); return; }
     if (rear_serial_speed) {
@@ -128,18 +128,23 @@ static void update_rear_outputs(uint32_t now_ms)
         else rear_speed_tick(now_ms);
         return;
     }
-    bool run = driver_comm_command.valid && driver_comm_command.run &&
-        (uint32_t)(now_ms - driver_comm_command.timestamp_ms) <= COMMAND_TIMEOUT_MS;
-    if (!run) {
+    /* A fresh zero or an expired command releases the manual-stop interlock.
+     * Invalid speed values cannot release it. TIM7 uses its own SPI snapshot. */
+    if (!command->valid || (command->speed_valid && !command->run))
         rear_host_inhibit = false;
-        stop_rear_outputs(); return;
-    }
-    float rpm = driver_comm_command.rear_motor_speed_rpm;
     if (rear_host_inhibit) { stop_rear_outputs(); return; }
-    if (!isfinite(rpm) || fabsf(rpm) >= MOTOR_REAR_SPEED_LIMIT_RPM ||
-        !isfinite(driver_comm_command.steering_rad)) { app_control_rear_stop(); return; }
-    if (!rear_speed_active && !rear_start_speed(rpm, now_ms)) {
-        rear_host_inhibit = true; return;
+    float rpm = command->valid && command->speed_valid ?
+        command->rear_motor_speed_rpm : 0.0f;
+    if (!isfinite(rpm) || fabsf(rpm) >= MOTOR_REAR_SPEED_LIMIT_RPM) {
+        app_control_rear_stop(); return;
+    }
+    if (!rear_speed_active) {
+        /* Zero/timeout never arms a stopped motor. An active host session
+         * remains enabled at zero after 200 ms without a valid command. */
+        if (!command->run || !command->speed_valid) return;
+        if (!rear_start_speed(rpm, now_ms)) {
+            rear_host_inhibit = true; return;
+        }
     }
     rear_target_rpm = rpm;
     rear_speed_tick(now_ms);
@@ -260,6 +265,23 @@ static const char *rear_admission(void)
     if (reaction_stop_required || driver_motor_feedback[0].enabled) return "FLYWHEEL_ACTIVE";
     if (app_fault_flags) return "APP_FAULT";
     return NULL;
+}
+
+/* SPI rear-only operation uses the same prepared/stopped admission as the
+ * console. A5 frames cannot perform INIT or start flywheel balance. */
+static void start_rear_host_from_stop(uint32_t now, const driver_comm_command_t *command)
+{
+    if (!command->valid || (command->speed_valid && !command->run))
+        rear_host_inhibit = false;
+    if (rear_host_inhibit || !command->valid || !command->speed_valid || !command->run ||
+        rear_admission() != NULL) return;
+    if (!rear_start_speed(command->rear_motor_speed_rpm, now)) {
+        rear_host_inhibit = true; return;
+    }
+    rear_operation = REAR_SPEED;
+    rear_serial_speed = false;
+    rear_started_ms = now; rear_duration_ms = 0U;
+    change_mode(APP_CONTROL_REAR_TEST);
 }
 
 static void rear_begin(rear_operation_t operation)
@@ -384,9 +406,9 @@ void app_control_rear_stop(void)
     __set_PRIMASK(mask);
 }
 
-static void rear_tick(uint32_t now)
+static void rear_tick(uint32_t now, const driver_comm_command_t *command)
 {
-    if (rear_operation == REAR_SPEED) { update_rear_outputs(now); return; }
+    if (rear_operation == REAR_SPEED) { update_rear_outputs(now, command); return; }
     if (driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].fault && rear_operation != REAR_CLEAR) {
         app_control_rear_stop(); return;
     }
@@ -529,7 +551,8 @@ void app_control_tick(void)
     bool steering_allowed = !parameter_update_active && !steering_center_hold &&
         app_fault_flags == APP_FAULT_NONE &&
         (app_control_mode == APP_CONTROL_STOP || app_control_mode == APP_CONTROL_PREPARING ||
-         app_control_mode == APP_CONTROL_ARMING || app_control_mode == APP_CONTROL_BALANCE);
+         app_control_mode == APP_CONTROL_ARMING || app_control_mode == APP_CONTROL_BALANCE ||
+         (app_control_mode == APP_CONTROL_REAR_TEST && rear_operation == REAR_SPEED));
     uint16_t pulse_us = steering_allowed && command.steering_valid ?
         command.pwm_us : DRIVER_SERVO_CENTER_PULSE_US;
     if (!driver_servo_set_pulse_us(pulse_us)) {
@@ -547,8 +570,9 @@ void app_control_tick(void)
     switch (app_control_mode) {
     case APP_CONTROL_REAR_TEST:
         (void)request_balance_stop();
-        (void)driver_servo_set_angle(0.0f);
-        rear_tick(now_ms);
+        /* INIT/current bench modes are centered by the gate above; rear
+         * speed sessions keep independent SPI steering and its watchdog. */
+        rear_tick(now_ms, &command);
         break;
     case APP_CONTROL_STOP: {
         bool stop_request_accepted = request_balance_stop();
@@ -563,6 +587,8 @@ void app_control_tick(void)
         } else if (stop_request_accepted && balance_requested) {
             arming_started_ms = now_ms;
             change_mode(APP_CONTROL_ARMING);
+        } else if (stop_request_accepted) {
+            start_rear_host_from_stop(now_ms, &command);
         }
         break;
     }
@@ -679,7 +705,7 @@ void app_control_tick(void)
             enter_fault(APP_FAULT_CONTROL);
             break;
         }
-        update_rear_outputs(now_ms);
+        update_rear_outputs(now_ms, &command);
         break;
     }
     case APP_CONTROL_FAULT:

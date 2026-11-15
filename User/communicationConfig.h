@@ -36,8 +36,10 @@
 #define COMM_SERVO_CENTER_PULSE_US 1450U
 #define COMM_SERVO_MAX_PULSE_US    1860U
 
-/* Speed units remain vehicle-defined. PWM is in us; the shared calibration
- * above is enforced by vehicle control, not by this framing-only codec.
+/* NuistDynamics speed is signed motor-shaft rpm (not road speed or rpm_x10).
+ * Zero requests active zero-speed control for an already running rear session.
+ * STM32 applies its existing speed limit and a 200 ms valid-command watchdog.
+ * PWM is in us; actuator limits are enforced by vehicle control, not this codec.
  * Flags other than bit 0 are reserved; send zero and ignore on reception.
  * Initialize with {0} in C or {} in C++ before assigning fields.
  */
@@ -204,7 +206,7 @@ typedef enum CommunicationDiagOffset {
     COMM_DIAG_VERSION_OFFSET = 1,
     COMM_DIAG_NONCE_OFFSET = 2,              /* u32；查询6..62必须为零。 */
     COMM_DIAG_VALID_FRAMES_OFFSET = 6,       /* u32，正式A5接收计数。 */
-    COMM_DIAG_RAW_SPEED_OFFSET = 10,         /* i32，原始速度，无执行单位。 */
+    COMM_DIAG_RAW_SPEED_OFFSET = 10,         /* i32，原始电机轴 rpm。 */
     COMM_DIAG_PWM_OFFSET = 14,               /* u16，最近A5原值。 */
     COMM_DIAG_FLAGS_OFFSET = 16,             /* u16，最近A5原值。 */
     COMM_DIAG_COMMAND_TIMESTAMP_OFFSET = 18, /* u32，本地A5接收时间。 */

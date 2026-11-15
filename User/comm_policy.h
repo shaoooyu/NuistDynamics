@@ -13,14 +13,16 @@
     ((COMM_COMMAND_FRAME_SIZE > COMM_DIAG_FRAME_SIZE ? \
       COMM_COMMAND_FRAME_SIZE : COMM_DIAG_FRAME_SIZE) + 1U)
 
-/* 本地可执行模型；run 不来自线协议，速度单位未定义时始终禁用。 */
+/* speed 为电机轴整数 rpm；run 是新鲜、合法、非零速度请求的本地派生位。
+ * 零速/超时不会隐式启动电机；已运行的 SPI 速度会话转为零速控制。 */
 typedef struct {
     bool run;
     float steering_rad;
     float rear_motor_speed_rpm;
     uint32_t timestamp_ms;
-    bool valid; /* 保留旧执行字段，始终为false；舵机只使用steering_valid。 */
-    int32_t raw_speed; /* 线协议原值，不映射rpm，不参与run判定。 */
+    bool valid; /* 收到过完整校验正确的 A5 帧，且年龄小于 200 ms。 */
+    bool speed_valid; /* valid 且轴转速严格位于现有后轮限速内。 */
+    int32_t raw_speed; /* 线协议原值，单位为电机轴 rpm；诊断保留越界值。 */
     uint16_t pwm_us; /* 最近协议有效帧的原始PWM，包括越界值。 */
     bool steering_valid; /* 新鲜且实测1000~1860us，范围引用共享标定。 */
 } driver_comm_command_t;

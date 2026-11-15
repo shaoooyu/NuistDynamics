@@ -84,7 +84,7 @@
 #define BALANCE_ARM_ROLL_RAD       0.0872664626f /* 5 deg */
 #define BALANCE_FALL_ROLL_RAD       0.2617993878f /* 15 deg; shutdown, not recoverability */
 #define WHEEL_ARM_SPEED_RPM         100.0f
-#define WHEEL_TRIP_SPEED_RPM        2000.0f /* Provisional; flywheel not speed-qualified. */
+#define WHEEL_TRIP_SPEED_RPM        3500.0f /* Provisional; flywheel not speed-qualified. */
 
 /* Protocol v4 over classic extended CAN. */
 #ifndef MOTOR_RUN_ILIMIT_MA
