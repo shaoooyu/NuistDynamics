@@ -5,9 +5,11 @@
 #include "app_debug.h"
 #include "app_fault.h"
 #include "app_observer.h"
+#include "app_moving_bias.h"
 #include "config.h"
 #include "driver_imu.h"
 #include "driver_motor.h"
+#include "driver_comm.h"
 #include "driver_uart.h"
 #include "main.h"
 #include <stdio.h>
@@ -63,6 +65,95 @@ static struct {
 } capture;
 
 static bool initialized;
+/* Separate bounded low-rate queue: never enlarges the 500 Hz sample buffer.
+ * IRQ producer, foreground peek/advance. All wire encoding stays foreground. */
+#define AUX_QUEUE 32U
+typedef struct { uint32_t word[11]; uint8_t type, size; } aux_record_t;
+static struct {
+    bool enabled, have_previous;
+    aux_record_t rows[AUX_QUEUE];
+    volatile uint32_t queued;
+    uint32_t head, tail, produced, dropped, sent, suppressed;
+    uint32_t event_epoch, event_count, rear_target, rear_state, steer, slow, mode;
+} auxiliary;
+static uint32_t float_word(float v) { uint32_t b; memcpy(&b,&v,4); return b; }
+static bool aux_push(uint8_t type, const uint32_t *words, uint8_t size)
+{
+    ++auxiliary.produced;
+    if (auxiliary.queued==AUX_QUEUE) { ++auxiliary.dropped; return false; }
+    aux_record_t *r=&auxiliary.rows[auxiliary.head];
+    r->type=type; r->size=size; memcpy(r->word,words,size);
+    auxiliary.head=(auxiliary.head+1U)%AUX_QUEUE;
+    __DMB(); ++auxiliary.queued; return true;
+}
+static bool aux_event(uint32_t kind,uint32_t a,uint32_t b,uint32_t c)
+{
+    /* Bound event chatter at ten per second. Suppression is explicitly counted.
+     * Periodic snapshots continue even if a noisy gate exhausts this budget. */
+    if (capture.tick-auxiliary.event_epoch>=500U) {
+        auxiliary.event_epoch=capture.tick; auxiliary.event_count=0;
+    }
+    if (auxiliary.event_count>=10U) { ++auxiliary.suppressed; return false; }
+    ++auxiliary.event_count;
+    uint32_t w[]={capture.tick,HAL_GetTick(),kind,a,b,c};
+    return aux_push(APP_CAPTURE_EVENT,w,sizeof(w));
+}
+static void aux_snapshot(void)
+{
+    if (!auxiliary.enabled) return;
+    driver_motor_feedback_t m=driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL];
+    driver_motor_protocol_feedback_t f=driver_motor_protocol_feedback[DRIVER_MOTOR_REAR_WHEEL];
+    driver_motor_diag_t diag; driver_motor_get_diag_for(DRIVER_MOTOR_REAR_WHEEL,&diag);
+    driver_comm_command_t cmd=driver_comm_command;
+    uint32_t age=m.valid ? (uint32_t)(capture.pending.ms-m.timestamp_ms) : UINT32_MAX;
+    bool speed_valid=m.valid && (f.status&0x40U);
+    bool target_valid=diag.tx_control && diag.speed_mode;
+    bool steer_valid=cmd.valid && isfinite(cmd.steering_rad);
+    /* Steering is the received host command, NOT a measured/applied angle.
+     * No actual-angle feedback source exists in this firmware yet. */
+    uint32_t flags=(m.valid ? 1U:0U)|(speed_valid ? 2U:0U)|(target_valid ? 4U:0U)|
+        (m.enabled ? 8U:0U)|(steer_valid ? 16U:0U)|((m.valid && age<=MOTOR_REAR_FEEDBACK_TIMEOUT_MS) ? 64U:0U);
+    uint32_t target=float_word(target_valid ? (float)diag.last_control_rpm_x10*.1f : NAN);
+    uint32_t steer=float_word(steer_valid ? cmd.steering_rad : NAN);
+    uint32_t slow=app_balance_debug.valid ? app_balance_debug.slow_flags : 0U;
+    if (auxiliary.have_previous) {
+        if (target!=auxiliary.rear_target || (flags&12U)!=auxiliary.rear_state)
+            (void)aux_event(1,target,flags,diag.last_control_sequence);
+        if (steer!=auxiliary.steer) (void)aux_event(2,steer,flags,0);
+        if (slow!=auxiliary.slow) (void)aux_event(3,slow,auxiliary.slow,0);
+        if ((uint32_t)app_control_mode!=auxiliary.mode)
+            (void)aux_event(4,(uint32_t)app_control_mode,auxiliary.mode,app_fault_flags);
+    }
+    auxiliary.have_previous=true; auxiliary.rear_target=target; auxiliary.rear_state=flags&12U;
+    auxiliary.steer=steer; auxiliary.slow=slow; auxiliary.mode=(uint32_t)app_control_mode;
+    if ((capture.tick-1U)%25U==0U) {
+        uint32_t w[]={capture.tick,capture.pending.ms,target,
+            float_word(speed_valid ? (float)f.rpm_x10*.1f : NAN),age,flags,
+            steer,float_word(NAN),cmd.valid ? (uint32_t)(capture.pending.ms-cmd.timestamp_ms):UINT32_MAX};
+        (void)aux_push(APP_CAPTURE_MOTION,w,sizeof(w));
+    }
+    if ((capture.tick-1U)%50U==0U) {
+        uint32_t w[]={capture.tick,capture.pending.ms,float_word(app_balance_debug.slow_applied_rad),
+            float_word(app_balance_debug.slow_wheel_rad_s),float_word(app_balance_debug.slow_quiet_ms),slow};
+        (void)aux_push(APP_CAPTURE_SLOW,w,sizeof(w));
+#if APP_MOVING_BIAS_SHADOW_ENABLE
+        const app_moving_bias_debug_t *b=&app_moving_bias_debug;
+        uint32_t bw[]={capture.tick,capture.pending.ms,float_word(b->mean_rad_s),
+            float_word(b->continuous_lp_rad_s),float_word(b->window_s),float_word(b->covered_turns),
+            float_word(b->proposal_rate_rad_s),float_word(b->proposal_delta_rad),
+            float_word(b->proposal_reference_rad),b->flags,b->resets};
+        (void)aux_push(APP_CAPTURE_MOVING_BIAS,bw,sizeof(bw));
+#endif
+#if APP_PERIODIC_ENABLE
+        const app_periodic_debug_t *p=&app_periodic_debug;
+        uint32_t pw[]={capture.tick,capture.pending.ms,float_word(p->phase_rad),
+            float_word(p->angle_rad),float_word(p->rate_rad_s),float_word(p->transfer_angle_rad),
+            float_word(p->candidate_nm),float_word(p->applied_nm),
+            float_word(p->prediction_error_ratio),p->flags,p->cycles};
+        (void)aux_push(APP_CAPTURE_PERIODIC,pw,sizeof(pw));
+#endif
+    }
+}
 static struct {
     app_capture_perf_t stats;
     uint32_t start, previous;
@@ -149,6 +240,7 @@ static bool start_capture(bool new_imu_only, uint32_t divider, bool stream, bool
     }
     capture.count = 0U;
     capture.queued = capture.dropped = capture.write_index = capture.read_index = 0U;
+    memset(&auxiliary,0,sizeof(auxiliary));
     capture.tick = 0U;
     capture.sample_divider = divider;
     capture.divider_count = 0U;
@@ -211,6 +303,20 @@ bool app_capture_identification(void)
     return false;
 #endif
 }
+bool app_capture_moving_start(void)
+{
+    uint32_t mask=__get_PRIMASK(); __disable_irq();
+    bool ok=app_capture_identification_start();
+    if (ok) auxiliary.enabled=true;
+    __set_PRIMASK(mask); return ok;
+}
+bool app_capture_moving(void) { return auxiliary.enabled; }
+bool app_capture_mark(uint32_t label_id)
+{
+    uint32_t mask=__get_PRIMASK(); __disable_irq();
+    bool ok=auxiliary.enabled && capture.phase==APP_CAPTURE_STREAMING && aux_event(6,label_id,0,0);
+    __set_PRIMASK(mask); return ok;
+}
 bool app_capture_identification_ready(void)
 {
     return app_capture_identification_blocker() == NULL;
@@ -255,6 +361,7 @@ void app_capture_clear(void)
     capture.phase = APP_CAPTURE_EMPTY;
     capture.count = 0U;
     capture.queued = capture.dropped = 0U;
+    auxiliary.dropped+=auxiliary.queued; auxiliary.queued=0;
     __set_PRIMASK(mask);
     /* An already submitted UART DMA packet may still finish. */
 }
@@ -291,6 +398,7 @@ void app_capture_control_begin(void)
 static void capture_control_end(void)
 {
     if (capture.phase != APP_CAPTURE_RUNNING && capture.phase != APP_CAPTURE_STREAMING) return;
+    aux_snapshot();
     capture.pending.work = (uint32_t)(DWT->CYCCNT - capture.start_cycles);
     if (capture.pending.period != 0U) {
         if (capture.pending.period < capture.period_min) capture.period_min = capture.pending.period;
@@ -456,6 +564,31 @@ void app_capture_binary_frame(uint8_t *frame, uint8_t type,
     binary_u32(frame + 8U, sequence);
     if (size) memcpy(frame + 12U, payload, size);
     binary_u32(frame + length - 4U, binary_crc32(frame, length - 4U));
+}
+
+static void aux_frame(uint8_t *frame,uint8_t type,uint32_t sequence,const uint32_t *w,uint16_t size)
+{
+    memset(frame,0,APP_CAPTURE_AUX_FRAME_SIZE); memcpy(frame,"NDX1",4);
+    frame[4]=1U; frame[5]=type; binary_u16(frame+6,size); binary_u32(frame+8,sequence);
+    for (unsigned i=0;i<size/4U;++i) binary_u32(frame+12U+4U*i,w[i]);
+    binary_u32(frame+60U,binary_crc32(frame,60));
+}
+bool app_capture_aux_peek(uint8_t frame[64],uint32_t sequence)
+{
+    if (!auxiliary.enabled || !auxiliary.queued) return false;
+    aux_record_t r=auxiliary.rows[auxiliary.tail];
+    aux_frame(frame,r.type,sequence,r.word,r.size); return true;
+}
+void app_capture_aux_advance(void)
+{
+    uint32_t mask=__get_PRIMASK(); __disable_irq();
+    if (auxiliary.queued) { auxiliary.tail=(auxiliary.tail+1U)%AUX_QUEUE; --auxiliary.queued; ++auxiliary.sent; }
+    __set_PRIMASK(mask);
+}
+void app_capture_aux_end(uint8_t frame[64],uint32_t sequence)
+{
+    uint32_t w[]={auxiliary.produced,auxiliary.sent,auxiliary.dropped,auxiliary.suppressed};
+    aux_frame(frame,APP_CAPTURE_AUX_END,sequence,w,sizeof(w));
 }
 
 static int format_sample(const debug_sample_t *s, char *line, size_t capacity)

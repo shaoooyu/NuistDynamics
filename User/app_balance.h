@@ -2,6 +2,7 @@
 #define APP_BALANCE_H
 
 #include "pid.h"
+#include "app_periodic.h"
 
 #include <stdint.h>
 
@@ -27,6 +28,7 @@ typedef struct {
     struct { float mode, ki, cutoff_hz, limit_rad, slew_rad_s,
                    rate_gate_rad_s, angle_gate_rad, quiet_ms; } slow;
     app_observer_tuning_t observer;
+    app_periodic_tuning_t periodic; /* v8 append-only, older configs migrate OFF */
 } app_balance_tuning_t;
 
 /* Runtime PID state for debugging. Change parameters through app_config. */
@@ -79,6 +81,12 @@ typedef struct {
      * is NOT identification. Previous final saturation is a second guard. */
     bool identification_active;
     bool previous_final_clipped;
+    /* Optional slow-loop source selected by owner. Invalid mean freezes the
+     * SAME slow state; it never falls back to instantaneous wheel speed. */
+    bool moving_reference_selected;
+    bool moving_mean_valid;
+    bool moving_update_allowed;
+    float moving_mean_rad_s;
 } app_balance_input_t;
 
 /* Balance calculation only. No rear-wheel motion, steering, run permission,

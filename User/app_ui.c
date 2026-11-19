@@ -203,6 +203,7 @@ static const char *motor_stop_text(void)
     case MOTOR_STOP_OVERSPEED: return "WHEEL OVERSPEED";
     case MOTOR_STOP_TX_REJECTED: return "CAN TX REJECTED";
     case MOTOR_STOP_CONFIRM_TIMEOUT: return "M1 STOP TIMEOUT";
+    case MOTOR_STOP_BRAKE_TIMEOUT: return "M1 BRAKE TIMEOUT";
     default: return "M1 STOP / OTHER";
     }
 }
@@ -566,7 +567,9 @@ static void handle_home_key(driver_key_t key)
                    app_control_mode == APP_CONTROL_REAR_TEST) {
             (void)log_request(APP_OP_STOP, app_control_request_balance(false));
         } else if (app_control_mode == APP_CONTROL_STOP) {
-            balance_start_armed = true;
+            bool can_start = !driver_motor_busy() && driver_motor_stopped();
+            (void)log_request(APP_OP_STOP, app_control_request_balance(false));
+            balance_start_armed = can_start;
         }
     } else if (key == DRIVER_KEY_CENTER_LONG) {
         bool start = balance_start_armed;

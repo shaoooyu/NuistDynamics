@@ -94,6 +94,7 @@ static struct {
  * message is scheduled. End-of-stream owns UART until its DMA completes. */
 static struct {
     bool pending, active, began, ending, finishing;
+    bool moving_meta, last_aux, aux_end;
     uint32_t sequence;
     uint16_t text_length, text_offset;
     uint8_t text_type, end[48];
@@ -518,7 +519,7 @@ typedef enum {
     CMD_FILTER_OFF, CMD_FILTER_SHADOW, CMD_FILTER_ON, CMD_FILTER_STATUS,
     CMD_DYNAMIC_OFF, CMD_DYNAMIC_SHADOW, CMD_DYNAMIC_ON, CMD_DYNAMIC_STATUS,
     CMD_SLOW_OFF, CMD_SLOW_SHADOW, CMD_SLOW_ON, CMD_SLOW_STATUS,
-    CMD_IDENT_RECORD, CMD_IDENT_START, CMD_IDENT_ABORT, CMD_IDENT_HEARTBEAT, CMD_IDENT_STATUS
+    CMD_IDENT_RECORD, CMD_MOVING_RECORD, CMD_IDENT_START, CMD_IDENT_ABORT, CMD_IDENT_HEARTBEAT, CMD_IDENT_STATUS
 } command_t;
 static const struct { const char *name; command_t command; } commands[] = {
     {"help", CMD_HELP}, {"info", CMD_INFO}, {"status", CMD_STATUS}, {"status detail", CMD_DETAIL}, {"check", CMD_CHECK},
@@ -564,6 +565,7 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"balance slow off",CMD_SLOW_OFF},{"balance slow shadow",CMD_SLOW_SHADOW},
     {"balance slow on",CMD_SLOW_ON},{"balance slow status",CMD_SLOW_STATUS},
     {"ident record", CMD_IDENT_RECORD}, {"ident start", CMD_IDENT_START},
+    {"ident record moving", CMD_MOVING_RECORD},
     {"ident abort", CMD_IDENT_ABORT}, {"ident heartbeat", CMD_IDENT_HEARTBEAT},
     {"ident status", CMD_IDENT_STATUS}
 };
@@ -886,6 +888,14 @@ static void dispatch(char *input)
         }
         if (*input++ != ' ') { reply(id, "result=error code=BAD_COMMAND"); return; }
     }
+    if (!strncmp(input,"capture mark ",13)) {
+        char *end; errno=0;
+        unsigned long label=strtoul(input+13,&end,10);
+        bool valid=input[13]>='0' && input[13]<='9' && !*end && !errno && label<=UINT32_MAX;
+        bool ok=valid && app_capture_mark((uint32_t)label);
+        reply(id,ok ? "result=ok marker=%lu" : "result=error code=MARK_REJECTED marker=%lu",label);
+        return;
+    }
     if(rear_command(input,id) || param_command(input,id) || profile_command(input,id)) return;
     const size_t n = sizeof(commands) / sizeof(commands[0]);
     size_t index;
@@ -959,21 +969,22 @@ static void dispatch(char *input)
 #endif
         break;
     }
-    case CMD_IDENT_RECORD: {
+    case CMD_IDENT_RECORD: case CMD_MOVING_RECORD: {
 #if !APP_IDENTIFICATION_ENABLE
         reply(id, "result=error code=IDENT_DISABLED");
         break;
 #else
         if (output.kind != JOB_NONE) { reply(id,"result=error code=OUTPUT_BUSY"); break; }
         uint32_t mask=__get_PRIMASK(); __disable_irq();
-        bool ok=app_identify_snapshot().phase == IDENT_PREPARED && app_capture_identification_start();
+        bool ok=app_identify_snapshot().phase == IDENT_PREPARED &&
+            (cmd==CMD_MOVING_RECORD ? app_capture_moving_start() : app_capture_identification_start());
         __set_PRIMASK(mask);
         if (!ok) { reply(id,"result=error code=IDENT_CONFIGURE_FIRST"); break; }
         memset(&binary,0,sizeof(binary)); binary.pending=true;
         output.kind=JOB_STREAM; output.id=id; output.stage=0U;
-        reply(id,"result=ok format=bin binary_protocol=%u frame_bytes=%u sample_schema=%u",
+        reply(id,"result=ok format=bin binary_protocol=%u frame_bytes=%u sample_schema=%u moving=%u",
               app_capture_binary_schema()>=5U ? 3U : 1U,
-              app_capture_binary_frame_bytes(),app_capture_binary_schema());
+              app_capture_binary_frame_bytes(),app_capture_binary_schema(),app_capture_moving());
         break;
 #endif
     }
@@ -1054,7 +1065,7 @@ static void dispatch(char *input)
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
-        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=7 observer=off,shadow,on");
+        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=8 observer=off,shadow,on periodic=off,shadow,on moving=1 aux_frame_bytes=64 moving_bias_shadow=%u moving_reference=%u", (unsigned)APP_MOVING_BIAS_SHADOW_ENABLE, (unsigned)APP_MOVING_REFERENCE_ENABLE);
         reply(id, "result=capabilities identify=%u identify_schema=%u profiles=1..%u",
               (unsigned)APP_IDENTIFICATION_ENABLE, APP_IDENTIFICATION_ENABLE ? 6U : 0U,
               (unsigned)IDENT_PROFILE_MAX);
@@ -1304,6 +1315,12 @@ static void binary_process(void)
         return;
     }
     if (binary.ending) {
+        if (app_capture_moving() && !binary.aux_end) {
+            uint8_t frame[APP_CAPTURE_AUX_FRAME_SIZE];
+            app_capture_aux_end(frame,binary.sequence);
+            if (driver_uart_write(frame,sizeof(frame))) { ++binary.sequence; binary.aux_end=true; }
+            return;
+        }
         if (binary_send(APP_CAPTURE_BINARY_END, binary.end, sizeof(binary.end))) binary.finishing = true;
         return;
     }
@@ -1324,9 +1341,33 @@ static void binary_process(void)
         }
         return;
     }
+    if (app_capture_moving() && !binary.moving_meta) {
+#if APP_PERIODIC_ENABLE
+#define PERIODIC_METADATA " periodic=harmonic_damping_v1 periodic_hz=10"
+#else
+#define PERIODIC_METADATA ""
+#endif
+#if APP_MOVING_REFERENCE_ENABLE
+        const char *meta="# moving_v1 main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_control_v3 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000 bias_rate_gate_dps=2 bias_angle_gate_deg=0.75 bias_tracking_fraction=0.15 bias_tracking_floor_rpm=2 bias_stop_rpm=2 bias_stop_ms=1000 bias_actual_min_rpm=2 bias_max_window_s=10 bias_hold_fraction=0.25 bias_hold_floor_rpm=4" PERIODIC_METADATA "\r\n";
+#elif APP_MOVING_BIAS_SHADOW_ENABLE
+        const char *meta="# moving_v1 main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_shadow_v1 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000" PERIODIC_METADATA "\r\n";
+#else
+        const char *meta="# moving_v1 main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable" PERIODIC_METADATA "\r\n";
+#endif
+        binary_text(APP_CAPTURE_BINARY_META,meta,strlen(meta));
+        binary.moving_meta=true; binary_text_send(); return;
+    }
+    uint8_t aux[APP_CAPTURE_AUX_FRAME_SIZE];
+    bool have_aux=app_capture_aux_peek(aux,binary.sequence);
+    if (have_aux && (!binary.last_aux || !app_capture_status().queued)) {
+        if (driver_uart_write(aux,sizeof(aux))) { ++binary.sequence; app_capture_aux_advance(); binary.last_aux=true; }
+        return;
+    }
     uint8_t sample[APP_CAPTURE_DYNAMIC_PAYLOAD_SIZE];
     if (app_capture_stream_peek_binary(sample)) {
-        if (binary_send(APP_CAPTURE_BINARY_SAMPLE, sample, app_capture_binary_sample_bytes())) app_capture_stream_advance();
+        if (binary_send(APP_CAPTURE_BINARY_SAMPLE, sample, app_capture_binary_sample_bytes())) {
+            app_capture_stream_advance(); binary.last_aux=false;
+        }
     } else if (app_capture_status().state == APP_CAPTURE_DRAINING) {
         app_capture_stream_end_binary(binary.end, output.id, false);
         binary.ending = true;

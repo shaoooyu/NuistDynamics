@@ -52,6 +52,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/app_config.c
     User/app_balance.c
     User/app_observer.c
+    User/app_periodic.c
+    User/app_moving_bias.c
     User/app_identify.c
     User/pid.c
     User/app_task.c

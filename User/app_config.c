@@ -7,7 +7,8 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <stdio.h>
-_Static_assert(sizeof(app_balance_tuning_t)==192, "Configuration layout changed");
+_Static_assert(sizeof(app_balance_tuning_t)==204, "Configuration layout changed");
+_Static_assert(offsetof(app_balance_tuning_t,periodic)==192, "Keep v7 prefix for migration");
 _Static_assert(offsetof(app_balance_tuning_t,slow)==128, "Keep v5 prefix for migration");
 _Static_assert(offsetof(app_balance_tuning_t,observer)==160, "Keep v6 prefix for migration");
 const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
@@ -42,7 +43,7 @@ const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"dynamic.cutoff_hz","Shelf cutoff","Hz",offsetof(app_balance_tuning_t,dynamic.cutoff_hz),0.05,100,1,0.1,0},
     {"filter.rate.mode","Rate LP mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,filter.mode),0,2,1,1,1},
     {"filter.rate.cutoff_hz","Rate LP cutoff","Hz",offsetof(app_balance_tuning_t,filter.cutoff_hz),0.05,100,1,0.1,0},
-    {"limit.wheel_rpm","Speed trip","rpm",offsetof(app_balance_tuning_t,wheel_limit_rpm),100,2000,1,10,0},
+    {"limit.wheel_rpm","Speed trip","rpm",offsetof(app_balance_tuning_t,wheel_limit_rpm),100,WHEEL_TRIP_SPEED_RPM,1,10,0},
     {"slow.mode","Slow mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,slow.mode),0,2,1,1,1},
     {"slow.ki","Slow Ki","1",offsetof(app_balance_tuning_t,slow.ki),0,1e-5,1,1e-7,0},
     {"slow.cutoff_hz","Wheel LP","Hz",offsetof(app_balance_tuning_t,slow.cutoff_hz),0.01,0.5,1,0.01,0},
@@ -59,6 +60,9 @@ const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"observer.bias_limit_deg_s","Observer bias limit","deg/s",offsetof(app_balance_tuning_t,observer.bias_limit_rad_s),0.001,2,57.2957795131,0.001,0},
     {"observer.motion_gate_deg_s","Observer motion gate","deg/s",offsetof(app_balance_tuning_t,observer.motion_gate_rad_s),0.01,5,57.2957795131,0.01,0},
     {"observer.quiet_ms","Observer quiet hold","ms",offsetof(app_balance_tuning_t,observer.quiet_ms),500,10000,1,100,1},
+    {"periodic.mode","Periodic mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,periodic.mode),0,2,1,1,1},
+    {"periodic.damping","Periodic damping","Nm/(rad/s)",offsetof(app_balance_tuning_t,periodic.damping),0,6,1,0.1,0},
+    {"periodic.limit_nm","Periodic torque max","Nm",offsetof(app_balance_tuning_t,periodic.limit_nm),0,0.05,1,0.001,0},
 };
 static app_balance_tuning_t draft;
 static app_config_source_t owner;
@@ -83,6 +87,9 @@ const char *app_config_validate(const app_balance_tuning_t *c) {
         if(fabsf(c->upright_rad)+c->slow.limit_rad>c->roll_reference_limit_rad) return "SLOW_REFERENCE_RANGE";
     }
     if(c->observer.mode && !APP_OBSERVER_ENABLE) return "OBSERVER_DISABLED";
+    if(c->periodic.mode && !APP_PERIODIC_ENABLE) return "PERIODIC_DISABLED";
+    if(c->periodic.mode && (c->dynamic.mode!=2 || c->filter.mode!=2 || c->observer.mode!=2))
+        return "PERIODIC_REQUIRES_DYNAMIC_OBSERVER_ON";
     /* The observer is an independent angle-estimation branch. */
     return NULL;
 }

@@ -43,7 +43,7 @@ typedef enum {
     MOTOR_STOP_OTHER = 0, MOTOR_STOP_CAN_ERROR, MOTOR_STOP_SCHEDULER_GAP,
     MOTOR_STOP_TX_TIMEOUT, MOTOR_STOP_FEEDBACK_TIMEOUT, MOTOR_STOP_ACK_TIMEOUT,
     MOTOR_STOP_START_TIMEOUT, MOTOR_STOP_OVERSPEED, MOTOR_STOP_TX_REJECTED,
-    MOTOR_STOP_CONFIRM_TIMEOUT
+    MOTOR_STOP_CONFIRM_TIMEOUT, MOTOR_STOP_BRAKE_TIMEOUT
 } driver_motor_stop_reason_t;
 
 typedef struct {
@@ -110,6 +110,10 @@ bool driver_motor_busy(void);
 /* RX publishes an atomic mailbox; driver_motor_tick consumes it and publishes
  * public feedback. Call state-changing APIs from TIM7 or with IRQs excluded. */
 bool driver_motor_enable(driver_motor_id_t id, bool enable);
+/* Operator stop of the flywheel: brake an existing healthy current session
+ * to near zero, then disable. Never arms an unpowered or faulted motor.
+ * Repeated requests preserve the braking deadline; enable(false)/ESTOP abort it. */
+bool driver_motor_brake(void);
 /* Both motors accept shaft torque in a current session. Rejects an active
  * speed session; STOP before selecting the other mode. */
 bool driver_motor_set_torque(driver_motor_id_t id, float torque_nm);

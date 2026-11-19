@@ -49,6 +49,35 @@
 #if APP_SLOW_REFERENCE_ENABLE != 0U && APP_SLOW_REFERENCE_ENABLE != 1U
 #error "APP_SLOW_REFERENCE_ENABLE must be 0 or 1"
 #endif
+/* Moving bias estimator; legacy macro name retained. No saved-config changes.
+ * Disable to remove its history buffer and 10 Hz auxiliary telemetry. */
+#ifndef APP_MOVING_BIAS_SHADOW_ENABLE
+#define APP_MOVING_BIAS_SHADOW_ENABLE 1U
+#endif
+#if APP_MOVING_BIAS_SHADOW_ENABLE != 0U && APP_MOVING_BIAS_SHADOW_ENABLE != 1U
+#error "APP_MOVING_BIAS_SHADOW_ENABLE must be 0 or 1"
+#endif
+/* 1: select two-turn mean in the existing slow off/shadow/on path while moving.
+ * 0: retain original S1 and diagnostic-only bias estimator. */
+#ifndef APP_MOVING_REFERENCE_ENABLE
+#define APP_MOVING_REFERENCE_ENABLE (APP_MOVING_BIAS_SHADOW_ENABLE && APP_SLOW_REFERENCE_ENABLE)
+#endif
+#if APP_MOVING_REFERENCE_ENABLE != 0U && APP_MOVING_REFERENCE_ENABLE != 1U
+#error "APP_MOVING_REFERENCE_ENABLE must be 0 or 1"
+#endif
+#if APP_MOVING_REFERENCE_ENABLE && (!APP_MOVING_BIAS_SHADOW_ENABLE || !APP_SLOW_REFERENCE_ENABLE)
+#error "Moving reference requires estimator and slow reference"
+#endif
+/* Provisional disturbance admission, not measured robustness boundaries. */
+#define APP_MOVING_RATE_GATE_RAD_S 0.03490658504f /* 2 deg/s */
+#define APP_MOVING_ANGLE_GATE_RAD 0.01308996939f /* 0.75 deg */
+/* Runtime periodic.mode OFF/SHADOW/ON; factory and migrated configurations OFF. */
+#ifndef APP_PERIODIC_ENABLE
+#define APP_PERIODIC_ENABLE 1U
+#endif
+#if APP_PERIODIC_ENABLE != 0U && APP_PERIODIC_ENABLE != 1U
+#error "APP_PERIODIC_ENABLE must be 0 or 1"
+#endif
 /* Observer factory OFF; ON selects the angle. Gyro and raw protections remain;
  * the selected observer angle is also checked against the fall threshold. */
 #ifndef APP_OBSERVER_ENABLE
@@ -84,7 +113,13 @@
 #define BALANCE_ARM_ROLL_RAD       0.0872664626f /* 5 deg */
 #define BALANCE_FALL_ROLL_RAD       0.2617993878f /* 15 deg; shutdown, not recoverability */
 #define WHEEL_ARM_SPEED_RPM         100.0f
-#define WHEEL_TRIP_SPEED_RPM        3500.0f /* Provisional; flywheel not speed-qualified. */
+#define WHEEL_TRIP_SPEED_RPM        3000.0f
+/* Operator stop: opposing current, tapered below 100 rpm to avoid reversal. */
+#define MOTOR_BRAKE_ILIMIT_MA       MOTOR_RUN_ILIMIT_MA
+#define MOTOR_BRAKE_TAPER_RPM       100.0f
+#define MOTOR_BRAKE_ZERO_RPM          5.0f
+#define MOTOR_BRAKE_SETTLE_MS       100U
+#define MOTOR_BRAKE_TIMEOUT_MS     5000U
 
 /* Protocol v4 over classic extended CAN. */
 #ifndef MOTOR_RUN_ILIMIT_MA
@@ -127,7 +162,7 @@
 #define MOTOR_REAR_SIGN 1
 #endif
 #define MOTOR_REAR_TORQUE_LIMIT_NM ((float)MOTOR_REAR_ILIMIT_MA / MOTOR_REAR_IQ_MA_PER_NM)
-#define MOTOR_REAR_TRIP_RPM WHEEL_TRIP_SPEED_RPM
+#define MOTOR_REAR_TRIP_RPM 2000.0f
 #define MOTOR_REAR_TEST_MAX_MS 600000U
 #define MOTOR_REAR_DEFAULT_TARGET_RPM 20.0f
 /* Rear speed PI runs locally in FOC; host streams RPM at 50 Hz.
@@ -136,7 +171,7 @@
 #define MOTOR_REAR_ACK_TIMEOUT_MS 60U
 #define MOTOR_REAR_FEEDBACK_TIMEOUT_MS 80U
 #define MOTOR_REAR_START_TIMEOUT_MS 100U
-#define MOTOR_REAR_SPEED_LIMIT_RPM WHEEL_TRIP_SPEED_RPM /* Exclusive: do not command the trip point. */
+#define MOTOR_REAR_SPEED_LIMIT_RPM MOTOR_REAR_TRIP_RPM /* Exclusive: do not command the trip point. */
 #if MOTOR_REAR_ILIMIT_MA < 50U || MOTOR_REAR_ILIMIT_MA > 50000U
 #error "Rear 1 mOhm current limit must be 50..50000 mA"
 #endif
@@ -182,7 +217,7 @@
 /* Debug byte transport: 3 = wireless, 1 = wired DAPLink (default).
  * Only the selected UART starts debug DMA reception. Rebuild to switch. */
 #ifndef APP_DEBUG_UART
-#define APP_DEBUG_UART          3U
+#define APP_DEBUG_UART          1U
 #endif
 
 /* Shared capture storage: 144 bytes/sample (512 = 72 KiB).

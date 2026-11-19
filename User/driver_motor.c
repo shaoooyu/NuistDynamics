@@ -64,6 +64,8 @@ uint32_t tx_mask, tx_started_ms, stop_feedback_count;
 float torque_request_nm;
 float speed_request_rpm;
 bool speed_mode;
+bool braking, brake_settling;
+uint32_t brake_started_ms, brake_settle_ms;
 foc_feedback_assembler_t assembler;
 /* RX only publishes a mailbox. TIM7 owns all transactions and public status.
  * Mask the short mailbox copy: TIM7 has higher priority than FDCAN RX. */
@@ -129,6 +131,7 @@ static void capture_first_stop(motor_context_t *m, uint32_t now, driver_motor_st
 static void begin_stop(motor_context_t *m, bool emergency, uint32_t now) {
     if (emergency) capture_first_stop(m, now, MOTOR_STOP_OTHER);
     if (emergency) m->fault_latched = true;
+    m->braking = m->brake_settling = false;
     m->enable_requested = false; m->torque_request_nm = 0.0f; m->ack_seen = m->running_seen = false;
     m->speed_request_rpm = 0.0f;
     driver_motor_feedback[m->id].enabled = false;
@@ -201,6 +204,13 @@ static bool send_control(motor_context_t *m, uint32_t now) {
     }
     /* No balance torque until a zero-Iq command has actually been accepted. */
     float current = m->running_seen ? m->torque_request_nm * m->ma_per_nm * m->sign : 0.0f;
+    if (m->braking) {
+        /* Both values use raw FOC axis: braking must oppose measured motion
+         * regardless of the vehicle's MOTOR_REACTION_SIGN installation. */
+        float rpm = (float)m->peer.rpm_x10 * 0.1f;
+        float limit = fminf((float)MOTOR_BRAKE_ILIMIT_MA, (float)m->limit_ma);
+        current = -fmaxf(-1.0f, fminf(1.0f, rpm / MOTOR_BRAKE_TAPER_RPM)) * limit;
+    }
     current = fmaxf(-(float)m->limit_ma, fminf((float)m->limit_ma, current));
     int16_t iq = (int16_t)(current * 0.5f); /* v4: 2 mA/unit, toward zero. */
     uint8_t data[8] = {(uint8_t)iq, (uint8_t)((uint16_t)iq >> 8),
@@ -358,6 +368,7 @@ bool driver_motor_enable(driver_motor_id_t id, bool enable) {
         if (!driver_motor_stopped_for(m->id)) begin_stop(m, false, HAL_GetTick());
         return true;
     }
+    if (m->braking) return false;
     if (m->enable_requested) return !m->fault_latched && !m->speed_mode;
     if (!driver_motor_prepared_for(m->id) || !near_stopped(m)) return false;
     m->enable_requested = true; m->stop_confirmed = false;
@@ -365,6 +376,20 @@ bool driver_motor_enable(driver_motor_id_t id, bool enable) {
     m->speed_mode = m->diag->speed_mode = false;
     m->speed_request_rpm = 0.0f; m->diag->last_control_rpm_x10 = 0;
     transition(m, SETUP_QUERY, HAL_GetTick()); return true;
+}
+bool driver_motor_brake(void) {
+    motor_context_t *m = motor(DRIVER_MOTOR_REACTION_WHEEL);
+    if (!m) return false;
+    uint32_t now = HAL_GetTick();
+    if (m->braking) return true;
+    if (m->setup_state != SETUP_STREAM || !m->running_seen || m->speed_mode ||
+        m->fault_latched || m->rx_error || !fresh(m, now) ||
+        (m->peer.status & (FAULT_BITS | REJECTED)) || !(m->peer.status & SPEED) ||
+        fabsf((float)m->peer.rpm_x10 * 0.1f) <= MOTOR_BRAKE_ZERO_RPM)
+        return driver_motor_enable(DRIVER_MOTOR_REACTION_WHEEL, false);
+    m->braking = true; m->brake_settling = false; m->brake_started_ms = now;
+    m->torque_request_nm = 0.0f;
+    return true;
 }
 bool driver_motor_set_torque(driver_motor_id_t id, float torque_nm) {
     motor_context_t *m = motor(id);
@@ -503,7 +528,19 @@ static void tick_motor(motor_context_t *m) {
             fault_stop(m, MOTOR_STOP_START_TIMEOUT, now);
         else if (fabsf((float)m->peer.rpm_x10 * 0.1f) >= m->trip_rpm)
             fault_stop(m, MOTOR_STOP_OVERSPEED, now);
-        else if (!m->tx_mask && (!m->control_sent || (uint32_t)(now-m->last_send_ms) >= m->control_ms)) {
+        else if (m->braking && (uint32_t)(now-m->brake_started_ms) >= MOTOR_BRAKE_TIMEOUT_MS)
+            fault_stop(m, MOTOR_STOP_BRAKE_TIMEOUT, now);
+        if (m->setup_state == SETUP_STREAM && m->braking && new_feedback) {
+            if (fabsf((float)m->peer.rpm_x10 * 0.1f) > MOTOR_BRAKE_ZERO_RPM) {
+                m->brake_settling = false;
+            } else if (!m->brake_settling) {
+                m->brake_settling = true; m->brake_settle_ms = now;
+            } else if ((uint32_t)(now-m->brake_settle_ms) >= MOTOR_BRAKE_SETTLE_MS) {
+                m->goal = QUERY; begin_stop(m, false, now);
+            }
+        }
+        if (m->setup_state == SETUP_STREAM && !m->tx_mask &&
+            (!m->control_sent || (uint32_t)(now-m->last_send_ms) >= m->control_ms)) {
             uint32_t failures = m->diag->tx_fail;
             if (!send_control(m, now) && m->diag->tx_fail != failures)
                 fault_stop(m, MOTOR_STOP_TX_REJECTED, now);
