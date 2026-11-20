@@ -9,7 +9,7 @@
 #include <string.h>
 
 #define STORAGE_MAGIC 0x4E444335UL
-/* v5..v8 read-only migration: old factory wheel trip becomes 4000 rpm.
+/* v5..v8 read-only migration: old factory wheel trip becomes the current default.
  * Other tuning is preserved and newly introduced branches default OFF. */
 #define STORAGE_VERSION 9UL
 #define STORAGE_COMMIT UINT64_C(0x53A6C901B24E7D08)

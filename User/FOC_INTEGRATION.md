@@ -23,7 +23,7 @@
 | 软件力矩上限 | 1.6 N·m | 限流除以换算系数；用户限幅可更低 |
 | 电流斜坡 | 0 | 直接更新参考，仍受 FOC 电流环及物理约束 |
 | 入场倾角 / 轮速 | 绝对偏差 <5° / 绝对轮速 <100 rpm | 相对标定直立点检查倾角 |
-| 运行倾倒 / 超速停机 | 15° / 4000 rpm | 飞轮软件保护门限，不是可恢复范围或机械额定值 |
+| 运行倾倒 / 超速停机 | 15° / 当前默认 3000 rpm | 飞轮硬上限见 `WHEEL_TRIP_SPEED_RPM`，不是机械额定值 |
 | IMU / 电机反馈 / ACK 超时 | 20 / 50 / 20 ms | ACK 必须有效且持续推进 |
 | ARMING / 首目标通电 / 停止确认 | 2 s / 50 ms / 200 ms | 初始零电流等待与输出关闭确认 |
 | 独立标定限流 / 转速 | 4 A / 300 rpm | 与正常应用分开 |
@@ -66,7 +66,7 @@ FOC 正常 ARM 和 ARM_SPEED 都只清理旧接收命令、建立新会话并保
 | 目标加减速斜坡 | 10 rpm/s（FOC 默认） |
 | 速度 PI 输出 Iq 斜坡 | 增幅 5 A/s、回落 30 A/s；换向先回零（FOC 默认） |
 | 运行限流 / 力矩 | 50 A / ±1.6 N·m，与飞轮配置联动 |
-| 超速保护 | 后轮 2000 rpm；飞轮 4000 rpm |
+| 超速保护 | 后轮 2000 rpm；飞轮见 `WHEEL_TRIP_SPEED_RPM` |
 | 串口单次运行时间 | 默认 1000 ms，最多 5000 ms |
 
 这些是用户指定的 FOC 默认参数，尚未按后轮实际负载验证；本次不加入 Flash 参数或调参菜单。INIT 电流仍由 FOC 校准流程单独管理。以默认 10 rpm/s，从静止到参考 30 rpm 约需 3 秒，实际转速还受负载影响。
@@ -124,7 +124,7 @@ python tools/build_gcc.py --node 1 --output output/node1
 3. 等机械接近静止，检查实际 PID、直立偏置、IMU/电机方向。增益源码默认全零；有效版本 4 存档可能覆盖。`check` 检查入场条件，`status` 中 prepared、stopped 和故障状态用于确认。
 4. 首页长按中键约 1 s，或发 `balance start`。进入 ARMING 后 QUERY → ARM → 零 Iq，等待本次零指令回执、有效速度及 RUN/POWERED，才进入 BALANCE。启动平衡不会隐式 INIT。
 5. 首页短按中键或 `balance stop` 撤销请求并停止。驱动取消待发送旧目标，发送 STOP，等待新完整反馈确认 SESSION/RUN/POWERED 关闭、INIT 结束。`stopped=1` 表示输出关闭，飞轮仍可能惯性转动；确认前拒绝重启和参数写入。
-6. 异常先保存 `fault show`、`log show`、`status detail`。撤销启动请求，再显式清故障；后台执行 STOP → QUERY → CLEAR，成功留在 STOP。对齐失效时重新 INIT，不会自动恢复平衡。
+6. 异常先保存 `fault show`、`log show`、`status detail`。撤销启动请求，再显式清故障。主控单纯超速用普通 STOP 保留对齐；确认输出关闭、轮速低于 100 rpm、FOC 无故障且仍已对齐时，只清主控故障，无需 INIT。FOC 自身故障等情况仍执行 STOP → QUERY → CLEAR；对齐失效时重新 INIT。成功留在 STOP，不会自动恢复平衡。
 
 `accepted` 只是请求受理。参数操作、启动条件、串口诊断和采集结束的完整语义见对应文档；`capture stop` 只停止采集。
 

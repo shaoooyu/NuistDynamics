@@ -18,6 +18,12 @@ volatile app_control_mode_t app_control_mode;
 volatile float app_control_torque_nm;
 static bool initialized;
 static app_control_margin_t saturation;
+static app_control_periodic_audit_t periodic_audit;
+app_control_periodic_audit_t app_control_periodic_audit(void) {
+    uint32_t mask=__get_PRIMASK(); __disable_irq();
+    app_control_periodic_audit_t result=periodic_audit;
+    __set_PRIMASK(mask); return result;
+}
 app_control_margin_t app_control_margins(void) {
     uint32_t mask=__get_PRIMASK(); __disable_irq();
     app_control_margin_t m=saturation;
@@ -159,7 +165,10 @@ static void change_mode(app_control_mode_t mode)
         app_debug_mode_changed((uint32_t)app_control_mode, (uint32_t)mode);
         app_control_mode = mode;
         saturation.base_continuous_ms=saturation.final_continuous_ms=0;
-        if(mode==APP_CONTROL_BALANCE) saturation=(app_control_margin_t){0};
+        if(mode==APP_CONTROL_BALANCE) {
+            saturation=(app_control_margin_t){0};
+            periodic_audit=(app_control_periodic_audit_t){.epoch_ms=HAL_GetTick()};
+        }
         app_balance_reset();
         app_moving_bias_reset();
         app_periodic_reset();
@@ -182,6 +191,7 @@ void app_control_init(void)
     app_control_mode = APP_CONTROL_STOP;
     app_control_torque_nm = 0.0f;
     reaction_stop_required = false;
+    periodic_audit=(app_control_periodic_audit_t){0};
     rear_enable_submitted = false;
     parameter_update_active = false;
     steering_center_hold = false;
@@ -548,8 +558,18 @@ void app_control_publish_status(void)
 
 void app_control_tick(void)
 {
+    /* The owner controls freshness even when recording is off. Preserve the
+     * preceding result for the moving-reference guard before publishing this
+     * tick's validity; the recorder must never clear controller state. */
+#if APP_MOVING_REFERENCE_ENABLE
+    bool previous_balance_valid = app_balance_debug.valid;
+#endif
+    app_balance_debug.valid = false;
     if (!initialized) return;
     uint32_t now_ms = HAL_GetTick();
+    if(periodic_audit.epoch_ms && !periodic_audit.rear_fault_ms &&
+       driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].fault)
+        periodic_audit.rear_fault_ms=now_ms;
     if (rear_stop_pending && !rear_enable_submitted &&
         driver_motor_stopped_for(DRIVER_MOTOR_REAR_WHEEL)) rear_stop_pending = false;
     /* TIM7独立转向：不依赖主循环发布或平衡run，后轮停机路径不得覆盖。 */
@@ -700,7 +720,7 @@ void app_control_tick(void)
             .guarded=app_identify_active() || input.previous_final_clipped ||
                 saturation.base_continuous_ms!=0U ||
                 fabsf(input.roll_rate_rad_s)>APP_MOVING_RATE_GATE_RAD_S ||
-                (app_balance_debug.valid &&
+                (previous_balance_valid &&
                  fabsf(input.roll_rad-app_balance_debug.dynamic_roll_ref_rad)>APP_MOVING_ANGLE_GATE_RAD)
         };
         app_moving_bias_update(&bias,tuning,CONTROL_PERIOD_MS);
@@ -742,6 +762,13 @@ void app_control_tick(void)
             .base_nm=app_control_torque_nm+injection,.torque_limit_nm=limit
         };
         float periodic_nm=app_periodic_update(&tuning->periodic,&periodic_input,CONTROL_PERIOD_MS);
+        /* Count the actual return used by this owner, not the 10 Hz debug
+         * snapshot. Gating resets must not erase evidence of an earlier pulse. */
+        if(!periodic_audit.rear_fault_ms && periodic_nm!=0.0f) {
+            if(!periodic_audit.nonzero_ticks) periodic_audit.first_nonzero_ms=now_ms;
+            ++periodic_audit.nonzero_ticks;
+            periodic_audit.peak_nm=fmaxf(periodic_audit.peak_nm,fabsf(periodic_nm));
+        }
         float total=app_control_torque_nm+injection+periodic_nm;
         bool final_clip=fabsf(total)>limit;
         saturation.base_continuous_ms=base_clip ? saturation.base_continuous_ms+CONTROL_PERIOD_MS : 0;

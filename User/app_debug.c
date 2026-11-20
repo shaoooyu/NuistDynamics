@@ -827,9 +827,12 @@ static bool rear_command(char *input, uint32_t id)
             p.status, p.status>>8, p.vbus_mv, p.setup_operation, p.setup_result,
             motor_setup_result_name(p.setup_result), d.first_stop.peer.setup_operation,
             d.first_stop.peer.setup_result, motor_setup_result_name(d.first_stop.peer.setup_result));
-        reply(id, "result=ok rear=1 control_mode=%s rpm_cmd_x10=%ld first_mode=%s first_rpm_cmd_x10=%ld",
+        app_control_periodic_audit_t audit=app_control_periodic_audit();
+        reply(id, "result=ok rear=1 control_mode=%s rpm_cmd_x10=%ld first_mode=%s first_rpm_cmd_x10=%ld p_epoch=%lu p_nz=%lu p_peak=%.6g p_first=%lu p_fault=%lu",
             d.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.last_control_rpm_x10,
-            d.first_stop.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.first_stop.speed_cmd_rpm_x10);
+            d.first_stop.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.first_stop.speed_cmd_rpm_x10,
+            (unsigned long)audit.epoch_ms,(unsigned long)audit.nonzero_ticks,(double)audit.peak_nm,
+            (unsigned long)audit.first_nonzero_ms,(unsigned long)audit.rear_fault_ms);
         return true;
     } else if (!strcmp(verb, "speed")) {
         app_control_rear_status_t s = app_control_rear_status();
@@ -1343,7 +1346,7 @@ static void binary_process(void)
     }
     if (app_capture_moving() && !binary.moving_meta) {
 #if APP_PERIODIC_ENABLE
-#define PERIODIC_METADATA " periodic=harmonic_damping_v1 periodic_hz=10"
+#define PERIODIC_METADATA " periodic=harmonic_damping_v2 periodic_hz=10"
 #else
 #define PERIODIC_METADATA ""
 #endif

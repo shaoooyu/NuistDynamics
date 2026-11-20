@@ -65,6 +65,7 @@ float torque_request_nm;
 float speed_request_rpm;
 bool speed_mode;
 bool braking, brake_settling;
+bool overspeed_stop; /* Host-only speed trip: STOP preserves healthy FOC alignment. */
 uint32_t brake_started_ms, brake_settle_ms;
 foc_feedback_assembler_t assembler;
 /* RX only publishes a mailbox. TIM7 owns all transactions and public status.
@@ -130,7 +131,7 @@ static void capture_first_stop(motor_context_t *m, uint32_t now, driver_motor_st
 }
 static void begin_stop(motor_context_t *m, bool emergency, uint32_t now) {
     if (emergency) capture_first_stop(m, now, MOTOR_STOP_OTHER);
-    if (emergency) m->fault_latched = true;
+    if (emergency) { m->fault_latched = true; m->overspeed_stop = false; }
     m->braking = m->brake_settling = false;
     m->enable_requested = false; m->torque_request_nm = 0.0f; m->ack_seen = m->running_seen = false;
     m->speed_request_rpm = 0.0f;
@@ -143,6 +144,12 @@ static void begin_stop(motor_context_t *m, bool emergency, uint32_t now) {
 }
 static void fault_stop(motor_context_t *m, driver_motor_stop_reason_t reason, uint32_t now) {
     capture_first_stop(m, now, reason);
+    if (m->id == DRIVER_MOTOR_REACTION_WHEEL && reason == MOTOR_STOP_OVERSPEED) {
+        /* A host speed limit does not invalidate encoder electrical alignment.
+         * Still latch a fault and require an explicit stopped recovery. */
+        m->fault_latched = true; m->overspeed_stop = true;
+        m->goal = QUERY; begin_stop(m, false, now); return;
+    }
     begin_stop(m, true, now);
 }
 static bool transmit(motor_context_t *m, uint32_t id, const uint8_t *data, uint32_t length, uint32_t now) {
@@ -505,6 +512,8 @@ static void tick_motor(motor_context_t *m) {
         m->rx_error = false; m->goal = QUERY; fault_stop(m, reason, now);
     }
     m->last_tick_ms = now;
+    if (m->overspeed_stop && new_feedback && (m->peer.status & FAULT_BITS))
+        m->overspeed_stop = false; /* A real FOC fault requires normal recovery. */
     if (new_feedback && m->setup_state != SETUP_STOPPING && m->setup_state != SETUP_FAULT)
         handle_feedback(m, now);
     if (m->setup_state == SETUP_QUERY) {
@@ -553,10 +562,12 @@ static void tick_motor(motor_context_t *m) {
             else transition(m, m->fault_latched ? SETUP_FAULT : SETUP_IDLE, now);
         } else if ((uint32_t)(now-m->state_started_ms) >= MOTOR_STOP_TIMEOUT_MS) {
             capture_first_stop(m, now, MOTOR_STOP_CONFIRM_TIMEOUT);
+            m->overspeed_stop = false;
             m->fault_latched = true; transition(m, SETUP_FAULT, now);
         } else if (!m->setup_sent || (uint32_t)(now-m->last_send_ms) >= 20U) {
             uint8_t empty = 0U;
-            if (transmit(m, m->fault_latched ? m->estop_id : m->stop_id, &empty, FDCAN_DLC_BYTES_0, now)) m->setup_sent = true;
+            if (transmit(m, m->fault_latched && !m->overspeed_stop ? m->estop_id : m->stop_id,
+                         &empty, FDCAN_DLC_BYTES_0, now)) m->setup_sent = true;
         }
     }
     /* Keep best-effort shutdown active even if the stop acknowledgement was lost. */
@@ -657,6 +668,21 @@ bool driver_motor_clear_fault_for(driver_motor_id_t id) {
     if (!m) return false;
     if (!initialized || m->enable_requested ||
         (m->setup_state != SETUP_FAULT && m->setup_state != SETUP_IDLE)) return false;
+    /* The peer's CLEAR discards alignment even when it has no fault. Avoid it
+     * for a host-only stop, but only after fresh STOP confirmation, low speed,
+     * valid alignment, and with no CAN or FOC error. Never auto-restart. */
+    if (id == DRIVER_MOTOR_REACTION_WHEEL && (!m->fault_latched || m->overspeed_stop) &&
+        !m->rx_error && !hfdcan1.ErrorCode &&
+        !(hfdcan1.Instance->PSR & (FDCAN_PSR_BO | FDCAN_PSR_EP)) &&
+        driver_motor_stopped_for(id) && (m->peer.status & ALIGNED) &&
+        !(m->peer.status & (FAULT_BITS | REJECTED))) {
+        if (!near_stopped(m)) return false; /* Wait for wheel speed, preserve calibration. */
+        m->fault_latched = m->overspeed_stop = false;
+        m->diag->first_stop = (driver_motor_stop_diag_t){0};
+        m->goal = QUERY; transition(m, SETUP_IDLE, HAL_GetTick());
+        driver_motor_feedback[id].fault = false;
+        return true;
+    }
     /* Bus-off sets CCCR.INIT without stopping the HAL handle. Clear only INIT
      * to request CAN's hardware recovery sequence; configuration stays intact.
      * Never call HAL_FDCAN_Stop here: its SysTick-based polling cannot time out

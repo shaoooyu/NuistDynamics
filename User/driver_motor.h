@@ -134,6 +134,8 @@ void driver_motor_trace_cancel(void);
 void driver_motor_rx(uint32_t flags);
 void driver_motor_error(void);
 void driver_motor_can_error(uint32_t flags);
+/* Healthy aligned FOC after a host-only stop: clear locally once stopped and
+ * below the arm speed. Remote faults still use STOP/QUERY/CLEAR (may need INIT). */
 bool driver_motor_clear_fault(void);
 
 bool driver_motor_estop(void);

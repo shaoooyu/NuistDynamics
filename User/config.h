@@ -115,7 +115,7 @@
 #define WHEEL_ARM_SPEED_RPM         100.0f
 #define WHEEL_TRIP_SPEED_RPM        3000.0f
 /* Operator stop: opposing current, tapered below 100 rpm to avoid reversal. */
-#define MOTOR_BRAKE_ILIMIT_MA       MOTOR_RUN_ILIMIT_MA
+#define MOTOR_BRAKE_ILIMIT_MA       MOTOR_RUN_ILIMIT_MA / 2
 #define MOTOR_BRAKE_TAPER_RPM       100.0f
 #define MOTOR_BRAKE_ZERO_RPM          5.0f
 #define MOTOR_BRAKE_SETTLE_MS       100U

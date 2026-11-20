@@ -10,6 +10,9 @@
  * Two RHSs share the matrix. No heap, no ring buffer, bounded phase. */
 static struct {
     float normal[N][N+2], angle[8], rate[8], bank20[8];
+    /* Keep the executable predictor separate from the next fitted model.
+     * rate[] is tested on the following window before it may drive ON. */
+    float validated_rate[8];
     float phase, progress, target, previous_output;
     float residual_sum, rate_sum, cross_sum, predicted_sum;
     uint32_t elapsed_ms, settle_ms, samples, cycles, window_ms;
@@ -83,7 +86,8 @@ float app_periodic_update(const app_periodic_tuning_t *c,const app_periodic_inpu
     if(!in->eligible || !supported || in->rear_rpm<2 || in->rear_rpm>60 ||
        fabsf(in->rate_raw_rad_s)>.034906585f || fabsf(in->rate_filtered_rad_s)>.034906585f) {
         app_periodic_reset();state.mode=mode;
-        app_periodic_debug.flags=APP_PERIODIC_ENABLED|APP_PERIODIC_GATED;return 0;
+        app_periodic_debug.flags=APP_PERIODIC_ENABLED|APP_PERIODIC_GATED|
+            (mode==2 ? APP_PERIODIC_ON:0U);return 0;
     }
     float dt=dt_ms*.001f, step=PI*in->rear_rpm/60*dt;
     state.phase+=step;if(state.phase>=2*PI) state.phase-=2*PI;
@@ -123,6 +127,11 @@ float app_periodic_update(const app_periodic_tuning_t *c,const app_periodic_inpu
                 float ratio=state.valid && state.rate_sum>1e-8f ? sqrtf(state.residual_sum/state.rate_sum):1;
                 float correlation=state.cross_sum/sqrtf(fmaxf(1e-20f,state.rate_sum*state.predicted_sum));
                 bool ready=state.valid && state.rate_sum/state.samples>3.0461742e-8f && ratio<=.75f && correlation>=.7f;
+                /* The residuals above validate the OLD coefficients. solve()
+                 * replaces rate[] with a fit of this window; that new fit has
+                 * not seen its validation window yet. Never authorize it with
+                 * the old model's score. */
+                if(ready) memcpy(state.validated_rate,state.rate,sizeof(state.rate));
                 bool valid=solve();state.ready=valid && ready;state.valid=valid;++state.cycles;
                 app_periodic_debug.prediction_error_ratio=ratio;
                 if(valid && fabsf(state.target-20)<.05f) { memcpy(state.bank20,state.angle,sizeof(state.angle));state.bank_valid=true; }
@@ -131,7 +140,8 @@ float app_periodic_update(const app_periodic_tuning_t *c,const app_periodic_inpu
         }
     }
     float angle=state.valid ? predict(state.angle,h):0;
-    float q=state.valid ? predict(state.rate,h):0;
+    float q=state.ready ? predict(state.validated_rate,h) :
+        (state.valid ? predict(state.rate,h):0);
     float transfer=0;
     if(state.bank_valid && fabsf(state.target-30)<.05f) {
         float shifted[8];basis(state.phase-.63704517698f,shifted);

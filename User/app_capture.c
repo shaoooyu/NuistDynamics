@@ -391,7 +391,6 @@ void app_capture_control_begin(void)
      * Bit 6 means a new IMU frame in this capture; bit 7 controller ran. */
     capture.pending.flags = (imu.valid ? 1U : 0U) |
         ((imu.valid && (uint32_t)(capture.pending.ms - imu.timestamp_ms) <= IMU_TIMEOUT_MS) ? 4U : 0U);
-    app_balance_debug.valid = false;
     capture.start_cycles = DWT->CYCCNT;
 }
 

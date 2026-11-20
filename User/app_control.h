@@ -45,6 +45,14 @@ typedef struct {
     uint32_t base_continuous_ms, base_total_ms, final_continuous_ms, final_total_ms;
 } app_control_margin_t;
 app_control_margin_t app_control_margins(void);
+/* Independent, full-control-rate accounting at the periodic summing point.
+ * Survives recorder resets and STOP, freezes at the first observed rear fault,
+ * starts a new epoch only when entering BALANCE. Not measured motor torque. */
+typedef struct {
+    uint32_t epoch_ms, nonzero_ticks, first_nonzero_ms, rear_fault_ms;
+    float peak_nm;
+} app_control_periodic_audit_t;
+app_control_periodic_audit_t app_control_periodic_audit(void);
 void app_control_init(void);
 /* Requests return APP_REQUEST_OK (zero) on acceptance, otherwise a reason. */
 app_control_request_result_t app_control_request_prepare(void);
