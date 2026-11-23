@@ -154,7 +154,7 @@ int main(void)
 #if APP_CONTROL_ENABLE
   static const driver_motor_config_t motor_config[DRIVER_MOTOR_COUNT] = {
     {0x203U, 0x281U}, /* Reaction wheel: v4 classic extended CAN, three RX IDs. */
-    {0U, 0U}          /* Rear-wheel FOC is intentionally unassigned. */
+    {0x213U, 0x291U}  /* Rear FOC: MOTOR_CAN_NODE=1, independent torque stream. */
   };
 
   if (!driver_uart_init() ||

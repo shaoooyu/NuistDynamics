@@ -25,7 +25,9 @@ _Static_assert(APP_DEBUG_STREAM_500_DIVIDER > 0U, "500 Hz stream divider must be
 typedef struct {
     uint32_t tick, ms, cycles, period, work, imu_seq, imu_age, motor_age;
     uint32_t mode, faults, flags;
-    float roll, rate, wheel_rpm, torque, roll_ref, rate_ref;
+    float roll, rate, wheel_rpm;
+    union { float torque; float rear_target_rpm; };
+    float roll_ref, rate_ref;
     int16_t iq_cmd_2ma, iq_2ma; /* CAN Iq uses 2 mA units; export restores mA. */
     uint16_t foc_status, ilimit, tx_seq, ack_seq;
     int16_t vq_mv;
@@ -53,7 +55,7 @@ static struct {
     uint32_t period_min, period_max, work_max, overruns, repeated, skipped;
     uint32_t sample_divider, divider_count;
     app_balance_tuning_t tuning;
-    bool identify;
+    bool identify, rear;
     uint8_t identify_profile;
     unsigned filter_mode;
     unsigned dynamic_mode;
@@ -89,8 +91,9 @@ app_capture_perf_t app_capture_perf(void)
 
 static void snapshot_motor(debug_sample_t *s)
 {
-    driver_motor_feedback_t motor = driver_motor_feedback[0];
-    driver_motor_protocol_feedback_t foc = driver_motor_protocol_feedback[0];
+    driver_motor_id_t node = capture.rear ? DRIVER_MOTOR_REAR_WHEEL : DRIVER_MOTOR_REACTION_WHEEL;
+    driver_motor_feedback_t motor = driver_motor_feedback[node];
+    driver_motor_protocol_feedback_t foc = driver_motor_protocol_feedback[node];
     s->motor_age = motor.valid ? (uint32_t)(HAL_GetTick() - motor.timestamp_ms) : UINT32_MAX;
     s->wheel_rpm = motor.speed_rpm;
     s->flags = (s->flags & ~58U) | (motor.valid ? 2U : 0U) |
@@ -98,6 +101,15 @@ static void snapshot_motor(debug_sample_t *s)
         (motor.enabled ? 16U : 0U) | (motor.fault ? 32U : 0U);
     s->iq_cmd_2ma = (int16_t)(driver_motor_diag.last_control_iq_ma / 2);
     s->tx_seq = driver_motor_diag.last_control_sequence;
+    if (capture.rear) {
+        driver_motor_diag_t diag;
+        driver_motor_get_diag_for(DRIVER_MOTOR_REAR_WHEEL, &diag);
+        /* Both speeds use the raw FOC shaft axis, not the body-axis sign. */
+        s->rear_target_rpm = (float)diag.last_control_rpm_x10 * 0.1f;
+        s->wheel_rpm = (float)foc.rpm_x10 * 0.1f;
+        s->iq_cmd_2ma = 0; /* Local rear PI command is not in CAN feedback. */
+        s->tx_seq = diag.last_control_sequence;
+    }
     s->iq_2ma = (int16_t)(foc.iq_ma / 2);
     s->foc_status = foc.status; s->ilimit = foc.ilimit_ma;
     s->ack_seq = foc.applied_control_sequence;
@@ -126,7 +138,7 @@ app_capture_status_t app_capture_status(void)
 }
 
 /* Main-loop lifecycle, sampling only in TIM7; both modes share the buffer. */
-static bool start_capture(bool new_imu_only, uint32_t divider, bool stream, bool identify)
+static bool start_capture(bool new_imu_only, uint32_t divider, bool stream, bool identify, bool rear)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
@@ -147,6 +159,7 @@ static bool start_capture(bool new_imu_only, uint32_t divider, bool stream, bool
     capture.tuning = *app_balance_current_tuning();
     capture.revision=app_config_revision();
     capture.identify = identify;
+    capture.rear = rear;
     capture.identify_profile = app_identify_snapshot().profile;
     capture.filter_mode = app_balance_rate_filter_mode();
     capture.dynamic_mode = app_balance_dynamic_mode();
@@ -158,18 +171,34 @@ static bool start_capture(bool new_imu_only, uint32_t divider, bool stream, bool
 
 bool app_capture_start(bool imu_only, uint32_t divider)
 {
-    return start_capture(imu_only, divider, false, false);
+    return start_capture(imu_only, divider, false, false, false);
+}
+
+bool app_capture_rear_start(void)
+{
+    /* 100 Hz cache snapshots, 512 points; does not command either motor. */
+    return start_capture(false, APP_DEBUG_STREAM_100_DIVIDER, false, false, true);
 }
 
 bool app_capture_stream_start(uint32_t divider)
 {
-    return start_capture(false, divider, true, false);
+    return start_capture(false, divider, true, false, false);
+}
+
+bool app_capture_rear_stream_start(uint32_t divider)
+{
+    return start_capture(false, divider, true, false, true);
+}
+
+unsigned app_capture_stream_header_rows(void)
+{
+    return capture.rear ? 2U : APP_CAPTURE_HEADER_ROWS;
 }
 
 bool app_capture_identification_start(void)
 {
 #if APP_IDENTIFICATION_ENABLE
-    return start_capture(false, 1U, true, true);
+    return start_capture(false, 1U, true, true, false);
 #else
     return false;
 #endif
@@ -431,6 +460,13 @@ void app_capture_binary_frame(uint8_t *frame, uint8_t type,
 
 static int format_sample(const debug_sample_t *s, char *line, size_t capacity)
 {
+    if (capture.rear) return snprintf(line, capacity,
+        "%lu,%lu,%.6g,%.6g,%ld,%d,%u,%u,%lu,%lu,%u,%u,%u\r\n",
+        (unsigned long)s->tick, (unsigned long)s->ms,
+        (double)s->rear_target_rpm, (double)s->wheel_rpm, (long)s->iq_2ma * 2L,
+        (int)s->vq_mv, (unsigned)s->vbus_mv, (unsigned)s->ilimit,
+        (unsigned long)s->motor_age, (unsigned long)s->flags,
+        (unsigned)s->foc_status, (unsigned)s->tx_seq, (unsigned)s->ack_seq);
     return snprintf(line, capacity,
         "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%d,%d,%u,%u,%u,%u,%d,%u\r\n",
         (unsigned long)s->tick, (unsigned long)s->ms, (unsigned long)s->cycles,
@@ -541,11 +577,39 @@ void app_capture_stream_finish(void)
         capture.phase = APP_CAPTURE_DONE;
 }
 
+static int format_stream_footer(uint32_t row, char *line, size_t capacity)
+{
+    if (capture.phase != APP_CAPTURE_DRAINING || capture.queued != 0U) return 0;
+    driver_uart_stats_t uart;
+    driver_uart_get_stats(&uart);
+    if (row == 0U) return snprintf(line, capacity,
+        "# stream_end samples=%lu dropped=%lu ticks=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu uart_errors=%lu tx_aborts=%lu\r\n",
+        (unsigned long)capture.count, (unsigned long)capture.dropped, (unsigned long)capture.tick,
+        (unsigned long)(capture.period_min == UINT32_MAX ? 0U : capture.period_min),
+        (unsigned long)capture.period_max, (unsigned long)capture.work_max,
+        (unsigned long)capture.overruns, (unsigned long)uart.uart_errors, (unsigned long)uart.tx_aborts);
+    return row == 1U ? snprintf(line, capacity, "# end\r\n") : 0;
+}
+
 int app_capture_format_row(uint32_t row, char *line, size_t capacity)
 {
+    bool stream = capture.phase == APP_CAPTURE_STREAMING || capture.phase == APP_CAPTURE_DRAINING;
+    if (capture.rear) {
+        if (!stream && (capture.phase != APP_CAPTURE_READY || row > capture.count + 2U)) return 0;
+        if (stream && row >= 2U) return format_stream_footer(row - 2U, line, capacity);
+        if (stream && row == 0U) return snprintf(line, capacity,
+            "# rear_stream_v1 source=can_cache axis=foc_shaft sample_ms=%lu target=last_transmitted_speed repeated_feedback=possible\r\n",
+            (unsigned long)(capture.sample_divider * CONTROL_PERIOD_MS));
+        if (row == 0U) return snprintf(line, capacity,
+            "# rear_capture_v1 source=can_cache axis=foc_shaft samples=%lu sample_ms=%lu target=last_transmitted_speed repeated_feedback=possible\r\n",
+            (unsigned long)capture.count, (unsigned long)(capture.sample_divider * CONTROL_PERIOD_MS));
+        if (row == 1U) return snprintf(line, capacity,
+            "tick,ms,target_rpm,rpm,iq_ma,vq_mv,vbus_mv,limit_ma,feedback_age_ms,flags,foc_status,tx_seq,ack_seq\r\n");
+        if (row == capture.count + 2U) return snprintf(line, capacity, "# end\r\n");
+        return format_sample(&capture.samples[row - 2U], line, capacity);
+    }
     if(row>=3U && row<APP_CAPTURE_HEADER_ROWS-1U) return app_capture_config_meta(row-3U,line,capacity);
     if(row>=APP_CAPTURE_HEADER_ROWS-1U) row-=APP_CAPTURE_HEADER_ROWS-4U;
-    bool stream = capture.phase == APP_CAPTURE_STREAMING || capture.phase == APP_CAPTURE_DRAINING;
     if (!stream && (capture.phase != APP_CAPTURE_READY || row > capture.count + 4U)) return 0;
     driver_uart_stats_t uart;
     driver_uart_get_stats(&uart);
@@ -594,14 +658,7 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
         return snprintf(line, capacity, "tick,ms,cycles,period_cycles,work_cycles,imu_seq,imu_age_cycles,motor_age_ms,mode,faults,flags,roll_rad,rate_rad_s,wheel_rpm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s,iq_cmd_ma,iq_ma,foc_status,ilimit_ma,tx_seq,ack_seq,vq_mv,vbus_mv\r\n");
     }
     if (stream) {
-        if (capture.phase != APP_CAPTURE_DRAINING || capture.queued != 0U) return 0;
-        if (row == 4U) return snprintf(line, capacity,
-            "# stream_end samples=%lu dropped=%lu ticks=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu uart_errors=%lu tx_aborts=%lu\r\n",
-            (unsigned long)capture.count, (unsigned long)capture.dropped, (unsigned long)capture.tick,
-            (unsigned long)(capture.period_min == UINT32_MAX ? 0U : capture.period_min),
-            (unsigned long)capture.period_max, (unsigned long)capture.work_max,
-            (unsigned long)capture.overruns, (unsigned long)uart.uart_errors, (unsigned long)uart.tx_aborts);
-        return row == 5U ? snprintf(line, capacity, "# end\r\n") : 0;
+        return format_stream_footer(row - 4U, line, capacity);
     }
     if (row < capture.count + 4U) {
         return format_sample(&capture.samples[row - 4U], line, capacity);

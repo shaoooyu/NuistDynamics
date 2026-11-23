@@ -38,13 +38,24 @@ static uint32_t arming_started_ms;
  * Clear after stop submission; the driver owns the physical stop handshake. */
 static bool reaction_stop_required;
 static bool rear_enable_submitted;
+typedef enum { REAR_INIT, REAR_CLEAR, REAR_ARM, REAR_PULSE, REAR_SPEED } rear_operation_t;
+static rear_operation_t rear_operation;
+static uint32_t rear_started_ms, rear_duration_ms;
+/* Held until a fresh output-off confirmation, including after operator STOP. */
+static bool rear_stop_pending;
+static bool rear_speed_active, rear_speed_ready, rear_serial_speed, rear_host_inhibit;
+static uint32_t rear_speed_started_ms;
+static float rear_target_rpm, rear_user_rpm;
 static void stop_rear_outputs(void)
 {
+    if (rear_enable_submitted) rear_stop_pending = true;
     if (rear_enable_submitted &&
         driver_motor_enable(DRIVER_MOTOR_REAR_WHEEL, false)) {
         rear_enable_submitted = false;
     }
-    (void)driver_motor_set_speed(DRIVER_MOTOR_REAR_WHEEL, 0.0f);
+    (void)driver_motor_set_torque(DRIVER_MOTOR_REAR_WHEEL, 0.0f);
+    rear_speed_active = rear_speed_ready = rear_serial_speed = false;
+    rear_target_rpm = 0.0f;
     (void)driver_servo_set_angle(0.0f);
 }
 
@@ -72,20 +83,65 @@ static bool enable_reaction_wheel(void)
     return reaction_stop_required;
 }
 
-static void update_rear_outputs(uint32_t now_ms)
+static bool rear_feedback_ready(uint32_t now)
 {
-    bool run = driver_comm_command.valid && driver_comm_command.run &&
-        (uint32_t)(now_ms - driver_comm_command.timestamp_ms) <= COMMAND_TIMEOUT_MS;
-    if (!run || driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].fault) {
-        stop_rear_outputs();
+    driver_motor_feedback_t f = driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL];
+    return f.valid && !f.fault && isfinite(f.speed_rpm) &&
+        (uint32_t)(now-f.timestamp_ms) <= MOTOR_REAR_FEEDBACK_TIMEOUT_MS &&
+        fabsf(f.speed_rpm) < MOTOR_REAR_TRIP_RPM;
+}
+
+static bool rear_start_speed(float rpm, uint32_t now)
+{
+    if (rear_stop_pending || !rear_feedback_ready(now) ||
+        !driver_motor_prepared_for(DRIVER_MOTOR_REAR_WHEEL) ||
+        !driver_motor_set_speed(DRIVER_MOTOR_REAR_WHEEL, rpm)) return false;
+    rear_enable_submitted = rear_stop_pending = rear_speed_active = true;
+    rear_speed_ready = false;
+    rear_speed_started_ms = now;
+    rear_target_rpm = rpm;
+    return true;
+}
+
+static void rear_speed_tick(uint32_t now)
+{
+    if (!rear_feedback_ready(now)) { app_control_rear_stop(); return; }
+    /* The driver owns the 50 Hz stream; FOC owns the 2 kHz speed loop. */
+    if (!driver_motor_set_speed(DRIVER_MOTOR_REAR_WHEEL, rear_target_rpm)) {
+        app_control_rear_stop(); return;
+    }
+    if (!driver_motor_feedback[1].enabled) {
+        if (rear_speed_ready || (uint32_t)(now-rear_speed_started_ms) >= ARMING_TIMEOUT_MS)
+            app_control_rear_stop();
         return;
     }
-    if (!rear_enable_submitted) {
-        rear_enable_submitted = driver_motor_enable(DRIVER_MOTOR_REAR_WHEEL, true);
+    rear_speed_ready = true;
+}
+
+static void update_rear_outputs(uint32_t now_ms)
+{
+    if (app_identify_active()) { app_control_rear_stop(); return; }
+    if (rear_serial_speed) {
+        if (rear_duration_ms && (uint32_t)(now_ms-rear_started_ms) >= rear_duration_ms) app_control_rear_stop();
+        else rear_speed_tick(now_ms);
+        return;
     }
-    (void)driver_motor_set_speed(DRIVER_MOTOR_REAR_WHEEL,
-                                driver_comm_command.rear_motor_speed_rpm);
+    bool run = driver_comm_command.valid && driver_comm_command.run &&
+        (uint32_t)(now_ms - driver_comm_command.timestamp_ms) <= COMMAND_TIMEOUT_MS;
+    if (!run) {
+        rear_host_inhibit = false;
+        stop_rear_outputs(); return;
+    }
+    float rpm = driver_comm_command.rear_motor_speed_rpm;
+    if (rear_host_inhibit) { stop_rear_outputs(); return; }
+    if (!isfinite(rpm) || fabsf(rpm) >= MOTOR_REAR_SPEED_LIMIT_RPM ||
+        !isfinite(driver_comm_command.steering_rad)) { app_control_rear_stop(); return; }
+    if (!rear_speed_active && !rear_start_speed(rpm, now_ms)) {
+        rear_host_inhibit = true; return;
+    }
+    rear_target_rpm = rpm;
     (void)driver_servo_set_angle(driver_comm_command.steering_rad);
+    rear_speed_tick(now_ms);
 }
 
 /* One-time transition work. Output retries belong to the periodic paths. */
@@ -124,6 +180,11 @@ void app_control_init(void)
     saturation=(app_control_margin_t){0};
     app_identify_init();
     initialized = true;
+    rear_stop_pending = false;
+    rear_speed_active = rear_speed_ready = rear_serial_speed = rear_host_inhibit = false;
+    rear_target_rpm = 0.0f;
+    rear_user_rpm = MOTOR_REAR_DEFAULT_TARGET_RPM;
+    rear_started_ms = rear_duration_ms = 0U;
 }
 
 /* Shared admission for preparation/start. Caller holds the short lock. */
@@ -133,6 +194,13 @@ static app_control_request_result_t start_request_status(bool require_prepared)
     if (parameter_update_active) return APP_REQUEST_PARAMETER_UPDATE;
     if (balance_requested) return APP_REQUEST_RUN_ACTIVE;
     if (app_control_mode != APP_CONTROL_STOP) return APP_REQUEST_WRONG_MODE;
+    if (rear_stop_pending) return APP_REQUEST_MOTOR_BUSY;
+    /* Configured CAN IDs do not prove a rear FOC is connected. A never-seen,
+     * unused rear node must not block flywheel-only operation. Once observed,
+     * keep requiring fresh output-off confirmation even if it disconnects.
+     * Locally requested rear operations are also covered by stop_pending. */
+    if (driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].valid &&
+        !driver_motor_stopped_for(DRIVER_MOTOR_REAR_WHEEL)) return APP_REQUEST_MOTOR_BUSY;
     if (driver_motor_busy()) return APP_REQUEST_MOTOR_BUSY;
     if (!driver_motor_stopped()) return APP_REQUEST_NOT_STOPPED;
     if (require_prepared && !driver_motor_prepared()) return APP_REQUEST_NOT_PREPARED;
@@ -150,6 +218,8 @@ app_control_request_result_t app_control_request_balance(bool enable)
         if (!enable) app_identify_abort(IDENT_MODE);
         balance_requested = enable;
         if (!enable) preparation_requested = false;
+        if (!enable && (rear_enable_submitted || app_control_mode == APP_CONTROL_REAR_TEST))
+            app_control_rear_stop();
     }
     __set_PRIMASK(mask);
     return result;
@@ -173,6 +243,159 @@ app_control_request_result_t app_control_request_prepare(void)
 }
 
 bool app_control_balance_requested(void) { return balance_requested; }
+
+static const char *rear_admission(void)
+{
+    if (!initialized) return "NOT_INITIALIZED";
+    if (parameter_update_active) return "PARAMETER_UPDATE";
+    if (app_control_mode != APP_CONTROL_STOP || balance_requested || preparation_requested)
+        return "NEED_STOP";
+    if (rear_stop_pending) return "REAR_STOP_PENDING";
+    /* Rear-only bench operation does not require an IMU or a connected flywheel.
+     * It must not interrupt an outstanding flywheel preparation/start/stop. */
+    if (reaction_stop_required || driver_motor_feedback[0].enabled) return "FLYWHEEL_ACTIVE";
+    if (app_fault_flags) return "APP_FAULT";
+    return NULL;
+}
+
+static void rear_begin(rear_operation_t operation)
+{
+    rear_operation = operation; rear_started_ms = HAL_GetTick();
+    rear_duration_ms = MOTOR_REAR_TEST_MAX_MS;
+    rear_enable_submitted = true; rear_stop_pending = true;
+    change_mode(APP_CONTROL_REAR_TEST);
+}
+
+const char *app_control_rear_prepare(void)
+{
+    uint32_t mask = __get_PRIMASK(); __disable_irq();
+    const char *error = rear_admission();
+    if (!error && !driver_motor_prepare_for(DRIVER_MOTOR_REAR_WHEEL)) error = "REAR_NOT_STOPPED_OR_FAULT";
+    if (!error) rear_begin(REAR_INIT);
+    __set_PRIMASK(mask); return error;
+}
+
+const char *app_control_rear_arm(void)
+{
+    uint32_t mask = __get_PRIMASK(); __disable_irq();
+    const char *error = rear_admission();
+    if (!error && !driver_motor_enable(DRIVER_MOTOR_REAR_WHEEL, true)) error = "REAR_NOT_PREPARED_OR_MOVING";
+    if (!error) rear_begin(REAR_ARM);
+    __set_PRIMASK(mask); return error;
+}
+
+const char *app_control_rear_torque(float torque_nm, uint32_t duration_ms)
+{
+    if (!isfinite(torque_nm) || fabsf(torque_nm) > MOTOR_REAR_TORQUE_LIMIT_NM ||
+        duration_ms == 0U || duration_ms > MOTOR_REAR_TEST_MAX_MS) return "REAR_RANGE";
+    uint32_t mask = __get_PRIMASK(); __disable_irq();
+    const char *error = NULL;
+    driver_motor_feedback_t f = driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL];
+    uint32_t now = HAL_GetTick();
+    if (!initialized || parameter_update_active || app_control_mode != APP_CONTROL_REAR_TEST ||
+        (rear_operation != REAR_ARM && rear_operation != REAR_PULSE) ||
+        (uint32_t)(now - rear_started_ms) >= rear_duration_ms ||
+        !f.valid || !f.enabled || f.fault || (uint32_t)(now - f.timestamp_ms) > MOTOR_REAR_FEEDBACK_TIMEOUT_MS)
+        error = "REAR_NOT_RUNNING";
+    else if (!driver_motor_set_torque(DRIVER_MOTOR_REAR_WHEEL, torque_nm)) error = "DRIVER_REJECTED";
+    else { rear_operation = REAR_PULSE; rear_started_ms = now; rear_duration_ms = duration_ms; }
+    __set_PRIMASK(mask); return error;
+}
+
+const char *app_control_rear_speed(float rpm, uint32_t duration_ms)
+{
+    if (!isfinite(rpm) || fabsf(rpm) >= MOTOR_REAR_SPEED_LIMIT_RPM ||
+        duration_ms > MOTOR_REAR_TEST_MAX_MS) return "REAR_RANGE";
+    uint32_t mask = __get_PRIMASK(); __disable_irq();
+    uint32_t now = HAL_GetTick();
+    const char *error = NULL;
+    if (!initialized || parameter_update_active || app_fault_flags || app_identify_active())
+        error = "REAR_BUSY";
+    else if (app_control_mode != APP_CONTROL_STOP && app_control_mode != APP_CONTROL_REAR_TEST &&
+             app_control_mode != APP_CONTROL_BALANCE) error = "NEED_STOP_OR_BALANCE";
+    else if (app_control_mode == APP_CONTROL_STOP) error = rear_admission();
+    else if (app_control_mode == APP_CONTROL_BALANCE && !balance_requested) error = "NEED_STOP_OR_BALANCE";
+    else if (app_control_mode == APP_CONTROL_REAR_TEST &&
+             rear_operation != REAR_ARM && rear_operation != REAR_PULSE && rear_operation != REAR_SPEED)
+        error = "REAR_BUSY";
+    if (!error && !rear_feedback_ready(now)) error = "REAR_FEEDBACK";
+    if (!error && !rear_speed_active) {
+        if (app_control_mode == APP_CONTROL_REAR_TEST) error = "REAR_STOP_BEFORE_MODE_CHANGE";
+        else if (!rear_start_speed(rpm, now)) error = "REAR_NOT_PREPARED_OR_STOPPED";
+    }
+    if (!error) {
+        rear_target_rpm = rear_user_rpm = rpm;
+        rear_serial_speed = true; rear_host_inhibit = true;
+        rear_started_ms = now; rear_duration_ms = duration_ms; rear_operation = REAR_SPEED;
+        if (app_control_mode == APP_CONTROL_STOP) change_mode(APP_CONTROL_REAR_TEST);
+    }
+    __set_PRIMASK(mask); return error;
+}
+
+const char *app_control_rear_set_target(float rpm)
+{
+    if (!isfinite(rpm) || fabsf(rpm) >= MOTOR_REAR_SPEED_LIMIT_RPM) return "REAR_RANGE";
+    uint32_t mask = __get_PRIMASK(); __disable_irq();
+    const char *error = !initialized ? "NOT_INITIALIZED" :
+                        parameter_update_active ? "PARAMETER_UPDATE" : NULL;
+    if (!error) {
+        rear_user_rpm = rpm;
+        if (rear_speed_active && rear_serial_speed) rear_target_rpm = rpm;
+    }
+    __set_PRIMASK(mask); return error;
+}
+
+app_control_rear_status_t app_control_rear_status(void)
+{
+    uint32_t mask = __get_PRIMASK(); __disable_irq();
+    app_control_rear_status_t s = {
+        .speed_active = rear_speed_active, .ready = rear_speed_ready,
+        .serial = rear_serial_speed, .host_inhibited = rear_host_inhibit,
+        .target_rpm = rear_target_rpm, .setpoint_rpm = rear_user_rpm,
+        .continuous = rear_speed_active && rear_serial_speed && rear_duration_ms == 0U
+    };
+    __set_PRIMASK(mask); return s;
+}
+
+const char *app_control_rear_clear(void)
+{
+    uint32_t mask = __get_PRIMASK(); __disable_irq();
+    /* CLEAR can recover a stop that never confirmed; it cannot interrupt a test. */
+    const char *error = NULL;
+    if (!initialized || parameter_update_active || app_control_mode != APP_CONTROL_STOP || balance_requested)
+        error = "NEED_STOP";
+    else if (!driver_motor_clear_fault_for(DRIVER_MOTOR_REAR_WHEEL)) error = "DRIVER_REJECTED";
+    else rear_begin(REAR_CLEAR);
+    __set_PRIMASK(mask); return error;
+}
+
+void app_control_rear_stop(void)
+{
+    uint32_t mask = __get_PRIMASK(); __disable_irq();
+    rear_host_inhibit = true;
+    rear_enable_submitted = true; rear_stop_pending = true;
+    (void)driver_motor_set_torque(DRIVER_MOTOR_REAR_WHEEL, 0.0f);
+    stop_rear_outputs();
+    if (app_control_mode == APP_CONTROL_REAR_TEST) change_mode(APP_CONTROL_STOP);
+    __set_PRIMASK(mask);
+}
+
+static void rear_tick(uint32_t now)
+{
+    if (rear_operation == REAR_SPEED) { update_rear_outputs(now); return; }
+    if (driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].fault && rear_operation != REAR_CLEAR) {
+        app_control_rear_stop(); return;
+    }
+    if (rear_operation == REAR_INIT || rear_operation == REAR_CLEAR) {
+        if (!driver_motor_busy_for(DRIVER_MOTOR_REAR_WHEEL)) {
+            app_control_rear_stop();
+        }
+    } else if ((uint32_t)(now - rear_started_ms) >= rear_duration_ms ||
+               !driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].valid ||
+               (uint32_t)(now - driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].timestamp_ms) > MOTOR_REAR_FEEDBACK_TIMEOUT_MS) {
+        app_control_rear_stop();
+    }
+}
 
 app_control_request_result_t app_control_clear_fault(void)
 {
@@ -237,7 +460,7 @@ bool app_control_begin_parameter_update(void)
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
     app_capture_state_t capture_state=app_capture_status().state;
-    if (!initialized || parameter_update_active || app_fault_flags || app_identify_active() ||
+    if (!initialized || parameter_update_active || rear_stop_pending || app_fault_flags || app_identify_active() ||
         capture_state==APP_CAPTURE_RUNNING || capture_state==APP_CAPTURE_STREAMING || capture_state==APP_CAPTURE_DRAINING ||
         app_control_mode != APP_CONTROL_STOP || balance_requested || preparation_requested ||
         !driver_motor_stopped()) {
@@ -280,6 +503,8 @@ void app_control_tick(void)
 {
     if (!initialized || parameter_update_active) return;
     uint32_t now_ms = HAL_GetTick();
+    if (rear_stop_pending && !rear_enable_submitted &&
+        driver_motor_stopped_for(DRIVER_MOTOR_REAR_WHEEL)) rear_stop_pending = false;
 
     /* Both active states honor stop requests before checking sensor faults. */
     if (!balance_requested && (app_control_mode == APP_CONTROL_ARMING ||
@@ -288,10 +513,19 @@ void app_control_tick(void)
     }
 
     switch (app_control_mode) {
+    case APP_CONTROL_REAR_TEST:
+        (void)request_balance_stop();
+        (void)driver_servo_set_angle(0.0f);
+        rear_tick(now_ms);
+        break;
     case APP_CONTROL_STOP: {
         bool stop_request_accepted = request_balance_stop();
         stop_rear_outputs();
-        if (!driver_motor_busy() &&
+        /* A never-seen flywheel can time out during rear-only bench use.
+         * valid means ever observed (it stays set after disconnect). INIT/ARM
+         * admission still requires fresh, stopped feedback from the flywheel. */
+        if (driver_motor_feedback[DRIVER_MOTOR_REACTION_WHEEL].valid &&
+            !driver_motor_busy() &&
             driver_motor_feedback[DRIVER_MOTOR_REACTION_WHEEL].fault) {
             enter_fault(APP_FAULT_MOTOR_ERROR);
         } else if (stop_request_accepted && balance_requested) {
