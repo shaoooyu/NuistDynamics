@@ -157,11 +157,25 @@ static void change_mode(app_control_mode_t mode)
     }
 }
 
+static bool host_overspeed_fault(void)
+{
+    if (app_fault_flags == APP_FAULT_OVERSPEED) return true;
+    if (app_fault_flags != APP_FAULT_MOTOR_ERROR) return false;
+    driver_motor_diag_t diag;
+    driver_motor_get_diag(&diag);
+    return diag.first_stop.valid && diag.first_stop.reason == MOTOR_STOP_OVERSPEED;
+}
+
 static void enter_fault(uint32_t fault)
 {
     app_debug_fault(fault);
     app_fault_raise(fault);
     change_mode(APP_CONTROL_FAULT);
+    reaction_stop_required = true; /* Preserve the original handling of other faults. */
+    if (host_overspeed_fault()) {
+        balance_requested = preparation_requested = false;
+        reaction_stop_required = !app_control_brake_after_overspeed();
+    }
     (void)request_balance_stop();
     stop_rear_outputs();
 }
@@ -218,6 +232,11 @@ app_control_request_result_t app_control_request_balance(bool enable)
         if (!enable) app_identify_abort(IDENT_MODE);
         balance_requested = enable;
         if (!enable) preparation_requested = false;
+        if (!enable && initialized && app_control_mode != APP_CONTROL_FAULT) {
+            /* Driver retains the current session only for speed-based braking.
+             * STOP ticks may clear balance torque without cancelling the brake. */
+            reaction_stop_required = !driver_motor_brake();
+        }
         if (!enable && (rear_enable_submitted || app_control_mode == APP_CONTROL_REAR_TEST))
             app_control_rear_stop();
     }
@@ -395,6 +414,17 @@ static void rear_tick(uint32_t now)
                (uint32_t)(now - driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].timestamp_ms) > MOTOR_REAR_FEEDBACK_TIMEOUT_MS) {
         app_control_rear_stop();
     }
+}
+
+bool app_control_brake_after_overspeed(void)
+{
+    uint32_t mask = __get_PRIMASK(); __disable_irq();
+    bool accepted = initialized && !parameter_update_active && !balance_requested &&
+        app_control_mode == APP_CONTROL_FAULT && host_overspeed_fault() &&
+        driver_motor_brake_after_overspeed();
+    if (accepted) reaction_stop_required = false;
+    __set_PRIMASK(mask);
+    return accepted;
 }
 
 app_control_request_result_t app_control_clear_fault(void)

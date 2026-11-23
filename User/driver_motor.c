@@ -38,6 +38,8 @@ _Static_assert(MOTOR_RUN_ILIMIT_MA <= (uint32_t)INT16_MAX * 2U,
 _Static_assert(MOTOR_IQ_SLEW_MA_S == 0U ||
                (MOTOR_IQ_SLEW_MA_S >= 100U && MOTOR_IQ_SLEW_MA_S <= 250000U),
                "FOC protocol slew is 0 or 100..250000 mA/s");
+_Static_assert(MOTOR_BRAKE_IQ_SLEW_MA_S >= 100U && MOTOR_BRAKE_IQ_SLEW_MA_S <= 250000U,
+               "Braking requires a nonzero supported FOC current ramp");
 
 typedef enum { SETUP_QUERY, SETUP_IDLE, SETUP_SEND, SETUP_WAIT,
                SETUP_STREAM, SETUP_STOPPING, SETUP_FAULT } setup_state_t;
@@ -64,6 +66,10 @@ uint32_t tx_mask, tx_started_ms, stop_feedback_count;
 float torque_request_nm;
 float speed_request_rpm;
 bool speed_mode;
+bool braking, brake_settling;
+bool overspeed_stop; /* Host-only speed trip: STOP preserves healthy FOC alignment. */
+bool overspeed_braking;
+uint32_t brake_started_ms, brake_settle_ms;
 foc_feedback_assembler_t assembler;
 /* RX only publishes a mailbox. TIM7 owns all transactions and public status.
  * Mask the short mailbox copy: TIM7 has higher priority than FDCAN RX. */
@@ -105,6 +111,9 @@ static bool near_stopped(motor_context_t *m) {
     return (m->peer.status & SPEED) &&
            fabsf((float)m->peer.rpm_x10 * 0.1f) < WHEEL_ARM_SPEED_RPM;
 }
+static bool arm_speed_allowed(motor_context_t *m, uint32_t now) {
+    return fresh(m, now) && near_stopped(m);
+}
 static void transition(motor_context_t *m, setup_state_t state, uint32_t now) {
     m->setup_state = state; m->state_started_ms = now; m->setup_sent = false;
     m->diag->setup_state = (uint32_t)state;
@@ -128,7 +137,9 @@ static void capture_first_stop(motor_context_t *m, uint32_t now, driver_motor_st
 }
 static void begin_stop(motor_context_t *m, bool emergency, uint32_t now) {
     if (emergency) capture_first_stop(m, now, MOTOR_STOP_OTHER);
-    if (emergency) m->fault_latched = true;
+    if (emergency) { m->fault_latched = true; m->overspeed_stop = false; }
+    m->braking = m->brake_settling = false;
+    m->overspeed_braking = false;
     m->enable_requested = false; m->torque_request_nm = 0.0f; m->ack_seen = m->running_seen = false;
     m->speed_request_rpm = 0.0f;
     driver_motor_feedback[m->id].enabled = false;
@@ -140,6 +151,14 @@ static void begin_stop(motor_context_t *m, bool emergency, uint32_t now) {
 }
 static void fault_stop(motor_context_t *m, driver_motor_stop_reason_t reason, uint32_t now) {
     capture_first_stop(m, now, reason);
+    if (m->id == DRIVER_MOTOR_REACTION_WHEEL && reason == MOTOR_STOP_OVERSPEED) {
+        /* Keep the live current loop through a host-only speed trip.
+         * STOP followed by ARM at high speed can cause a zero-Iq inrush. */
+        if (driver_motor_brake_after_overspeed()) return;
+        /* If active braking is unavailable, disable and retain alignment. */
+        m->fault_latched = true; m->overspeed_stop = true;
+        m->goal = QUERY; begin_stop(m, false, now); return;
+    }
     begin_stop(m, true, now);
 }
 static bool transmit(motor_context_t *m, uint32_t id, const uint8_t *data, uint32_t length, uint32_t now) {
@@ -201,11 +220,19 @@ static bool send_control(motor_context_t *m, uint32_t now) {
     }
     /* No balance torque until a zero-Iq command has actually been accepted. */
     float current = m->running_seen ? m->torque_request_nm * m->ma_per_nm * m->sign : 0.0f;
+    if (m->braking && m->running_seen) {
+        /* Both values use raw FOC axis: braking must oppose measured motion
+         * regardless of the vehicle's MOTOR_REACTION_SIGN installation. */
+        float rpm = (float)m->peer.rpm_x10 * 0.1f;
+        float limit = fminf((float)MOTOR_BRAKE_ILIMIT_MA, (float)m->limit_ma);
+        current = -fmaxf(-1.0f, fminf(1.0f, rpm / MOTOR_BRAKE_TAPER_RPM)) * limit;
+    }
     current = fmaxf(-(float)m->limit_ma, fminf((float)m->limit_ma, current));
     int16_t iq = (int16_t)(current * 0.5f); /* v4: 2 mA/unit, toward zero. */
+    uint32_t slew = m->braking ? MOTOR_BRAKE_IQ_SLEW_MA_S : MOTOR_IQ_SLEW_MA_S;
     uint8_t data[8] = {(uint8_t)iq, (uint8_t)((uint16_t)iq >> 8),
-        (uint8_t)MOTOR_IQ_SLEW_MA_S, (uint8_t)(MOTOR_IQ_SLEW_MA_S >> 8),
-        (uint8_t)(MOTOR_IQ_SLEW_MA_S >> 16), (uint8_t)(MOTOR_IQ_SLEW_MA_S >> 24),
+        (uint8_t)slew, (uint8_t)(slew >> 8),
+        (uint8_t)(slew >> 16), (uint8_t)(slew >> 24),
         (uint8_t)m->control_sequence, (uint8_t)(m->control_sequence >> 8)};
     if (!transmit(m, m->command_id, data, FDCAN_DLC_BYTES_8, now)) return false;
     m->diag->last_control_iq_ma = (int32_t)iq * 2;
@@ -228,7 +255,7 @@ static void handle_feedback(motor_context_t *m, uint32_t now) {
         if (!off(m)) { m->goal = QUERY; begin_stop(m, false, now); return; }
         if (m->goal == QUERY) { m->stop_confirmed = true; transition(m, SETUP_IDLE, now); return; }
         if (m->goal != CLEAR && (m->peer.status & FAULT_BITS)) { begin_stop(m, true, now); return; }
-        if ((m->goal == ARM || m->goal == ARM_SPEED) && (!(m->peer.status & ALIGNED) || !near_stopped(m))) {
+        if ((m->goal == ARM || m->goal == ARM_SPEED) && (!(m->peer.status & ALIGNED) || !arm_speed_allowed(m, now))) {
             begin_stop(m, true, now); return;
         }
         m->operation = m->goal; transition(m, SETUP_SEND, now);
@@ -243,7 +270,7 @@ static void handle_feedback(motor_context_t *m, uint32_t now) {
                               ((m->peer.status & SESSION) != 0U));
         if (!valid) { begin_stop(m, true, now); return; }
         if (m->operation == ARM || m->operation == ARM_SPEED) {
-            if (!near_stopped(m)) { begin_stop(m, true, now); return; }
+            if (!arm_speed_allowed(m, now)) { begin_stop(m, true, now); return; }
             m->control_sequence = (uint16_t)(m->peer.applied_control_sequence + 1U);
             m->ack_sequence = m->peer.applied_control_sequence;
             m->ack_seen = m->running_seen = false; m->progress_ms = now;
@@ -358,6 +385,7 @@ bool driver_motor_enable(driver_motor_id_t id, bool enable) {
         if (!driver_motor_stopped_for(m->id)) begin_stop(m, false, HAL_GetTick());
         return true;
     }
+    if (m->braking) return false;
     if (m->enable_requested) return !m->fault_latched && !m->speed_mode;
     if (!driver_motor_prepared_for(m->id) || !near_stopped(m)) return false;
     m->enable_requested = true; m->stop_confirmed = false;
@@ -365,6 +393,41 @@ bool driver_motor_enable(driver_motor_id_t id, bool enable) {
     m->speed_mode = m->diag->speed_mode = false;
     m->speed_request_rpm = 0.0f; m->diag->last_control_rpm_x10 = 0;
     transition(m, SETUP_QUERY, HAL_GetTick()); return true;
+}
+bool driver_motor_brake(void) {
+    motor_context_t *m = motor(DRIVER_MOTOR_REACTION_WHEEL);
+    if (!m) return false;
+    uint32_t now = HAL_GetTick();
+    if (m->braking) return true;
+    if (m->setup_state != SETUP_STREAM || !m->running_seen || m->speed_mode ||
+        m->fault_latched || m->rx_error || !fresh(m, now) ||
+        (m->peer.status & (FAULT_BITS | REJECTED)) || !(m->peer.status & SPEED) ||
+        fabsf((float)m->peer.rpm_x10 * 0.1f) <= MOTOR_BRAKE_ZERO_RPM)
+        return driver_motor_enable(DRIVER_MOTOR_REACTION_WHEEL, false);
+    m->braking = true; m->brake_settling = false; m->brake_started_ms = now;
+    m->torque_request_nm = 0.0f;
+    return true;
+}
+bool driver_motor_brake_after_overspeed(void) {
+    motor_context_t *m = motor(DRIVER_MOTOR_REACTION_WHEEL);
+    uint32_t now = HAL_GetTick();
+    if (!m || m->setup_state != SETUP_STREAM || !m->running_seen || m->speed_mode)
+        return false; /* Never re-arm a coasting flywheel. */
+    const uint16_t required = SESSION | RUN | POWERED | ALIGNED | SPEED | SEQUENCE;
+    if ((m->fault_latched && !m->overspeed_stop) || m->rx_error || hfdcan1.ErrorCode ||
+        (hfdcan1.Instance->PSR & (FDCAN_PSR_BO | FDCAN_PSR_EP)) || !fresh(m, now) ||
+        (m->peer.status & (FAULT_BITS | REJECTED)) || (m->peer.status & required) != required ||
+        fabsf((float)m->peer.rpm_x10 * 0.1f) >= MOTOR_BRAKE_TRIP_RPM) return false;
+    if (m->overspeed_braking) return true; /* Preserve the original deadline. */
+    if (fabsf((float)m->peer.rpm_x10 * 0.1f) <= MOTOR_BRAKE_ZERO_RPM) return false;
+    capture_first_stop(m, now, MOTOR_STOP_OVERSPEED);
+    m->fault_latched = m->overspeed_stop = true;
+    m->overspeed_braking = true;
+    if (!m->braking) {
+        m->braking = true; m->brake_settling = false; m->brake_started_ms = now;
+    }
+    m->torque_request_nm = 0.0f;
+    return true;
 }
 bool driver_motor_set_torque(driver_motor_id_t id, float torque_nm) {
     motor_context_t *m = motor(id);
@@ -477,6 +540,8 @@ static void tick_motor(motor_context_t *m) {
         m->rx_error = false; m->goal = QUERY; fault_stop(m, reason, now);
     }
     m->last_tick_ms = now;
+    if (m->overspeed_stop && new_feedback && (m->peer.status & FAULT_BITS))
+        m->overspeed_stop = false; /* A real FOC fault requires normal recovery. */
     if (new_feedback && m->setup_state != SETUP_STOPPING && m->setup_state != SETUP_FAULT)
         handle_feedback(m, now);
     if (m->setup_state == SETUP_QUERY) {
@@ -498,9 +563,24 @@ static void tick_motor(motor_context_t *m) {
             fault_stop(m, m->ack_seen ? MOTOR_STOP_ACK_TIMEOUT : MOTOR_STOP_START_TIMEOUT, now);
         else if (!m->running_seen && (uint32_t)(now-m->state_started_ms) >= m->start_timeout_ms)
             fault_stop(m, MOTOR_STOP_START_TIMEOUT, now);
-        else if (fabsf((float)m->peer.rpm_x10 * 0.1f) >= m->trip_rpm)
-            fault_stop(m, MOTOR_STOP_OVERSPEED, now);
-        else if (!m->tx_mask && (!m->control_sent || (uint32_t)(now-m->last_send_ms) >= m->control_ms)) {
+        else if (fabsf((float)m->peer.rpm_x10 * 0.1f) >=
+                 (m->overspeed_braking ? MOTOR_BRAKE_TRIP_RPM : m->trip_rpm)) {
+            if (m->overspeed_braking) begin_stop(m, true, now);
+            else fault_stop(m, MOTOR_STOP_OVERSPEED, now);
+        }
+        else if (m->braking && (uint32_t)(now-m->brake_started_ms) >= MOTOR_BRAKE_TIMEOUT_MS)
+            fault_stop(m, MOTOR_STOP_BRAKE_TIMEOUT, now);
+        if (m->setup_state == SETUP_STREAM && m->braking && m->running_seen && new_feedback) {
+            if (fabsf((float)m->peer.rpm_x10 * 0.1f) > MOTOR_BRAKE_ZERO_RPM) {
+                m->brake_settling = false;
+            } else if (!m->brake_settling) {
+                m->brake_settling = true; m->brake_settle_ms = now;
+            } else if ((uint32_t)(now-m->brake_settle_ms) >= MOTOR_BRAKE_SETTLE_MS) {
+                m->goal = QUERY; begin_stop(m, false, now);
+            }
+        }
+        if (m->setup_state == SETUP_STREAM && !m->tx_mask &&
+            (!m->control_sent || (uint32_t)(now-m->last_send_ms) >= m->control_ms)) {
             uint32_t failures = m->diag->tx_fail;
             if (!send_control(m, now) && m->diag->tx_fail != failures)
                 fault_stop(m, MOTOR_STOP_TX_REJECTED, now);
@@ -513,10 +593,12 @@ static void tick_motor(motor_context_t *m) {
             else transition(m, m->fault_latched ? SETUP_FAULT : SETUP_IDLE, now);
         } else if ((uint32_t)(now-m->state_started_ms) >= MOTOR_STOP_TIMEOUT_MS) {
             capture_first_stop(m, now, MOTOR_STOP_CONFIRM_TIMEOUT);
+            m->overspeed_stop = false;
             m->fault_latched = true; transition(m, SETUP_FAULT, now);
         } else if (!m->setup_sent || (uint32_t)(now-m->last_send_ms) >= 20U) {
             uint8_t empty = 0U;
-            if (transmit(m, m->fault_latched ? m->estop_id : m->stop_id, &empty, FDCAN_DLC_BYTES_0, now)) m->setup_sent = true;
+            if (transmit(m, m->fault_latched && !m->overspeed_stop ? m->estop_id : m->stop_id,
+                         &empty, FDCAN_DLC_BYTES_0, now)) m->setup_sent = true;
         }
     }
     /* Keep best-effort shutdown active even if the stop acknowledgement was lost. */
@@ -617,6 +699,27 @@ bool driver_motor_clear_fault_for(driver_motor_id_t id) {
     if (!m) return false;
     if (!initialized || m->enable_requested ||
         (m->setup_state != SETUP_FAULT && m->setup_state != SETUP_IDLE)) return false;
+    /* The peer's CLEAR discards alignment even when it has no fault. Avoid it
+     * for a host-only stop, but only after fresh STOP confirmation, low speed,
+     * valid alignment, and with no CAN or FOC error. Never auto-restart. */
+    if (id == DRIVER_MOTOR_REACTION_WHEEL && (!m->fault_latched || m->overspeed_stop) &&
+        !m->rx_error && !hfdcan1.ErrorCode &&
+        !(hfdcan1.Instance->PSR & (FDCAN_PSR_BO | FDCAN_PSR_EP))) {
+        /* Lack of feedback is a reason to wait, not to issue destructive CLEAR. */
+        if (!fresh(m, HAL_GetTick())) return false;
+        if ((m->peer.status & ALIGNED) && !(m->peer.status & FAULT_BITS)) {
+            if (!driver_motor_stopped_for(id) || !near_stopped(m)) return false;
+            /* STOP is processed before queued torque frames by the real FOC.
+             * Those frames set REJECTED even though the motor is healthy and
+             * aligned. Only after confirmed output-off may we ignore that bit;
+             * the next explicit ARM clears it. Active-stream checks stay strict. */
+            m->fault_latched = m->overspeed_stop = false;
+            m->diag->first_stop = (driver_motor_stop_diag_t){0};
+            m->goal = QUERY; transition(m, SETUP_IDLE, HAL_GetTick());
+            driver_motor_feedback[id].fault = false;
+            return true;
+        }
+    }
     /* Bus-off sets CCCR.INIT without stopping the HAL handle. Clear only INIT
      * to request CAN's hardware recovery sequence; configuration stays intact.
      * Never call HAL_FDCAN_Stop here: its SysTick-based polling cannot time out

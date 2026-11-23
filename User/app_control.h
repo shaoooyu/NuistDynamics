@@ -78,6 +78,9 @@ void app_control_rear_stop(void);
 /* Main-loop only, after withdrawing the start request. May also be used in
  * STOP to recover a motor/CAN fault; it never auto-starts. */
 app_control_request_result_t app_control_clear_fault(void);
+/* Home CENTER after a host overspeed: brake only, retaining the fault state.
+ * False means no brake was accepted; caller may attempt normal fault clear. */
+bool app_control_brake_after_overspeed(void);
 
 /* Main-loop parameter-update guard used by app_storage: verify STOP with no
  * start request and fresh output-off acknowledgement; inhibit starts/control ticks.

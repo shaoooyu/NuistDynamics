@@ -42,7 +42,7 @@ const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"dynamic.cutoff_hz","Shelf cutoff","Hz",offsetof(app_balance_tuning_t,dynamic.cutoff_hz),0.05,100,1,0.1,0},
     {"filter.rate.mode","Rate LP mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,filter.mode),0,2,1,1,1},
     {"filter.rate.cutoff_hz","Rate LP cutoff","Hz",offsetof(app_balance_tuning_t,filter.cutoff_hz),0.05,100,1,0.1,0},
-    {"limit.wheel_rpm","Speed trip","rpm",offsetof(app_balance_tuning_t,wheel_limit_rpm),100,2000,1,10,0},
+    {"limit.wheel_rpm","Speed trip","rpm",offsetof(app_balance_tuning_t,wheel_limit_rpm),100,WHEEL_TRIP_SPEED_RPM,1,10,0},
     {"slow.mode","Slow mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,slow.mode),0,2,1,1,1},
     {"slow.ki","Slow Ki","1",offsetof(app_balance_tuning_t,slow.ki),0,1e-5,1,1e-7,0},
     {"slow.cutoff_hz","Wheel LP","Hz",offsetof(app_balance_tuning_t,slow.cutoff_hz),0.01,0.5,1,0.01,0},

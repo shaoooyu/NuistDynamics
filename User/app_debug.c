@@ -268,6 +268,7 @@ static const char *stop_reason_name(driver_motor_stop_reason_t reason)
     case MOTOR_STOP_OVERSPEED: return "OVERSPEED";
     case MOTOR_STOP_TX_REJECTED: return "TX_REJECTED";
     case MOTOR_STOP_CONFIRM_TIMEOUT: return "STOP_CONFIRM_TIMEOUT";
+    case MOTOR_STOP_BRAKE_TIMEOUT: return "BRAKE_TIMEOUT";
     default: return "OTHER";
     }
 }
