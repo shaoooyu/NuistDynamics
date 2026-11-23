@@ -21,6 +21,15 @@ bool app_capture_rear_start(void); /* Finite 100 Hz CAN snapshots, no motor comm
 bool app_capture_rear_stream_start(uint32_t divider); /* CSV CAN snapshots, no motor command. */
 bool app_capture_stream_start(uint32_t divider);
 bool app_capture_identification_start(void); /* schema 5/6/7, 500 Hz only */
+bool app_capture_moving_start(void); /* Same main samples plus low-rate NDX1 frames. */
+bool app_capture_moving(void);
+bool app_capture_mark(uint32_t label_id); /* Timestamp at MCU receipt; never actuates. */
+#define APP_CAPTURE_AUX_FRAME_SIZE 64U
+enum { APP_CAPTURE_MOTION=6, APP_CAPTURE_SLOW=7, APP_CAPTURE_EVENT=8, APP_CAPTURE_AUX_END=9,
+       APP_CAPTURE_MOVING_BIAS=10 };
+bool app_capture_aux_peek(uint8_t frame[64], uint32_t sequence);
+void app_capture_aux_advance(void);
+void app_capture_aux_end(uint8_t frame[64], uint32_t sequence);
 bool app_capture_identification(void);
 bool app_capture_identification_ready(void); /* caller excludes TIM7 */
 const char *app_capture_identification_blocker(void); /* NULL if ready; caller excludes TIM7 */

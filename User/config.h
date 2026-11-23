@@ -49,6 +49,28 @@
 #if APP_SLOW_REFERENCE_ENABLE != 0U && APP_SLOW_REFERENCE_ENABLE != 1U
 #error "APP_SLOW_REFERENCE_ENABLE must be 0 or 1"
 #endif
+/* Moving bias estimator; legacy macro name retained. No saved-config changes.
+ * Disable to remove its history buffer and 10 Hz auxiliary telemetry. */
+#ifndef APP_MOVING_BIAS_SHADOW_ENABLE
+#define APP_MOVING_BIAS_SHADOW_ENABLE 1U
+#endif
+#if APP_MOVING_BIAS_SHADOW_ENABLE != 0U && APP_MOVING_BIAS_SHADOW_ENABLE != 1U
+#error "APP_MOVING_BIAS_SHADOW_ENABLE must be 0 or 1"
+#endif
+/* 1: select two-turn mean in the existing slow off/shadow/on path while moving.
+ * 0: retain original S1 and diagnostic-only bias estimator. */
+#ifndef APP_MOVING_REFERENCE_ENABLE
+#define APP_MOVING_REFERENCE_ENABLE (APP_MOVING_BIAS_SHADOW_ENABLE && APP_SLOW_REFERENCE_ENABLE)
+#endif
+#if APP_MOVING_REFERENCE_ENABLE != 0U && APP_MOVING_REFERENCE_ENABLE != 1U
+#error "APP_MOVING_REFERENCE_ENABLE must be 0 or 1"
+#endif
+#if APP_MOVING_REFERENCE_ENABLE && (!APP_MOVING_BIAS_SHADOW_ENABLE || !APP_SLOW_REFERENCE_ENABLE)
+#error "Moving reference requires estimator and slow reference"
+#endif
+/* Provisional disturbance admission, not measured robustness boundaries. */
+#define APP_MOVING_RATE_GATE_RAD_S 0.03490658504f /* 2 deg/s */
+#define APP_MOVING_ANGLE_GATE_RAD 0.01308996939f /* 0.75 deg */
 /* Observer factory OFF; ON selects the angle. Gyro and raw protections remain;
  * the selected observer angle is also checked against the fall threshold. */
 #ifndef APP_OBSERVER_ENABLE

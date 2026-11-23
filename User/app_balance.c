@@ -29,6 +29,7 @@ static bool filter_initialized;
 static float slow_correction, slow_wheel, slow_alpha;
 static uint32_t slow_quiet_ms;
 static bool slow_initialized;
+static bool moving_was_selected;
 
 unsigned app_balance_rate_filter_mode(void) { return rate_filter_mode; }
 unsigned app_balance_dynamic_mode(void) { return dynamic_mode; }
@@ -103,7 +104,7 @@ void app_balance_configure(const app_balance_tuning_t *tuning)
     t = tanf(3.14159265359f * tuning->dynamic.cutoff_hz * CONTROL_PERIOD_MS * .001f);
     dynamic_b=t/(1+t); dynamic_a=(1-t)/(1+t);
     slow_alpha=-expm1f(-2.0f*3.14159265359f*tuning->slow.cutoff_hz*CONTROL_PERIOD_MS*.001f);
-    slow_correction=slow_wheel=0; slow_quiet_ms=0; slow_initialized=false;
+    slow_correction=slow_wheel=0; slow_quiet_ms=0; slow_initialized=false; moving_was_selected=false;
     app_observer_configure(&next->observer);
     app_balance_debug = (app_balance_debug_t){0};
     pid_controller_t *const loops[] = {
@@ -122,7 +123,7 @@ void app_balance_reset(void)
 {
     filter_initialized = false;
     dynamic_initialized = false;
-    slow_correction=slow_wheel=0; slow_quiet_ms=0; slow_initialized=false;
+    slow_correction=slow_wheel=0; slow_quiet_ms=0; slow_initialized=false; moving_was_selected=false;
     app_observer_reset();
     app_balance_debug = (app_balance_debug_t){0};
     pid_reset(&app_balance_speed_pid);
@@ -247,8 +248,9 @@ float app_balance_update(const app_balance_input_t *input,
             float shadow_raw=c->dynamic.rate_high*(filtered-shadow_rate)+(c->dynamic.rate_low-c->dynamic.rate_high)*slow;
             app_balance_debug.slow_candidate_nm=clamp_symmetric(shadow_raw,c->loop[2].output_limit);
             /* Gate against actual feedback error, not absolute IMU zero. */
-            if (fabsf(filtered)>c->slow.rate_gate_rad_s ||
-                fabsf(input->roll_rad-dyn_roll_ref)>c->slow.angle_gate_rad) sf|=APP_SLOW_MOTION;
+            const bool moving=APP_MOVING_REFERENCE_ENABLE && input->moving_reference_selected;
+            if (fabsf(filtered)>(moving ? APP_MOVING_RATE_GATE_RAD_S : c->slow.rate_gate_rad_s) ||
+                fabsf(input->roll_rad-dyn_roll_ref)>(moving ? APP_MOVING_ANGLE_GATE_RAD : c->slow.angle_gate_rad)) sf|=APP_SLOW_MOTION;
             if (input->identification_active) sf|=APP_SLOW_IDENT;
             if ((flags&62U) || input->previous_final_clipped ||
                 shadow_roll!=c->upright_rad+slow_correction+trim || shadow_rate!=shadow_rate_raw ||
@@ -258,10 +260,23 @@ float app_balance_update(const app_balance_input_t *input,
                 /* Reset the wheel LP to the current value; do not integrate
                  * a stale impact transient after the quiet admission period. */
                 slow_wheel=wheel_speed;
+            } else if (moving && (!input->moving_mean_valid || !input->moving_update_allowed ||
+                                  !isfinite(input->moving_mean_rad_s))) {
+                slow_quiet_ms=0; slow_initialized=false; slow_wheel=wheel_speed;
+                sf|=APP_SLOW_SETTLING;
             } else {
-                if (!slow_initialized) { slow_wheel=wheel_speed; slow_initialized=true; }
-                else slow_wheel+=slow_alpha*(wheel_speed-slow_wheel);
-                if (slow_quiet_ms<(uint32_t)c->slow.quiet_ms) slow_quiet_ms+=dt_ms;
+                if (moving) {
+                    /* A clean complete history already supplies admission.
+                     * Stationary LP/quiet state must restart after moving. */
+                    slow_wheel=input->moving_mean_rad_s; slow_initialized=false;
+                    slow_quiet_ms=(uint32_t)c->slow.quiet_ms;
+                } else {
+                    if (!slow_initialized) { slow_wheel=wheel_speed; slow_initialized=true; }
+                    else slow_wheel+=slow_alpha*(wheel_speed-slow_wheel);
+                    /* Moving may have filled this timer; restart on source exit. */
+                    if (moving_was_selected) slow_quiet_ms=0;
+                    if (slow_quiet_ms<(uint32_t)c->slow.quiet_ms) slow_quiet_ms+=dt_ms;
+                }
                 if (slow_quiet_ms<(uint32_t)c->slow.quiet_ms) sf|=APP_SLOW_SETTLING;
                 else {
                     float velocity=-c->slow.ki*slow_wheel;
@@ -283,6 +298,7 @@ float app_balance_update(const app_balance_input_t *input,
             app_balance_debug.slow_wheel_rad_s=slow_wheel;
             app_balance_debug.slow_quiet_ms=(float)slow_quiet_ms;
             app_balance_debug.slow_flags=sf;
+            moving_was_selected=moving;
         }
 #endif
         if (dynamic_mode == 2U) {

@@ -1,5 +1,6 @@
 #include "app_control.h"
 #include "app_observer.h"
+#include "app_moving_bias.h"
 #include "app_balance.h"
 #include "app_capture.h"
 #include "app_identify.h"
@@ -152,8 +153,11 @@ static void change_mode(app_control_mode_t mode)
         app_debug_mode_changed((uint32_t)app_control_mode, (uint32_t)mode);
         app_control_mode = mode;
         saturation.base_continuous_ms=saturation.final_continuous_ms=0;
-        if(mode==APP_CONTROL_BALANCE) saturation=(app_control_margin_t){0};
+        if(mode==APP_CONTROL_BALANCE) {
+            saturation=(app_control_margin_t){0};
+        }
         app_balance_reset();
+        app_moving_bias_reset();
     }
 }
 
@@ -191,6 +195,7 @@ void app_control_init(void)
     preparation_requested = false;
     app_fault_clear();
     app_balance_init();
+    app_moving_bias_reset();
     saturation=(app_control_margin_t){0};
     app_identify_init();
     initialized = true;
@@ -531,6 +536,13 @@ void app_control_publish_status(void)
 
 void app_control_tick(void)
 {
+    /* The owner controls freshness even when recording is off. Preserve the
+     * preceding result for the moving-reference guard before publishing this
+     * tick's validity; the recorder must never clear controller state. */
+#if APP_MOVING_REFERENCE_ENABLE
+    bool previous_balance_valid = app_balance_debug.valid;
+#endif
+    app_balance_debug.valid = false;
     if (!initialized || parameter_update_active) return;
     uint32_t now_ms = HAL_GetTick();
     if (rear_stop_pending && !rear_enable_submitted &&
@@ -646,13 +658,36 @@ void app_control_tick(void)
             .identification_active = app_identify_active(),
             .previous_final_clipped = saturation.final_continuous_ms != 0U
         };
+        const app_balance_tuning_t *tuning = app_balance_current_tuning();
+#if APP_MOVING_REFERENCE_ENABLE
+        driver_motor_feedback_t rear=driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL];
+        app_moving_bias_input_t bias={
+            .rear_enabled=rear_speed_active,
+            .rear_output_enabled=rear.enabled, .rear_fault=rear.fault,
+            .rear_valid=rear.valid && isfinite(rear.speed_rpm) &&
+                now_ms-rear.timestamp_ms<=MOTOR_REAR_FEEDBACK_TIMEOUT_MS &&
+                (driver_motor_protocol_feedback[DRIVER_MOTOR_REAR_WHEEL].status&0x40U),
+            .rear_rpm=rear.speed_rpm, .target_rpm=rear_target_rpm,
+            .wheel_rad_s=input.reaction_wheel_speed_rad_s+input.roll_rate_rad_s,
+            .actual_reference_rad=app_balance_debug.slow_next_rad,
+            .guarded=app_identify_active() || input.previous_final_clipped ||
+                saturation.base_continuous_ms!=0U ||
+                fabsf(input.roll_rate_rad_s)>APP_MOVING_RATE_GATE_RAD_S ||
+                (previous_balance_valid &&
+                 fabsf(input.roll_rad-app_balance_debug.dynamic_roll_ref_rad)>APP_MOVING_ANGLE_GATE_RAD)
+        };
+        app_moving_bias_update(&bias,tuning,CONTROL_PERIOD_MS);
+        input.moving_reference_selected=(app_moving_bias_debug.flags&APP_BIAS_CONTROL_SELECTED)!=0;
+        input.moving_mean_valid=(app_moving_bias_debug.flags&APP_BIAS_CYCLE_VALID)!=0;
+        input.moving_update_allowed=app_moving_bias_update_allowed();
+        input.moving_mean_rad_s=app_moving_bias_debug.mean_rad_s;
+#endif
         app_control_torque_nm = app_balance_update(&input, CONTROL_PERIOD_MS);
         fault = app_fault_check_torque(app_control_torque_nm);
         if (fault != APP_FAULT_NONE) {
             enter_fault(fault);
             break;
         }
-        const app_balance_tuning_t *tuning = app_balance_current_tuning();
         bool ref_clipped = fabsf(app_balance_debug.roll_ref_rad) >= tuning->roll_reference_limit_rad - 1e-6f ||
                            fabsf(app_balance_debug.rate_ref_rad_s) >= tuning->loop[1].output_limit - 1e-6f;
         if (app_balance_dynamic_mode() == 2U &&
@@ -678,6 +713,29 @@ void app_control_tick(void)
             break;
         }
         update_rear_outputs(now_ms);
+#if APP_MOVING_REFERENCE_ENABLE
+        app_moving_bias_feedback(&app_balance_debug,
+            app_identify_active() || ref_clipped || base_clip || final_clip ||
+            (input.moving_reference_selected && (app_balance_debug.slow_flags&APP_SLOW_MOTION)) ||
+            (app_balance_debug.slow_flags&APP_SLOW_SATURATION));
+#else
+        /* Shadow runs after all actuator decisions. Its outputs never feed
+         * balance references, rear commands, or permission/fault logic. */
+        driver_motor_feedback_t rear=driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL];
+        app_moving_bias_input_t bias={
+            .rear_enabled=rear_speed_active && rear.enabled,
+            .rear_valid=rear.valid && !rear.fault &&
+                now_ms-rear.timestamp_ms<=MOTOR_REAR_FEEDBACK_TIMEOUT_MS &&
+                (driver_motor_protocol_feedback[DRIVER_MOTOR_REAR_WHEEL].status&0x40U),
+            .rear_rpm=rear.speed_rpm, .target_rpm=rear_target_rpm,
+            .wheel_rad_s=input.reaction_wheel_speed_rad_s+input.roll_rate_rad_s,
+            .actual_reference_rad=app_balance_debug.slow_applied_rad,
+            .guarded=app_identify_active() || ref_clipped || base_clip || final_clip ||
+                (app_balance_debug.slow_flags&APP_SLOW_SATURATION),
+            .proposal_allowed=(app_balance_debug.slow_flags&APP_SLOW_UPDATING)!=0
+        };
+        app_moving_bias_update(&bias,tuning,CONTROL_PERIOD_MS);
+#endif
         break;
     }
     case APP_CONTROL_FAULT:

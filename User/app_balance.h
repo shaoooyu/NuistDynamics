@@ -79,6 +79,12 @@ typedef struct {
      * is NOT identification. Previous final saturation is a second guard. */
     bool identification_active;
     bool previous_final_clipped;
+    /* Optional slow-loop source selected by owner. Invalid mean freezes the
+     * SAME slow state; it never falls back to instantaneous wheel speed. */
+    bool moving_reference_selected;
+    bool moving_mean_valid;
+    bool moving_update_allowed;
+    float moving_mean_rad_s;
 } app_balance_input_t;
 
 /* Balance calculation only. No rear-wheel motion, steering, run permission,
