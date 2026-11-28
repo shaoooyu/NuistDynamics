@@ -41,8 +41,21 @@
 #endif
 /* Metadata contract; coefficients come exclusively from applied configuration. */
 #define APP_DYNAMIC_VERSION 2U
+/* Candidate 172 incremental LQR, 500 Hz. Runtime OFF/SHADOW/ON; boot OFF.
+ * These are discrete gains, not the legacy K/R/W parameterization. */
+#ifndef APP_LQR_ENABLE
+#define APP_LQR_ENABLE 1U
+#endif
+#if APP_LQR_ENABLE != 0U && APP_LQR_ENABLE != 1U
+#error "APP_LQR_ENABLE must be 0 or 1"
+#endif
+#define APP_LQR_ALGORITHM "incremental_172_v1"
+#define APP_LQR_MEMORY 0.9624025050933873f
+#define APP_LQR_ANGLE 4.814332377644679f
+#define APP_LQR_RATE 1.1485699847787554f
+#define APP_LQR_WHEEL 0.00014253052374603898f
 /* Slow reference: runtime off/shadow/on, factory OFF, zero-speed target.
- * ON requires dynamic ON. Compile-out rejects nonzero saved modes. */
+ * ON requires dynamic ON or LQR ON. Compile-out rejects nonzero saved modes. */
 #ifndef APP_SLOW_REFERENCE_ENABLE
 #define APP_SLOW_REFERENCE_ENABLE 1U
 #endif

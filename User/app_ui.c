@@ -419,7 +419,7 @@ enum { CT_ROOT, CT_DYNAMIC, CT_DEFAULTS, CT_COEFF, CT_FILTER, CT_PID, CT_SPEED, 
 #define CN(label,node) {label,-1,node,0}
 #define CA(label,action) {label,-1,-1,action}
 static const control_item_t ct_root[]={CN("Dynamic",CT_DYNAMIC),CN("Three-loop PID",CT_PID),CN("Reference",CT_REFERENCE),CN("Limits",CT_LIMITS),CN("Draft",CT_DRAFT),CN("Restore default",CT_DEFAULTS)};
-static const control_item_t ct_dynamic[]={CF("Mode",23),CN("Coefficients",CT_COEFF),CN("Filters",CT_FILTER)};
+static const control_item_t ct_dynamic[]={CF("Mode",23),CN("Coefficients",CT_COEFF),CN("Filters",CT_FILTER),CF("LQR 172 mode",53)};
 static const control_item_t ct_defaults[]={CA("Cancel",1),CA("Confirm reset",2)};
 static const control_item_t ct_coeff[]={CF("K",24),CF("W",25),CF("R high",26),CF("R low",27)};
 static const control_item_t ct_filter[]={CF("Rate LP mode",29),CF("Rate LP cutoff",30),CF("Shelf cutoff",28)};

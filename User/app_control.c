@@ -735,7 +735,7 @@ void app_control_tick(void)
                 saturation.base_continuous_ms!=0U ||
                 fabsf(input.roll_rate_rad_s)>APP_MOVING_RATE_GATE_RAD_S ||
                 (previous_balance_valid &&
-                 fabsf(input.roll_rad-app_balance_debug.dynamic_roll_ref_rad)>APP_MOVING_ANGLE_GATE_RAD)
+                 fabsf(input.roll_rad-app_balance_debug.roll_ref_rad)>APP_MOVING_ANGLE_GATE_RAD)
         };
         app_moving_bias_update(&bias,tuning,CONTROL_PERIOD_MS);
         input.moving_reference_selected=(app_moving_bias_debug.flags&APP_BIAS_CONTROL_SELECTED)!=0;
@@ -751,14 +751,14 @@ void app_control_tick(void)
         }
         bool ref_clipped = fabsf(app_balance_debug.roll_ref_rad) >= tuning->roll_reference_limit_rad - 1e-6f ||
                            fabsf(app_balance_debug.rate_ref_rad_s) >= tuning->loop[1].output_limit - 1e-6f;
-        if (app_balance_dynamic_mode() == 2U &&
+        if (tuning->lqr.mode!=2 && app_balance_dynamic_mode() == 2U &&
             (app_balance_debug.dynamic_flags & (APP_DYNAMIC_TRIM_CLIPPED |
              APP_DYNAMIC_ROLL_CLIPPED | APP_DYNAMIC_RATE_CLIPPED))) ref_clipped = true;
         float limit = fminf(tuning->loop[2].output_limit, MOTOR_TORQUE_LIMIT_NM);
         float injection = app_identify_update(driver_imu_data.roll_rad, input.roll_rate_rad_s,
             input.reaction_wheel_speed_rad_s / RAD_S_PER_RPM, app_control_torque_nm,
             limit, ref_clipped, now_ms);
-        bool base_clip=app_balance_dynamic_mode()==2 ?
+        bool base_clip=tuning->lqr.mode==2 ? (app_balance_debug.lqr.flags&APP_LQR_CLIPPED)!=0 : app_balance_dynamic_mode()==2 ?
             (app_balance_debug.dynamic_flags & APP_DYNAMIC_TORQUE_CLIPPED)!=0 :
             app_balance_debug.nominal_raw_nm!=app_balance_debug.nominal_limited_nm;
         float total=app_control_torque_nm+injection;

@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <stdio.h>
-_Static_assert(sizeof(app_balance_tuning_t)==212, "Configuration layout changed");
+_Static_assert(sizeof(app_balance_tuning_t)==216, "Configuration layout changed");
 _Static_assert(offsetof(app_balance_tuning_t,momentum)==192, "Keep legacy retained fields");
 _Static_assert(offsetof(app_balance_tuning_t,slow)==128, "Keep v5 prefix for migration");
 _Static_assert(offsetof(app_balance_tuning_t,observer)==160, "Keep v6 prefix for migration");
@@ -65,6 +65,7 @@ const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"momentum.full_fraction","Reserve full","trip_fraction",offsetof(app_balance_tuning_t,momentum.full_fraction),0.2,0.9,1,0.05,0},
     {"momentum.gain_max","Reserve max gain","1",offsetof(app_balance_tuning_t,momentum.gain_max),1,2,1,0.1,0},
     {"momentum.slew_max_deg_s","Reserve max slew","deg/s",offsetof(app_balance_tuning_t,momentum.slew_max_rad_s),0.0001,0.01,57.2957795131,0.0001,0},
+    {"lqr.mode","LQR 172 mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,lqr.mode),0,2,1,1,1},
 };
 static app_balance_tuning_t draft;
 static app_config_source_t owner;
@@ -83,9 +84,16 @@ const char *app_config_validate(const app_balance_tuning_t *c) {
     if (c->dynamic.rate_low<c->dynamic.rate_high) return "dynamic.rate_low";
     if (c->dynamic.mode && (!APP_DYNAMIC_ENABLE || c->filter.mode!=2)) return "LP8_ON_REQUIRED";
     if (c->filter.mode && !APP_RATE_FILTER_ENABLE) return "FILTER_DISABLED";
+    if (c->lqr.mode) {
+        if (!APP_LQR_ENABLE) return "LQR_DISABLED";
+        if (!APP_OBSERVER_ENABLE || c->observer.mode!=2) return "LQR_REQUIRES_OBSERVER_ON";
+        if (!APP_RATE_FILTER_ENABLE || c->filter.mode!=2 || c->filter.cutoff_hz!=8)
+            return "LQR_REQUIRES_LP8";
+        if (c->lqr.mode==1 && c->dynamic.mode!=2) return "LQR_SHADOW_REQUIRES_DYNAMIC_ON";
+    }
     if(c->slow.mode) {
         if(!APP_SLOW_REFERENCE_ENABLE) return "SLOW_DISABLED";
-        if(c->dynamic.mode!=2 || c->filter.mode!=2 || c->dynamic.w<=0) return "SLOW_REQUIRES_DYNAMIC_ON";
+        if(c->lqr.mode!=2 && (c->dynamic.mode!=2 || c->filter.mode!=2 || c->dynamic.w<=0)) return "SLOW_REQUIRES_DYNAMIC_ON";
         if(fabsf(c->upright_rad)+c->slow.limit_rad>c->roll_reference_limit_rad) return "SLOW_REFERENCE_RANGE";
     }
     if(c->observer.mode && !APP_OBSERVER_ENABLE) return "OBSERVER_DISABLED";
@@ -179,7 +187,7 @@ const char *app_config_quick(const char *field,const char *value) {
 }
 int app_config_format(const app_balance_tuning_t *c,uint32_t revision,unsigned row,char *out,size_t size) {
     int n;
-    if(row==0) n=snprintf(out,size,"# config version=%u revision=%lu id=%08lx fields=%u pid_d=error_v1 slow=gated_integral_v1 observer=" APP_OBSERVER_ALGORITHM " momentum=" APP_MOMENTUM_ALGORITHM "\r\n",APP_CONFIG_VERSION,(unsigned long)revision,(unsigned long)app_config_id(c),APP_CONFIG_FIELD_COUNT);
+    if(row==0) n=snprintf(out,size,"# config version=%u revision=%lu id=%08lx fields=%u pid_d=error_v1 slow=gated_integral_v1 observer=" APP_OBSERVER_ALGORITHM " momentum=" APP_MOMENTUM_ALGORITHM " lqr=" APP_LQR_ALGORITHM "\r\n",APP_CONFIG_VERSION,(unsigned long)revision,(unsigned long)app_config_id(c),APP_CONFIG_FIELD_COUNT);
     else if(row<=APP_CONFIG_FIELD_COUNT) {
         uint32_t bits; memcpy(&bits,(const unsigned char *)c+app_config_fields[row-1].offset,4);
         n=snprintf(out,size,"# cfg %s=%.9g bits=%08lx\r\n",app_config_fields[row-1].name,(double)app_config_value(c,row-1),(unsigned long)bits);

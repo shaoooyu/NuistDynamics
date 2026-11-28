@@ -197,3 +197,13 @@ python tools/analyze_debug.py build/redecoded_001.csv --strict
 ```
 
 100 字节 × 500 Hz = 50000 B/s，8N1 线上为 500000 bit/s，约占 921600 的 54.3%，另有头/回复开销。固件仍使用单 DMA 发送缓冲、512 条采样环形缓冲，不阻塞控制来等待发送。本实现不修改无线模块 RTS；实际吞吐、无线完整性及实时控制影响需上板长时间测试。
+# 2026-11-27：LQR schema 8
+
+LQR shadow/on 使用 NDB3（164 字节）、schema 8；OFF 仍使用旧 schema。
+字节 0～83 保留 schema 7 的公共字段；84～107 为 6 个 float：
+`lqr_previous_nm, lqr_raw_nm, lqr_limited_nm, lqr_reference_rad, lqr_wheel_rad_s, lqr_legacy_nm`；
+108 为 uint32 `lqr_flags`；112/116 为 float `slow_applied_rad, slow_next_rad`；120 为 uint32 `slow_flags`；
+124～140 为原五个 observer float；144 为 uint32 `observer_flags`。
+配置 v11 新增 `lqr.mode`；`# lqr` 记录候选版本与精确浮点系数。
+旧解码器不得按 schema 7 解读这些诊断槽。更新后的 `tools/debug_binary.py` / `bike.py` 已支持。
+操作和记忆/注入规则见 [LQR.md](LQR.md)。

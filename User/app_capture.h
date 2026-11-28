@@ -20,7 +20,7 @@ bool app_capture_start(bool imu_only, uint32_t divider);
 bool app_capture_rear_start(void); /* Finite 100 Hz CAN snapshots, no motor command. */
 bool app_capture_rear_stream_start(uint32_t divider); /* CSV CAN snapshots, no motor command. */
 bool app_capture_stream_start(uint32_t divider);
-bool app_capture_identification_start(void); /* schema 5/6/7, 500 Hz only */
+bool app_capture_identification_start(void); /* schema 5/6/7/8, 500 Hz only */
 bool app_capture_moving_start(void); /* Same main samples plus low-rate NDX1 frames. */
 bool app_capture_moving(void);
 bool app_capture_mark(uint32_t label_id); /* Timestamp at MCU receipt; never actuates. */
@@ -68,7 +68,7 @@ void app_capture_stream_finish(void);
 #define APP_CAPTURE_DYNAMIC_FRAME_SIZE 164U
 #define APP_CAPTURE_DYNAMIC_PAYLOAD_SIZE 148U
 #define APP_CAPTURE_IDENT_META_ROWS 4U
-#define APP_CAPTURE_HEADER_ROWS (4U+APP_CONFIG_META_ROWS+2U)
+#define APP_CAPTURE_HEADER_ROWS (4U+APP_CONFIG_META_ROWS+3U)
 int app_capture_config_meta(unsigned row, char *line, size_t capacity);
 #define APP_CAPTURE_BINARY_FIRST 0x80U
 #define APP_CAPTURE_BINARY_LAST 0x40U

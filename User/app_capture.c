@@ -459,6 +459,20 @@ static void capture_control_end(void)
         memcpy(&capture.pending.nominal[8],&app_balance_debug.slow_flags,4);
     }
     capture.pending.dynamic_flags = app_balance_debug.valid ? app_balance_debug.dynamic_flags : 0U;
+    if (capture.tuning.lqr.mode) {
+        /* Schema 8 reuses the diagnostic slots: no larger sample/RAM/wire cost. */
+        const app_lqr_debug_t *l=&app_balance_debug.lqr;
+        capture.pending.rate_slow=l->previous_nm;
+        capture.pending.nominal_raw=l->raw_nm;
+        capture.pending.dynamic_added=l->limited_nm;
+        capture.pending.dynamic_shadow=l->reference_rad;
+        capture.pending.dynamic_roll_ref=l->wheel_rad_s;
+        capture.pending.dynamic_rate_ref=l->legacy_nm;
+        capture.pending.dynamic_flags=app_balance_debug.valid ? l->flags : 0;
+        capture.pending.nominal[0]=app_balance_debug.slow_applied_rad;
+        capture.pending.nominal[1]=app_balance_debug.slow_next_rad;
+        memcpy(&capture.pending.nominal[2],&app_balance_debug.slow_flags,4);
+    }
     if (app_balance_debug.valid) capture.pending.flags |= 128U;
     snapshot_motor(&capture.pending);
     app_identify_snapshot_t ident = app_identify_snapshot();
@@ -542,7 +556,7 @@ static uint32_t binary_crc32(const uint8_t *data, size_t size)
 }
 unsigned app_capture_binary_schema(void)
 {
-    return capture.identify ? (capture.tuning.observer.mode ? 7U : capture.tuning.slow.mode ? 6U : 5U) : 1U;
+    return capture.identify ? (capture.tuning.lqr.mode ? 8U : capture.tuning.observer.mode ? 7U : capture.tuning.slow.mode ? 6U : 5U) : 1U;
 }
 uint16_t app_capture_binary_frame_bytes(void)
 {
@@ -665,7 +679,10 @@ bool app_capture_stream_peek_binary(uint8_t *payload)
             for (unsigned i=0; i<6U; ++i) binary_f32(payload+84U+i*4U, extra[i]);
             binary_u32(payload+108U, s.dynamic_flags);
             for(unsigned i=0;i<9;++i) binary_f32(payload+112U+4U*i,s.nominal[i]);
-            if(app_capture_binary_schema()==6U || app_capture_binary_schema()==7U) {
+            if(app_capture_binary_schema()==8U) {
+                uint32_t sf; memcpy(&sf,&s.nominal[2],4); binary_u32(payload+120U,sf);
+            }
+            if(app_capture_binary_schema()==6U || app_capture_binary_schema()==7U || app_capture_binary_schema()==8U) {
                 uint32_t sf; memcpy(&sf,&s.nominal[8],4); binary_u32(payload+144U,sf);
             }
         }
@@ -747,12 +764,12 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
     driver_uart_get_stats(&uart);
     if (row == 0U) {
         if (stream) return snprintf(line, capacity,
-            "# %s can_protocol=5 clock_hz=%lu imu_only=0 divider=%lu control_period_ms=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=10\r\n",
+            "# %s can_protocol=5 clock_hz=%lu imu_only=0 divider=%lu control_period_ms=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=11\r\n",
             capture.identify ? "identify_stream_v1" : "debug_stream_v1",
             (unsigned long)SystemCoreClock, (unsigned long)capture.sample_divider,
             (unsigned long)CONTROL_PERIOD_MS,capture.dynamic_mode,APP_DYNAMIC_VERSION,capture.filter_mode);
         int length = snprintf(line, capacity,
-            "# debug_v3 can_protocol=5 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=10\r\n",
+            "# debug_v3 can_protocol=5 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=11\r\n",
             (unsigned long)SystemCoreClock, (unsigned long)capture.count, capture.imu_only ? 1U : 0U,
             (unsigned long)capture.sample_divider, (unsigned long)CONTROL_PERIOD_MS,
             (unsigned long)(capture.period_min == UINT32_MAX ? 0U : capture.period_min),
@@ -784,6 +801,7 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
     if (row == 3U) {
         if (capture.identify) return snprintf(line, capacity,
             "tick,ms,imu_seq,rate_filtered_rad_s,motor_age_ms,run_id,ident_tick,mode,ident_phase,ident_reason,ident_profile,flags,faults,filter_valid,roll_rad,rate_rad_s,wheel_rpm,base_nm,requested_nm,applied_nm,torque_cmd_nm,roll_ref_rad,rate_ref_rad_s,iq_cmd_ma,iq_ma,foc_status,ilimit_ma,tx_seq,ack_seq,vq_mv,vbus_mv%s\r\n",
+            app_capture_binary_schema() == 8U ? ",lqr_previous_nm,lqr_raw_nm,lqr_limited_nm,lqr_reference_rad,lqr_wheel_rad_s,lqr_legacy_nm,lqr_flags,slow_applied_rad,slow_next_rad,slow_flags,observer_estimate_rad,observer_predicted_rad,observer_bias_rad_s,observer_innovation_rad,observer_correction_rad,observer_flags" :
             app_capture_binary_schema() == 7U ? ",rate_slow_rad_s,nominal_raw_nm,dynamic_added_nm,dynamic_shadow_nm,dynamic_roll_ref_rad,dynamic_rate_ref_rad_s,dynamic_flags,nominal_limited_nm,nominal_roll_ref_rad,nominal_rate_ref_rad_s,observer_estimate_rad,observer_predicted_rad,observer_bias_rad_s,observer_innovation_rad,observer_correction_rad,observer_flags" :
             app_capture_binary_schema() == 6U ? ",rate_slow_rad_s,nominal_raw_nm,dynamic_added_nm,dynamic_shadow_nm,dynamic_roll_ref_rad,dynamic_rate_ref_rad_s,dynamic_flags,nominal_limited_nm,nominal_roll_ref_rad,nominal_rate_ref_rad_s,slow_applied_rad,slow_next_rad,slow_wheel_rad_s,slow_candidate_nm,slow_quiet_ms,slow_flags" :
             app_capture_binary_schema() == 5U ? ",rate_slow_rad_s,nominal_raw_nm,dynamic_added_nm,dynamic_shadow_nm,dynamic_roll_ref_rad,dynamic_rate_ref_rad_s,dynamic_flags,nominal_limited_nm,nominal_roll_ref_rad,nominal_rate_ref_rad_s,speed_i,angle_i,rate_i,speed_d,angle_d,rate_d" : "");
@@ -802,6 +820,9 @@ int app_capture_config_meta(unsigned row,char *line,size_t capacity)
 {
     const app_balance_tuning_t *c=&capture.tuning;
     if(row<APP_CONFIG_META_ROWS) return app_config_format(c,capture.revision,row,line,capacity);
+    if(row==APP_CONFIG_META_ROWS+2U) return snprintf(line,capacity,
+        "# lqr algorithm=" APP_LQR_ALGORITHM " mode=%u sample_ms=2 memory=%.12g angle=%.12g rate=%.12g wheel=%.12g state=clipped_candidate injection=external reference=trim_plus_slow\r\n",
+        (unsigned)c->lqr.mode,(double)APP_LQR_MEMORY,(double)APP_LQR_ANGLE,(double)APP_LQR_RATE,(double)APP_LQR_WHEEL);
     bool dynamic=row==APP_CONFIG_META_ROWS+1U;
     float t=tanf(3.14159265359f*(dynamic ? c->dynamic.cutoff_hz : c->filter.cutoff_hz)*.002f);
     float b=t/(1+t),a=(1-t)/(1+t);

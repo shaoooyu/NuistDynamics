@@ -29,7 +29,18 @@ typedef struct {
     app_observer_tuning_t observer;
     /* v10: coordination of the existing slow state, never a second integral. */
     struct { float mode, start_fraction, full_fraction, gain_max, slew_max_rad_s; } momentum;
+    /* v11: fixed, screened candidate; only execution mode is configurable. */
+    struct { float mode; } lqr;
 } app_balance_tuning_t;
+
+typedef struct {
+    float previous_nm, raw_nm, limited_nm, reference_rad, wheel_rad_s, legacy_nm;
+    uint32_t flags;
+} app_lqr_debug_t;
+enum {
+    APP_LQR_VALID=1U, APP_LQR_SHADOW=2U, APP_LQR_ON=4U,
+    APP_LQR_CLIPPED=8U, APP_LQR_REFERENCE_CLIPPED=16U, APP_LQR_SEEDED=32U
+};
 
 typedef struct {
     float mean_rpm, trend_rpm_s, positive_margin_rpm, negative_margin_rpm;
@@ -75,6 +86,7 @@ typedef struct {
     float slow_candidate_nm, slow_quiet_ms;
     uint32_t slow_flags;
     app_momentum_debug_t momentum;
+    app_lqr_debug_t lqr;
 } app_balance_debug_t;
 enum {
     APP_SLOW_VALID=1U, APP_SLOW_ON=2U, APP_SLOW_UPDATING=4U,

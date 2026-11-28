@@ -175,7 +175,7 @@ void app_moving_bias_update(const app_moving_bias_input_t *in,
         if (isfinite(app_moving_bias_debug.mean_rad_s)) {
             f|=APP_BIAS_CYCLE_VALID;
             if (!reference_seeded) { reference=in->actual_reference_rad; reference_seeded=true; }
-            if (c->slow.mode==0 || c->dynamic.mode!=2) f|=APP_BIAS_SLOW_OFF;
+            if (c->slow.mode==0 || (c->dynamic.mode!=2 && c->lqr.mode!=2)) f|=APP_BIAS_SLOW_OFF;
             else {
                 float velocity=-c->slow.ki*app_moving_bias_debug.mean_rad_s;
                 float bounded=bound(velocity,-c->slow.slew_rad_s,c->slow.slew_rad_s);
