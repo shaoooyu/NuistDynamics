@@ -1,4 +1,10 @@
+> 2026-11-05 配置 v5 重构已实施。当前操作、存档、schema 5 和测试入口见 [重构操作说明](../docs/CONTROL_REFACTOR_OPERATIONS_20261105.md)。下文保留历史接口/实验说明，与新版冲突时以上述说明为准。
+
+> 2026-11-06：发送端已改为双槽DMA流水发送，500Hz/schema5保持不变。故障定位及上板操作见[采集丢样修复](../docs/CAPTURE_TRANSPORT_FIX_20261106.md)。下文单发送缓冲说明为历史实现。
+
 # 连续采集二进制协议 NDB1 / version 1
+
+2026-11-06：新增 [profile22](PROFILE22_IDENTIFICATION.md)，0.70 Hz、18 mN·m、AB、184 秒。沿用现行 schema5 / identify version6，wave version4 的 `tone_peak_nm=0.018`；解码器的 profile 上限同步扩为 22，17～21 的波形定义不变。
 
 仅适用于正常应用的连续采集。有限采集仍为 CSV；普通控制台仍为文本。
 
@@ -165,6 +171,11 @@ reason=0 为正常停止，1 为取消。samples 为已移出采集队列、提�
 样本序号 tick 与传输帧序号不同：tick 每个控制周期递增（250 Hz 样本相邻差 2）；传输序号包含配置/回复等所有帧。CRC 错误、缺帧、缺样、MCU dropped 分别报告，不能直接相加。不自动重传；成功提交后发生的 DMA 中止或无线丢失仍可能造成数据缺失。结束帧损坏、取消或重启均不算正常完整结束。单次采集不支持跨完整控制 tick 回绕（约 99 天）。
 
 ## 电脑文件与验证
+
+2026-11-21：`ident record moving` 的 NDX1 辅助链新增 type=12 飞轮余量帧（10 Hz，
+44 字节 `<II8fI>`），元数据声明 `momentum=reserve_reference_v1 momentum_hz=10`。
+主样本 schema 不变，配置升级 v10。字段与有效性见 [MOMENTUM_REFERENCE.md](MOMENTUM_REFERENCE.md)。
+新版工具将其保存为 `.momentum.csv`，仍支持旧配置与旧辅助帧。
 
 ```powershell
 python tools/record_debug.py COM5 experiments/2026-10-31_balance/raw/run_bin_001.csv --rate 500 --format bin --seconds 60

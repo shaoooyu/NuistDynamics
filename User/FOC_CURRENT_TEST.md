@@ -1,6 +1,6 @@
 # 独立 FOC 台架测试
 
-适用于 `APP_FOC_CURRENT_TEST=1`，与正常应用互斥，不启动平衡控制、IMU 或屏幕。CAN v5 帧布局和同步电压选项见 [FOC 接入说明](FOC_INTEGRATION.md)；本页维护单字节操作，CSV 和力矩计算见 [标定方法](FOC_TORQUE_CALIBRATION.md)。
+适用于 `APP_FOC_CURRENT_TEST=1`，与正常应用互斥，不启动平衡控制、IMU 或屏幕。CAN v5 联调和协议定义见 [FOC 接入说明](FOC_INTEGRATION.md)；本页维护单字节操作，CSV 和力矩计算见 [标定方法](FOC_TORQUE_CALIBRATION.md)。
 
 ## 模式与连接
 
