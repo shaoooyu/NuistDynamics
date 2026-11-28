@@ -109,13 +109,15 @@
 #define WHEEL_TRIP_SPEED_RPM        3000.0f
 /* Opposing current at half the run limit; soften the final 300 rpm. */
 #define MOTOR_BRAKE_ILIMIT_MA       (MOTOR_RUN_ILIMIT_MA / 2U)
-/* FOC current-reference ramp: 0 -> 25 A in 1 s, only during braking. */
-#define MOTOR_BRAKE_IQ_SLEW_MA_S     25000U
+/* Build opposing current: 0 -> 25 A in 0.5 s. Retire motoring current faster. */
+#define MOTOR_BRAKE_IQ_SLEW_MA_S     50000U
+#define MOTOR_BRAKE_RELEASE_MA_S    250000U
 #define MOTOR_BRAKE_TAPER_RPM       300.0f
 #define MOTOR_BRAKE_ZERO_RPM          5.0f
 #define MOTOR_BRAKE_SETTLE_MS       100U
 #define MOTOR_BRAKE_TIMEOUT_MS     8000U
-/* Absolute shutdown bound during overspeed braking; never permits spinning ARM. */
+/* Must exceed the speed trip so braking can start and continue above it.
+ * Absolute shutdown bound during braking; never permits spinning ARM. */
 #define MOTOR_BRAKE_TRIP_RPM        4000.0f
 
 /* Wheel CAN v5 over classic standard CAN. */

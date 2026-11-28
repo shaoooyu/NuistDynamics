@@ -31,7 +31,8 @@
 #define INIT_TIMEOUT_MS 40000U
 #define SETUP_HEARTBEAT_MS 100U
 
-_Static_assert(MOTOR_IQ_SLEW_MA_S % 10U == 0 && MOTOR_BRAKE_IQ_SLEW_MA_S % 10U == 0,
+_Static_assert(MOTOR_IQ_SLEW_MA_S % 10U == 0 && MOTOR_BRAKE_IQ_SLEW_MA_S % 10U == 0 &&
+               MOTOR_BRAKE_RELEASE_MA_S % 10U == 0,
                "CAN v5 slew resolution is 10 mA/s");
 _Static_assert(MOTOR_RUN_ILIMIT_MA >= 50U && MOTOR_RUN_ILIMIT_MA <= 50000U,
                "Supported FOC run current limit is 50..50000 mA");
@@ -42,6 +43,11 @@ _Static_assert(MOTOR_IQ_SLEW_MA_S == 0U ||
                "FOC protocol slew is 0 or 100..250000 mA/s");
 _Static_assert(MOTOR_BRAKE_IQ_SLEW_MA_S >= 100U && MOTOR_BRAKE_IQ_SLEW_MA_S <= 250000U,
                "Braking requires a nonzero supported FOC current ramp");
+_Static_assert(MOTOR_BRAKE_RELEASE_MA_S >= MOTOR_BRAKE_IQ_SLEW_MA_S &&
+               MOTOR_BRAKE_RELEASE_MA_S <= 250000U,
+               "Motoring-current release must be at least as fast as brake buildup");
+_Static_assert(MOTOR_BRAKE_TRIP_RPM > WHEEL_TRIP_SPEED_RPM,
+               "Brake shutdown speed must exceed the automatic braking trigger");
 
 typedef enum { SETUP_QUERY, SETUP_IDLE, SETUP_SEND, SETUP_WAIT,
                SETUP_STREAM, SETUP_STOPPING, SETUP_FAULT } setup_state_t;
@@ -228,6 +234,13 @@ static bool send_control(motor_context_t *m, uint32_t now) {
         float rpm = (float)m->peer.rpm_x10 * 0.1f;
         float limit = fminf((float)MOTOR_BRAKE_ILIMIT_MA, (float)m->limit_ma);
         current = -fmaxf(-1.0f, fminf(1.0f, rpm / MOTOR_BRAKE_TAPER_RPM)) * limit;
+        /* Do not spend the slow braking ramp still accelerating the wheel.
+         * Keep the opposing target bounded; switch back to the buildup rate
+         * as soon as fresh measured Iq stops driving in the rotation direction.
+         * Feedback delay can carry the faster ramp slightly through zero. */
+        if ((m->peer.rpm_x10 > 0 && m->peer.iq_ma > 0) ||
+            (m->peer.rpm_x10 < 0 && m->peer.iq_ma < 0))
+            slew = MOTOR_BRAKE_RELEASE_MA_S;
     }
     current = fmaxf(-(float)m->limit_ma, fminf((float)m->limit_ma, current));
     int16_t iq = (int16_t)(current * 0.5f); /* 2 mA/unit, toward zero. */
