@@ -5,6 +5,7 @@
 #include "driver_uart.h"
 #include "fdcan.h"
 #include "foc_can_feedback.h"
+#include <string.h>
 
 #define COMMAND_ID                   0x203U
 #define SETUP_ID                     0x202U
@@ -61,6 +62,7 @@ _Static_assert(FOC_TEST_SAMPLES >=
                "Capture must cover the longest nominal 500 Hz run");
 _Static_assert(FOC_TEST_START_RPM_X10 >= 0 && FOC_TEST_TRIP_RPM_X10 > FOC_TEST_START_RPM_X10,
                "Invalid bench speed limits");
+_Static_assert(FOC_TEST_SLEW_MA_S % 10U == 0, "CAN slew resolution is 10 mA/s");
 _Static_assert(FOC_TEST_SLEW_MA_S == 0U ||
                (FOC_TEST_SLEW_MA_S >= 100U && FOC_TEST_SLEW_MA_S <= 250000U), "Invalid slew");
 
@@ -86,7 +88,7 @@ typedef struct {
 } feedback_t;
 
 static volatile feedback_t feedback;
-static foc_feedback_assembler_t assembler;
+static foc_feedback_cache_t cache;
 static volatile test_mode_t mode;
 static const char *volatile reason = "idle";
 static volatile bool initialized, link_error, uart_error;
@@ -218,23 +220,12 @@ static uint32_t lock(void)
     return mask;
 }
 
-static uint16_t get16(const uint8_t *p)
-{
-    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
-
-static int32_t signed16(const uint8_t *p)
-{
-    uint16_t v = get16(p);
-    return v < 0x8000U ? (int32_t)v : (int32_t)v - 65536;
-}
-
 static bool transmit(uint32_t id, const uint8_t *data, bool has_payload, uint32_t now)
 {
     FDCAN_TxHeaderTypeDef h = {0};
     if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0U) return false;
     h.Identifier = id;
-    h.IdType = FDCAN_EXTENDED_ID;
+    h.IdType = FDCAN_STANDARD_ID;
     h.TxFrameType = FDCAN_DATA_FRAME;
     h.DataLength = has_payload ? FDCAN_DLC_BYTES_8 : FDCAN_DLC_BYTES_0;
     h.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
@@ -372,8 +363,9 @@ static void service_setup(uint32_t now)
         uint8_t op = setup_opcode();
         uint16_t seq = op == SETUP_QUERY ? 0U : setup_sequence;
         uint32_t limit = op == SETUP_INIT || op == SETUP_ARM ? FOC_TEST_ILIMIT_MA : 0U;
-        uint8_t data[8] = {op, FOC_CAN_PROTOCOL_VERSION, (uint8_t)seq, (uint8_t)(seq >> 8),
+        uint8_t data[8] = {op, WHEEL_CAN_VERSION, (uint8_t)seq, (uint8_t)(seq >> 8),
             (uint8_t)limit, (uint8_t)(limit >> 8), (uint8_t)(limit >> 16), (uint8_t)(limit >> 24)};
+        data[6] = op == SETUP_ARM; /* Synchronous Vq/Vbus during calibration capture. */
         if (!transmit(SETUP_ID, data, true, now)) begin_stop(now, true, "tx_full");
         else { setup_sent = true; setup_tx_ms = now; }
     }
@@ -432,8 +424,8 @@ bool app_foc_test_init(void)
     capture_trip = NULL;
     /* MX_FDCAN1_Init() owns all peripheral configuration and HAL init.
      * Here we only install protocol filters/notifications and start CAN. */
-    memset(&assembler, 0, sizeof(assembler));
-    filter.IdType = FDCAN_EXTENDED_ID;
+    memset(&cache, 0, sizeof(cache));
+    filter.IdType = FDCAN_STANDARD_ID;
     filter.FilterIndex = 0U;
     filter.FilterType = FDCAN_FILTER_RANGE;
     filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
@@ -463,26 +455,26 @@ void app_foc_test_rx(uint32_t flags)
     /* G4 FIFO depth is three; bound work even under continuous bus traffic. */
     for (unsigned i = 0U; i < 3U && HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, FDCAN_RX_FIFO0); ++i) {
         FDCAN_RxHeaderTypeDef h;
-        uint8_t frame[64], data[FOC_FEEDBACK_BYTES];
+        uint8_t frame[64];
         if (HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO0, &h, frame) != HAL_OK) {
             app_foc_test_error(0U);
             break;
         }
         if (h.Identifier < FEEDBACK_ID || h.Identifier > FEEDBACK_ID + 2U ||
-            h.IdType != FDCAN_EXTENDED_ID || h.RxFrameType != FDCAN_DATA_FRAME ||
+            h.IdType != FDCAN_STANDARD_ID || h.RxFrameType != FDCAN_DATA_FRAME ||
             h.FDFormat != FDCAN_CLASSIC_CAN || h.BitRateSwitch != FDCAN_BRS_OFF ||
             h.DataLength != FDCAN_DLC_BYTES_8) continue;
-        if (!foc_feedback_push(&assembler, (uint8_t)(h.Identifier - FEEDBACK_ID),
-                               frame, HAL_GetTick(), data)) continue;
-        uint32_t rpm = (uint32_t)data[8] | ((uint32_t)data[9] << 8) |
-                       ((uint32_t)data[10] << 16) | ((uint32_t)data[11] << 24);
+        uint32_t now = HAL_GetTick();
+        if (!foc_feedback_receive(&cache, h.Identifier - FEEDBACK_ID, frame, now))
+            continue;
+        const driver_motor_protocol_feedback_t *sample = &cache.sample;
         feedback_t f = {
-            .iq_ma = signed16(data) * 2, .vq_mv = (int16_t)signed16(data + 2), .vbus_mv = get16(data + 19),
-            .sequence = get16(data + 4), .flags = get16(data + 6),
-            .timestamp_ms = HAL_GetTick(),
-            .rpm_x10 = rpm <= INT32_MAX ? (int32_t)rpm : -1 - (int32_t)(UINT32_MAX - rpm),
-            .setup_sequence = get16(data + 14), .ilimit_ma = get16(data + 17),
-            .setup_operation = data[12], .setup_result = data[13], .init_phase = data[16]
+            .iq_ma = sample->iq_ma, .vq_mv = sample->vq_mv, .vbus_mv = sample->vbus_mv,
+            .sequence = sample->applied_control_sequence, .flags = sample->status,
+            .timestamp_ms = now, .rpm_x10 = sample->rpm_x10,
+            .setup_sequence = sample->setup_sequence, .ilimit_ma = sample->ilimit_ma,
+            .setup_operation = sample->setup_operation, .setup_result = sample->setup_result,
+            .init_phase = sample->init_phase
         };
         uint32_t mask = lock();
         f.count = feedback.count + 1U;
@@ -512,7 +504,7 @@ void app_foc_test_error(uint32_t flags)
             /* HAL retains ErrorCode and would repeat the callback on later
              * healthy RX interrupts unless this handled bit is consumed. */
             hfdcan1.ErrorCode &= ~HAL_FDCAN_ERROR_PROTOCOL_ARBT;
-            memset(&assembler, 0, sizeof(assembler));
+            memset(&cache, 0, sizeof(cache));
             setup_feedback_count = feedback.count;
             __set_PRIMASK(mask);
             return;
@@ -569,11 +561,9 @@ static void service_pulse(uint32_t now)
         uint32_t elapsed = (uint32_t)(now - started_ms);
         uint8_t stage = elapsed < FOC_TEST_BASELINE_MS ? STAGE_BASELINE :
                         elapsed < FOC_TEST_BASELINE_MS + run_duration_ms ? STAGE_DRIVE : STAGE_COAST;
-        uint16_t current = stage == STAGE_DRIVE ? (uint16_t)(run_current_ma / 2) : 0U;
-        uint8_t data[8] = {(uint8_t)current, (uint8_t)(current >> 8),
-                          (uint8_t)FOC_TEST_SLEW_MA_S, (uint8_t)(FOC_TEST_SLEW_MA_S >> 8),
-                          (uint8_t)(FOC_TEST_SLEW_MA_S >> 16), (uint8_t)(FOC_TEST_SLEW_MA_S >> 24),
-                          (uint8_t)next_sequence, (uint8_t)(next_sequence >> 8)};
+        int16_t current = stage == STAGE_DRIVE ? (int16_t)(run_current_ma / 2) : 0;
+        uint8_t data[8];
+        wheel_command(data, current, FOC_TEST_SLEW_MA_S / 10U, setup_sequence, next_sequence);
         if (!transmit(COMMAND_ID, data, true, now)) begin_stop(now, true, "tx_full");
         else {
             if (stage_offset[stage] == UINT16_MAX) stage_offset[stage] = sent_count;
@@ -754,7 +744,7 @@ void app_foc_test_process(void)
     receive_commands();
 
     if (prompt_pending) {
-        if (driver_uart_printf("FOC calibration CAN 1M EXT v4: boot=auto-init; 1..6=select, g=run, i=init, c=CLEAR, s=STOP, !=ESTOP, ?=status, d=CSV again. Selection does not run. INIT may use 8 A.\r\n")) {
+        if (driver_uart_printf("FOC calibration CAN 1M STD v5: boot=auto-init; 1..6=select, g=run, i=init, c=CLEAR, s=STOP, !=ESTOP, ?=status, d=CSV again. Selection does not run. INIT may use 8 A.\r\n")) {
             prompt_pending = false;
         }
         return;

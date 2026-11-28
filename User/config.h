@@ -118,7 +118,7 @@
 /* Absolute shutdown bound during overspeed braking; never permits spinning ARM. */
 #define MOTOR_BRAKE_TRIP_RPM        4000.0f
 
-/* Protocol v4 over classic extended CAN. */
+/* Wheel CAN v5 over classic standard CAN. */
 #ifndef MOTOR_RUN_ILIMIT_MA
 /* Vehicle run limit; independent of the 4 A calibration profile. */
 #define MOTOR_RUN_ILIMIT_MA      50000U
@@ -131,7 +131,7 @@
 #define MOTOR_IQ_MA_PER_NM       31250.0f
 #endif
 #ifndef MOTOR_IQ_SLEW_MA_S
-/* Protocol v4: 0 applies the current reference directly, without a slew ramp.
+/* Wheel CAN v5: 0 applies the current reference directly, without a slew ramp.
  * The FOC current regulator and current/fault limits remain active. */
 #define MOTOR_IQ_SLEW_MA_S             0U
 #endif

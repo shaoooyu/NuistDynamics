@@ -1062,7 +1062,7 @@ static void dispatch(char *input)
         reply(id,"result=help usage=param_set_<field>_<value> reset=param_defaults_confirm slots=1..5 param_apply=save_current profile_load=save_current slow=off,shadow,on momentum=UNSUPPORTED");
         (void)begin_job(JOB_HELP,id); break;
     case CMD_INFO:
-        reply(id, "result=ok protocol=3 can_protocol=4 rear_trace_protocol=1 rear_trace_roll=1 rear_trace_fields=2 rear_stream=1 rear_continuous=1 rear_ui=1 app=balance uart=%u period_ms=%u build=\"%s %s\"",
+        reply(id, "result=ok protocol=3 can_protocol=5 rear_trace_protocol=1 rear_trace_roll=1 rear_trace_fields=2 rear_stream=1 rear_continuous=1 rear_ui=1 app=balance uart=%u period_ms=%u build=\"%s %s\"",
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);

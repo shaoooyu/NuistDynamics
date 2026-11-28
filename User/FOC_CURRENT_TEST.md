@@ -1,20 +1,20 @@
 # 独立 FOC 台架测试
 
-适用于 `APP_FOC_CURRENT_TEST=1`，与正常应用互斥，不启动平衡控制、IMU 或屏幕。CAN v4 帧布局与共用组帧规则见 [FOC 接入说明](FOC_INTEGRATION.md)；本页维护单字节操作，CSV 和力矩计算见 [标定方法](FOC_TORQUE_CALIBRATION.md)。
+适用于 `APP_FOC_CURRENT_TEST=1`，与正常应用互斥，不启动平衡控制、IMU 或屏幕。CAN v5 帧布局和同步电压选项见 [FOC 接入说明](FOC_INTEGRATION.md)；本页维护单字节操作，CSV 和力矩计算见 [标定方法](FOC_TORQUE_CALIBRATION.md)。
 
 ## 模式与连接
 
 在 [config.h](config.h) 设置模式后，在工程根目录执行 `cmake --preset Debug`、`cmake --build --preset Debug` 并烧录。Debug/Release 遵循该宏；当前源码默认是正常应用 0，台架结束后恢复 0 并重新构建烧录。
 
-独立标定限流 `FOC_TEST_ILIMIT_MA=4000`，不跟随正常应用的 50 A 设置。FOC 端必须兼容协议 v4，并核对实际校准、运行限流和采样保护配置。INIT 使用 FOC 自身校准流程，历史配套版本可能输出 8 A，4 A 运行限流不能约束 INIT。
+独立标定限流 `FOC_TEST_ILIMIT_MA=4000`，不跟随正常应用的 50 A 设置。FOC 端必须使用协议 v5，并核对实际校准、运行限流和采样保护配置。INIT 使用 FOC 自身校准流程，历史配套版本可能输出 8 A，4 A 运行限流不能约束 INIT。
 
 先断电连接单块 FOC 的经典 CAN 总线。主控默认调试口 USART3 为 **921600、8N1**；若切换 `APP_DEBUG_UART=1` 则 USART1 为 115200。关闭自动重复发送，台架模式不要粘贴正常应用行命令或说明文字。
 
-FDCAN1 参数由 CubeMX 管理：PCLK1 170 MHz、ClockDivider /2、NominalPrescaler=5、TimeSeg1=13、TimeSeg2=3、SJW=3，经典扩展帧、关闭自动重发。应用只设置过滤/通知并启动 CAN，不重新初始化外设参数。
+FDCAN1 参数由 CubeMX 管理：PCLK1 170 MHz、ClockDivider /2、NominalPrescaler=5、TimeSeg1=13、TimeSeg2=3、SJW=3，经典标准帧、关闭自动重发。应用只设置过滤/通知并启动 CAN，不重新初始化外设参数。
 
 ## 一次测试
 
-1. 固定车架/电机机壳，给转轴留出运动空间，先准备 FOC，再复位主控。**上电自动 QUERY → INIT**，无需串口触发；成功应为 `state=idle reason=init_ok sent=0`、phase=0、limit=4000、fault=0。启动提示标识 `CAN 1M EXT v4`。
+1. 固定车架/电机机壳，给转轴留出运动空间，先准备 FOC，再复位主控。**上电自动 QUERY → INIT**，无需串口触发；成功应为 `state=idle reason=init_ok sent=0`、phase=0、limit=4000、fault=0。启动提示标识 `CAN 1M STD v5`。
 2. 等机械接近静止，选择 `1..6`，看到档位反馈后再单独发送 `g`。默认档位 1。新 ARM 确认须有有效速度且绝对值 ≤5 rpm，之后才开始分段目标。
 3. 执行零电流基线 → 激励 → 带电零电流观察 → STOP，正常结束为 `state=done reason=completed stop_tx=1 stop_ok=1`。stop_tx 表示总线 ACK，stop_ok 表示新反馈确认输出关闭，都不代表机械已静止。
 4. 等自动 CSV 完整输出至 `# foc_cal_end samples=...`，保存到实验批次 raw/。等机械接近静止后再选档/运行。正常 STOP 保留对齐，下一次无需重复 INIT；CLEAR 或 FOC 复位后，`g` 可能重新 INIT。

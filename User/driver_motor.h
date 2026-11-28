@@ -12,7 +12,7 @@ typedef enum {
 
 typedef struct {
     uint32_t command_can_id;
-    uint32_t feedback_can_id; /* First of three classic extended feedback IDs. */
+    uint32_t feedback_can_id; /* Standard ID of the fast control feedback. */
 } driver_motor_config_t;
 
 typedef struct {
@@ -64,7 +64,7 @@ typedef struct {
     uint32_t tx_control;
     uint32_t tx_stop;
     uint32_t tx_fail;
-    uint32_t rx_valid; /* Complete validated snapshots, not individual fragments. */
+    uint32_t rx_valid; /* Published fast feedback frames. */
     uint32_t rx_bad;   /* Frames rejected by ID/type/length checks. */
     uint32_t can_errors;
     uint32_t protocol_status; /* FDCAN PSR: BO/EP/LEC/DLEC. */
