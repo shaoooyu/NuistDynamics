@@ -136,6 +136,14 @@ static void aux_snapshot(void)
         uint32_t w[]={capture.tick,capture.pending.ms,float_word(app_balance_debug.slow_applied_rad),
             float_word(app_balance_debug.slow_wheel_rad_s),float_word(app_balance_debug.slow_quiet_ms),slow};
         (void)aux_push(APP_CAPTURE_SLOW,w,sizeof(w));
+#if APP_MOMENTUM_ENABLE
+        const app_momentum_debug_t *m=&app_balance_debug.momentum;
+        uint32_t mw[]={capture.tick,capture.pending.ms,float_word(m->mean_rpm),
+            float_word(m->trend_rpm_s),float_word(m->positive_margin_rpm),float_word(m->negative_margin_rpm),
+            float_word((m->flags&APP_MOMENTUM_OUTWARD) ? m->outward_horizon_s:NAN),float_word(m->gain),
+            float_word(m->candidate_rate_rad_s),float_word(m->applied_rate_rad_s),m->flags};
+        (void)aux_push(APP_CAPTURE_MOMENTUM,mw,sizeof(mw));
+#endif
 #if APP_MOVING_BIAS_SHADOW_ENABLE
         const app_moving_bias_debug_t *b=&app_moving_bias_debug;
         uint32_t bw[]={capture.tick,capture.pending.ms,float_word(b->mean_rad_s),
@@ -739,12 +747,12 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
     driver_uart_get_stats(&uart);
     if (row == 0U) {
         if (stream) return snprintf(line, capacity,
-            "# %s can_protocol=5 clock_hz=%lu imu_only=0 divider=%lu control_period_ms=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=7\r\n",
+            "# %s can_protocol=5 clock_hz=%lu imu_only=0 divider=%lu control_period_ms=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=10\r\n",
             capture.identify ? "identify_stream_v1" : "debug_stream_v1",
             (unsigned long)SystemCoreClock, (unsigned long)capture.sample_divider,
             (unsigned long)CONTROL_PERIOD_MS,capture.dynamic_mode,APP_DYNAMIC_VERSION,capture.filter_mode);
         int length = snprintf(line, capacity,
-            "# debug_v3 can_protocol=5 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=7\r\n",
+            "# debug_v3 can_protocol=5 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=10\r\n",
             (unsigned long)SystemCoreClock, (unsigned long)capture.count, capture.imu_only ? 1U : 0U,
             (unsigned long)capture.sample_divider, (unsigned long)CONTROL_PERIOD_MS,
             (unsigned long)(capture.period_min == UINT32_MAX ? 0U : capture.period_min),

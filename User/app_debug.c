@@ -520,6 +520,7 @@ typedef enum {
     CMD_FILTER_OFF, CMD_FILTER_SHADOW, CMD_FILTER_ON, CMD_FILTER_STATUS,
     CMD_DYNAMIC_OFF, CMD_DYNAMIC_SHADOW, CMD_DYNAMIC_ON, CMD_DYNAMIC_STATUS,
     CMD_SLOW_OFF, CMD_SLOW_SHADOW, CMD_SLOW_ON, CMD_SLOW_STATUS,
+    CMD_MOMENTUM_OFF, CMD_MOMENTUM_SHADOW, CMD_MOMENTUM_ON, CMD_MOMENTUM_STATUS,
     CMD_IDENT_RECORD, CMD_MOVING_RECORD, CMD_IDENT_START, CMD_IDENT_ABORT, CMD_IDENT_HEARTBEAT, CMD_IDENT_STATUS
 } command_t;
 static const struct { const char *name; command_t command; } commands[] = {
@@ -565,6 +566,8 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"balance dynamic on", CMD_DYNAMIC_ON}, {"balance dynamic status", CMD_DYNAMIC_STATUS},
     {"balance slow off",CMD_SLOW_OFF},{"balance slow shadow",CMD_SLOW_SHADOW},
     {"balance slow on",CMD_SLOW_ON},{"balance slow status",CMD_SLOW_STATUS},
+    {"balance momentum off",CMD_MOMENTUM_OFF},{"balance momentum shadow",CMD_MOMENTUM_SHADOW},
+    {"balance momentum on",CMD_MOMENTUM_ON},{"balance momentum status",CMD_MOMENTUM_STATUS},
     {"ident record", CMD_IDENT_RECORD}, {"ident start", CMD_IDENT_START},
     {"ident record moving", CMD_MOVING_RECORD},
     {"ident abort", CMD_IDENT_ABORT}, {"ident heartbeat", CMD_IDENT_HEARTBEAT},
@@ -930,6 +933,22 @@ static void dispatch(char *input)
     }
     switch (cmd) {
     case CMD_REAR_HELP: reply(id, "result=error code=SYNTAX"); break;
+    case CMD_MOMENTUM_OFF: case CMD_MOMENTUM_SHADOW: case CMD_MOMENTUM_ON: {
+        const char *e=app_config_quick("momentum.mode",cmd==CMD_MOMENTUM_OFF ? "off" : cmd==CMD_MOMENTUM_SHADOW ? "shadow" : "on");
+        if(e) { reply(id,"result=error code=%s",e); break; }
+    }
+    /* fall through */
+    case CMD_MOMENTUM_STATUS: {
+        uint32_t mask=__get_PRIMASK(); __disable_irq();
+        app_momentum_debug_t m=app_balance_debug.momentum;
+        unsigned mode=(unsigned)app_balance_current_tuning()->momentum.mode;
+        __set_PRIMASK(mask);
+        reply(id,"result=ok momentum=%u mean_rpm=%.5g trend_rpm_s=%.5g pos=%.5g neg=%.5g eta_s=%.5g gain=%.5g cand_rad_s=%.5g act_rad_s=%.5g flags=%lu",
+            mode,(double)m.mean_rpm,(double)m.trend_rpm_s,(double)m.positive_margin_rpm,(double)m.negative_margin_rpm,
+            (double)((m.flags&APP_MOMENTUM_OUTWARD) ? m.outward_horizon_s:NAN),(double)m.gain,
+            (double)m.candidate_rate_rad_s,(double)m.applied_rate_rad_s,(unsigned long)m.flags);
+        break;
+    }
     case CMD_SLOW_OFF: case CMD_SLOW_SHADOW: case CMD_SLOW_ON: {
         const char *e=app_config_quick("slow.mode",cmd==CMD_SLOW_OFF ? "off" : cmd==CMD_SLOW_SHADOW ? "shadow" : "on");
         if(e) { reply(id,"result=error code=%s",e); break; }
@@ -1074,14 +1093,14 @@ static void dispatch(char *input)
     }
     case CMD_HELP:
         reply(id,"result=help param=show,fields,begin,set,defaults,diff,validate,apply,cancel profile=slots,save,load");
-        reply(id,"result=help usage=param_set_<field>_<value> reset=param_defaults_confirm slots=1..5 param_apply=save_current profile_load=save_current slow=off,shadow,on momentum=UNSUPPORTED");
+        reply(id,"result=help usage=param_set_<field>_<value> reset=param_defaults_confirm slots=1..5 param_apply=save_current profile_load=save_current slow=off,shadow,on momentum=off,shadow,on");
         (void)begin_job(JOB_HELP,id); break;
     case CMD_INFO:
         reply(id, "result=ok protocol=3 can_protocol=5 rear_trace_protocol=1 rear_trace_roll=1 rear_trace_fields=2 rear_stream=1 rear_continuous=1 rear_ui=1 app=balance uart=%u period_ms=%u build=\"%s %s\"",
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
-        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=7 observer=off,shadow,on moving=1 aux_frame_bytes=64 moving_bias_shadow=%u moving_reference=%u", (unsigned)APP_MOVING_BIAS_SHADOW_ENABLE, (unsigned)APP_MOVING_REFERENCE_ENABLE);
+        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=10 observer=off,shadow,on moving=1 aux_frame_bytes=64 moving_bias_shadow=%u moving_reference=%u", (unsigned)APP_MOVING_BIAS_SHADOW_ENABLE, (unsigned)APP_MOVING_REFERENCE_ENABLE);
         reply(id, "result=capabilities identify=%u identify_schema=%u profiles=1..%u",
               (unsigned)APP_IDENTIFICATION_ENABLE, APP_IDENTIFICATION_ENABLE ? 6U : 0U,
               (unsigned)IDENT_PROFILE_MAX);
@@ -1357,13 +1376,18 @@ static void binary_process(void)
         }
         return;
     }
+#if APP_MOMENTUM_ENABLE
+#define APP_MOMENTUM_CAPTURE_META "momentum=" APP_MOMENTUM_ALGORITHM " momentum_hz=10 "
+#else
+#define APP_MOMENTUM_CAPTURE_META ""
+#endif
     if (app_capture_moving() && !binary.moving_meta) {
 #if APP_MOVING_REFERENCE_ENABLE
-        const char *meta="# moving_v1 main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_control_v3 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000 bias_rate_gate_dps=2 bias_angle_gate_deg=0.75 bias_tracking_fraction=0.15 bias_tracking_floor_rpm=2 bias_stop_rpm=2 bias_stop_ms=1000 bias_actual_min_rpm=2 bias_max_window_s=10 bias_hold_fraction=0.25 bias_hold_floor_rpm=4\r\n";
+        const char *meta="# moving_v1 " APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_control_v3 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000 bias_rate_gate_dps=2 bias_angle_gate_deg=0.75 bias_tracking_fraction=0.15 bias_tracking_floor_rpm=2 bias_stop_rpm=2 bias_stop_ms=1000 bias_actual_min_rpm=2 bias_max_window_s=10 bias_hold_fraction=0.25 bias_hold_floor_rpm=4\r\n";
 #elif APP_MOVING_BIAS_SHADOW_ENABLE
-        const char *meta="# moving_v1 main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_shadow_v1 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000\r\n";
+        const char *meta="# moving_v1 " APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_shadow_v1 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000\r\n";
 #else
-        const char *meta="# moving_v1 main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable\r\n";
+        const char *meta="# moving_v1 " APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable\r\n";
 #endif
         binary_text(APP_CAPTURE_BINARY_META,meta,strlen(meta));
         binary.moving_meta=true; binary_text_send(); return;

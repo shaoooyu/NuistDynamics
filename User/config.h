@@ -49,6 +49,18 @@
 #if APP_SLOW_REFERENCE_ENABLE != 0U && APP_SLOW_REFERENCE_ENABLE != 1U
 #error "APP_SLOW_REFERENCE_ENABLE must be 0 or 1"
 #endif
+/* Momentum monitoring and existing-reference coordination; no torque injection.
+ * Runtime mode defaults to SHADOW. Encoder margins use the configured trip,
+ * not a measured torque envelope or a certified recoverability boundary. */
+#ifndef APP_MOMENTUM_ENABLE
+#define APP_MOMENTUM_ENABLE 1U
+#endif
+#if APP_MOMENTUM_ENABLE != 0U && APP_MOMENTUM_ENABLE != 1U
+#error "APP_MOMENTUM_ENABLE must be 0 or 1"
+#endif
+#define APP_MOMENTUM_ALGORITHM "reserve_reference_v1"
+#define APP_MOMENTUM_CUTOFF_HZ 0.1f
+#define APP_MOMENTUM_SETTLE_MS 5000U
 /* Moving bias estimator; legacy macro name retained. No saved-config changes.
  * Disable to remove its history buffer and 10 Hz auxiliary telemetry. */
 #ifndef APP_MOVING_BIAS_SHADOW_ENABLE

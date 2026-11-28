@@ -30,6 +30,64 @@ static float slow_correction, slow_wheel, slow_alpha;
 static uint32_t slow_quiet_ms;
 static bool slow_initialized;
 static bool moving_was_selected;
+static float momentum_mean, momentum_trend, momentum_alpha;
+static uint32_t momentum_age_ms;
+static bool momentum_initialized;
+
+static void momentum_reset(void)
+{
+    momentum_mean=momentum_trend=0; momentum_age_ms=0; momentum_initialized=false;
+}
+
+static void momentum_monitor(float rpm, float dt)
+{
+    app_momentum_debug_t *m=&app_balance_debug.momentum;
+    *m=(app_momentum_debug_t){.outward_horizon_s=NAN, .gain=1};
+    if (!APP_MOMENTUM_ENABLE) return;
+    const app_balance_tuning_t *c=&current_tuning;
+    if (!momentum_initialized) { momentum_mean=rpm; momentum_initialized=true; }
+    float change=momentum_alpha*(rpm-momentum_mean);
+    momentum_mean+=change;
+    momentum_trend+=momentum_alpha*(change/dt-momentum_trend);
+    if (momentum_age_ms<APP_MOMENTUM_SETTLE_MS) momentum_age_ms+=CONTROL_PERIOD_MS;
+    m->mean_rpm=momentum_mean; m->trend_rpm_s=momentum_trend;
+    m->positive_margin_rpm=fmaxf(0,c->wheel_limit_rpm-rpm);
+    m->negative_margin_rpm=fmaxf(0,c->wheel_limit_rpm+rpm);
+    m->flags=APP_MOMENTUM_VALID | APP_MOMENTUM_HELD;
+    if (c->momentum.mode==1) m->flags|=APP_MOMENTUM_SHADOW;
+    if (c->momentum.mode==2) m->flags|=APP_MOMENTUM_ON;
+    if (momentum_age_ms>=APP_MOMENTUM_SETTLE_MS) m->flags|=APP_MOMENTUM_READY;
+    else m->flags|=APP_MOMENTUM_SETTLING;
+    if (fabsf(momentum_mean)>=c->momentum.start_fraction*c->wheel_limit_rpm)
+        m->flags|=APP_MOMENTUM_PRESSURE;
+    if ((m->flags&APP_MOMENTUM_READY) && fabsf(momentum_trend)>1 &&
+        momentum_mean*momentum_trend>0 && rpm*momentum_trend>0) {
+        m->flags|=APP_MOMENTUM_OUTWARD;
+        m->outward_horizon_s=(rpm>0 ? m->positive_margin_rpm:m->negative_margin_rpm)/fabsf(momentum_trend);
+    }
+}
+
+/* A one-step counterfactual at the SAME shared slow state, not an independently
+ * evolving shadow controller. Both modes use the exact same admission gates. */
+#if APP_DYNAMIC_ENABLE && APP_SLOW_REFERENCE_ENABLE
+static float momentum_velocity(float base, float source_rad_s, float wheel_rpm,
+                               float *slew)
+{
+    app_momentum_debug_t *m=&app_balance_debug.momentum;
+    const app_balance_tuning_t *c=&current_tuning;
+    if (!APP_MOMENTUM_ENABLE || !c->momentum.mode || !(m->flags&APP_MOMENTUM_READY)) return base;
+    if (source_rad_s*m->mean_rpm<=0 || wheel_rpm*m->mean_rpm<=0) {
+        m->flags|=APP_MOMENTUM_SIGN; return base;
+    }
+    float fraction=fminf(fabsf(source_rad_s/RAD_S_PER_RPM),fabsf(m->mean_rpm))/c->wheel_limit_rpm;
+    float x=fmaxf(0,fminf(1,(fraction-c->momentum.start_fraction)/
+                                  (c->momentum.full_fraction-c->momentum.start_fraction)));
+    x=x*x*(3-2*x); /* continuous ramp, no threshold step */
+    m->gain=1+(c->momentum.gain_max-1)*x;
+    *slew=fminf(c->slow.slew_rad_s*m->gain,fmaxf(c->slow.slew_rad_s,c->momentum.slew_max_rad_s));
+    return base*m->gain;
+}
+#endif
 
 unsigned app_balance_rate_filter_mode(void) { return rate_filter_mode; }
 unsigned app_balance_dynamic_mode(void) { return dynamic_mode; }
@@ -78,7 +136,8 @@ const app_balance_tuning_t *app_balance_defaults(void)
         .slow = {0,7.2828e-7f,0.1f,0.001745329252f,0.00003490658504f,
                  0.005235987756f,0.00436332313f,2000},
         .observer = {0,0.6f,0.00872664626f,0.00610865238f,0.0f,0.000872664626f,
-                     0.005235987756f,2000}
+                     0.005235987756f,2000},
+        .momentum = {APP_MOMENTUM_ENABLE ? 1 : 0,0.4f,0.7f,2.0f,0.0001745329252f}
     };
     return &defaults;
 }
@@ -104,6 +163,8 @@ void app_balance_configure(const app_balance_tuning_t *tuning)
     t = tanf(3.14159265359f * tuning->dynamic.cutoff_hz * CONTROL_PERIOD_MS * .001f);
     dynamic_b=t/(1+t); dynamic_a=(1-t)/(1+t);
     slow_alpha=-expm1f(-2.0f*3.14159265359f*tuning->slow.cutoff_hz*CONTROL_PERIOD_MS*.001f);
+    momentum_alpha=-expm1f(-2.0f*3.14159265359f*APP_MOMENTUM_CUTOFF_HZ*CONTROL_PERIOD_MS*.001f);
+    momentum_reset();
     slow_correction=slow_wheel=0; slow_quiet_ms=0; slow_initialized=false; moving_was_selected=false;
     app_observer_configure(&next->observer);
     app_balance_debug = (app_balance_debug_t){0};
@@ -121,6 +182,7 @@ void app_balance_configure(const app_balance_tuning_t *tuning)
 
 void app_balance_reset(void)
 {
+    momentum_reset();
     filter_initialized = false;
     dynamic_initialized = false;
     slow_correction=slow_wheel=0; slow_quiet_ms=0; slow_initialized=false; moving_was_selected=false;
@@ -138,6 +200,7 @@ float app_balance_update(const app_balance_input_t *input,
     if (input == NULL || dt_ms != CONTROL_PERIOD_MS ||
         (dynamic_mode && app_balance_dynamic_blocker() != NULL) ||
         (current_tuning.slow.mode && (dynamic_mode!=2U || !APP_SLOW_REFERENCE_ENABLE)) ||
+        (c->momentum.mode==2 && (!APP_MOMENTUM_ENABLE || c->slow.mode!=2)) ||
         !isfinite(input->roll_rad) ||
         !isfinite(input->roll_rate_rad_s) ||
         !isfinite(input->reaction_wheel_speed_rad_s)) {
@@ -146,6 +209,11 @@ float app_balance_update(const app_balance_input_t *input,
     }
 
     const float dt_s = (float)dt_ms * 0.001f;
+    momentum_monitor(input->reaction_wheel_speed_rad_s/RAD_S_PER_RPM,dt_s);
+    if(APP_MOMENTUM_ENABLE) {
+        if(input->previous_final_clipped) app_balance_debug.momentum.flags|=APP_MOMENTUM_SATURATION;
+        if(input->identification_active) app_balance_debug.momentum.flags|=APP_MOMENTUM_IDENT;
+    }
     float filtered = input->roll_rate_rad_s;
 #if APP_RATE_FILTER_ENABLE
     if (rate_filter_mode) {
@@ -191,6 +259,8 @@ float app_balance_update(const app_balance_input_t *input,
     const float rate_error = (rate_filter_mode == 2U ? filtered : input->roll_rate_rad_s) - rate_ref;
     const float nominal = pid_update(&app_balance_rate_pid, rate_error, dt_s);
     if (!isfinite(roll_trim) || !isfinite(rate_ref) || !isfinite(nominal)) { app_balance_reset(); return NAN; }
+    if(APP_MOMENTUM_ENABLE && dynamic_mode!=2 && nominal!=app_balance_rate_pid.raw_output)
+        app_balance_debug.momentum.flags|=APP_MOMENTUM_SATURATION;
     app_balance_debug.nominal_raw_nm = app_balance_rate_pid.raw_output;
     app_balance_debug.nominal_limited_nm = nominal;
     app_balance_debug.nominal_roll_ref_rad = roll_ref;
@@ -230,6 +300,8 @@ float app_balance_update(const app_balance_input_t *input,
         if (dyn_roll_ref != roll_raw) flags |= APP_DYNAMIC_ROLL_CLIPPED;
         if (dyn_rate_ref != rate_raw) flags |= APP_DYNAMIC_RATE_CLIPPED;
         if (candidate != raw) flags |= APP_DYNAMIC_TORQUE_CLIPPED;
+        if(APP_MOMENTUM_ENABLE && dynamic_mode==2 && candidate!=raw)
+            app_balance_debug.momentum.flags|=APP_MOMENTUM_SATURATION;
         if (nominal != nominal_raw) flags |= APP_DYNAMIC_NOMINAL_CLIPPED;
         app_balance_debug.rate_slow_rad_s = slow;
         app_balance_debug.nominal_raw_nm = nominal_raw;
@@ -280,15 +352,35 @@ float app_balance_update(const app_balance_input_t *input,
                 if (slow_quiet_ms<(uint32_t)c->slow.quiet_ms) sf|=APP_SLOW_SETTLING;
                 else {
                     float velocity=-c->slow.ki*slow_wheel;
-                    float bounded=clamp_symmetric(velocity,c->slow.slew_rad_s);
+                    float coordinated_slew=c->slow.slew_rad_s;
+                    float coordinated=momentum_velocity(velocity,slow_wheel,
+                        input->reaction_wheel_speed_rad_s/RAD_S_PER_RPM,&coordinated_slew);
+                    float candidate_velocity=clamp_symmetric(coordinated,coordinated_slew);
+                    float lo=fmaxf(-c->slow.limit_rad,-c->roll_reference_limit_rad-c->upright_rad);
+                    float hi=fminf(c->slow.limit_rad,c->roll_reference_limit_rad-c->upright_rad);
+                    float candidate_next=fmaxf(lo,fminf(hi,slow_correction+candidate_velocity*dt_s));
+                    app_momentum_debug_t *m=&app_balance_debug.momentum;
+                    if (APP_MOMENTUM_ENABLE) {
+                        m->flags&=~APP_MOMENTUM_HELD;
+                        m->candidate_rate_rad_s=(candidate_next-slow_correction)/dt_s;
+                        if(candidate_velocity!=coordinated) m->flags|=APP_MOMENTUM_SLEW;
+                        if(candidate_next!=slow_correction+candidate_velocity*dt_s) m->flags|=APP_MOMENTUM_RANGE;
+                    }
+                    float slew=c->slow.slew_rad_s;
+                    if(APP_MOMENTUM_ENABLE && c->momentum.mode==2) { velocity=coordinated; slew=coordinated_slew; }
+                    float bounded=clamp_symmetric(velocity,slew);
                     if (velocity!=bounded) sf|=APP_SLOW_SLEW;
                     float proposal=slow_correction+bounded*dt_s;
                     /* The integral state itself is projected: no hidden windup.
                      * Manual trim remains unchanged; total reference bound wins. */
-                    float lo=fmaxf(-c->slow.limit_rad,-c->roll_reference_limit_rad-c->upright_rad);
-                    float hi=fminf(c->slow.limit_rad,c->roll_reference_limit_rad-c->upright_rad);
                     float next=fmaxf(lo,fminf(hi,proposal));
                     if(next!=proposal) sf|=APP_SLOW_LIMIT;
+                    if(APP_MOMENTUM_ENABLE && c->slow.mode==2) {
+                        m->applied_rate_rad_s=(next-slow_correction)/dt_s;
+                        float base_next=fmaxf(lo,fminf(hi,slow_correction+
+                            clamp_symmetric(-c->slow.ki*slow_wheel,c->slow.slew_rad_s)*dt_s));
+                        if(c->momentum.mode==2 && next!=base_next) m->flags|=APP_MOMENTUM_COORDINATING;
+                    }
                     slow_correction=next; sf|=APP_SLOW_UPDATING;
                 }
             }
@@ -298,6 +390,16 @@ float app_balance_update(const app_balance_input_t *input,
             app_balance_debug.slow_wheel_rad_s=slow_wheel;
             app_balance_debug.slow_quiet_ms=(float)slow_quiet_ms;
             app_balance_debug.slow_flags=sf;
+            if(APP_MOMENTUM_ENABLE) {
+                uint32_t *mf=&app_balance_debug.momentum.flags;
+                if(sf&APP_SLOW_IDENT) *mf|=APP_MOMENTUM_IDENT;
+                if(sf&APP_SLOW_MOTION) *mf|=APP_MOMENTUM_MOTION;
+                if(sf&APP_SLOW_SATURATION) *mf|=APP_MOMENTUM_SATURATION;
+                if(sf&APP_SLOW_SETTLING) *mf|=APP_MOMENTUM_SETTLING;
+                if(sf&APP_SLOW_LIMIT) *mf|=APP_MOMENTUM_RANGE;
+                if(moving && (!input->moving_mean_valid || !input->moving_update_allowed || !isfinite(input->moving_mean_rad_s)))
+                    *mf|=APP_MOMENTUM_SOURCE;
+            }
             moving_was_selected=moving;
         }
 #endif

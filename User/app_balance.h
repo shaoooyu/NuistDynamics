@@ -27,7 +27,26 @@ typedef struct {
     struct { float mode, ki, cutoff_hz, limit_rad, slew_rad_s,
                    rate_gate_rad_s, angle_gate_rad, quiet_ms; } slow;
     app_observer_tuning_t observer;
+    /* v10: coordination of the existing slow state, never a second integral. */
+    struct { float mode, start_fraction, full_fraction, gain_max, slew_max_rad_s; } momentum;
 } app_balance_tuning_t;
+
+typedef struct {
+    float mean_rpm, trend_rpm_s, positive_margin_rpm, negative_margin_rpm;
+    float outward_horizon_s; /* linear trend diagnostic; NAN when unavailable */
+    float gain, candidate_rate_rad_s, applied_rate_rad_s;
+    uint32_t flags;
+} app_momentum_debug_t;
+enum {
+    APP_MOMENTUM_VALID=1U, APP_MOMENTUM_READY=2U,
+    APP_MOMENTUM_SHADOW=4U, APP_MOMENTUM_ON=8U,
+    APP_MOMENTUM_PRESSURE=16U, APP_MOMENTUM_COORDINATING=32U,
+    APP_MOMENTUM_HELD=64U, APP_MOMENTUM_RANGE=128U,
+    APP_MOMENTUM_SLEW=256U, APP_MOMENTUM_SATURATION=512U,
+    APP_MOMENTUM_IDENT=1024U, APP_MOMENTUM_MOTION=2048U,
+    APP_MOMENTUM_SOURCE=4096U, APP_MOMENTUM_SETTLING=8192U,
+    APP_MOMENTUM_OUTWARD=16384U, APP_MOMENTUM_SIGN=32768U
+};
 
 /* Runtime PID state for debugging. Change parameters through app_config. */
 extern pid_controller_t app_balance_speed_pid;
@@ -55,6 +74,7 @@ typedef struct {
     float slow_applied_rad, slow_next_rad, slow_wheel_rad_s;
     float slow_candidate_nm, slow_quiet_ms;
     uint32_t slow_flags;
+    app_momentum_debug_t momentum;
 } app_balance_debug_t;
 enum {
     APP_SLOW_VALID=1U, APP_SLOW_ON=2U, APP_SLOW_UPDATING=4U,

@@ -49,6 +49,8 @@ typedef tft_ui_band_t ui_row_t;
 typedef struct {
     app_control_mode_t mode;
     unsigned dynamic_mode;
+    app_momentum_debug_t momentum;
+    unsigned momentum_mode;
     bool balance_requested;
     uint32_t faults;
     driver_imu_data_t imu;
@@ -140,6 +142,8 @@ static void capture_snapshot(void)
     __disable_irq();
     snapshot.mode = app_control_mode;
     snapshot.dynamic_mode = app_balance_dynamic_mode();
+    snapshot.momentum = app_balance_debug.momentum;
+    snapshot.momentum_mode = (unsigned)app_balance_current_tuning()->momentum.mode;
     snapshot.balance_requested = app_control_balance_requested();
     snapshot.faults = app_fault_flags;
     snapshot.imu = driver_imu_data;
@@ -410,7 +414,7 @@ static void go(ui_page_t next, unsigned int selected)
 typedef struct { const char *label; int field, child, action; } control_item_t;
 typedef struct { const char *title; const control_item_t *items; unsigned count, parent, parent_selection; } control_menu_t;
 enum { CT_ROOT, CT_DYNAMIC, CT_DEFAULTS, CT_COEFF, CT_FILTER, CT_PID, CT_SPEED, CT_ANGLE, CT_RATE,
-       CT_SPEED_ADV, CT_ANGLE_ADV, CT_RATE_ADV, CT_REFERENCE, CT_LIMITS, CT_DRAFT };
+       CT_SPEED_ADV, CT_ANGLE_ADV, CT_RATE_ADV, CT_REFERENCE, CT_LIMITS, CT_DRAFT, CT_MOMENTUM };
 #define CF(label,index) {label,index,-1,0}
 #define CN(label,node) {label,-1,node,0}
 #define CA(label,action) {label,-1,-1,action}
@@ -429,7 +433,8 @@ static const control_item_t ct_rate_adv[]={CF("P/I/D terms",20),CF("Integral max
 static const control_item_t ct_reference[]={CF("Upright trim",21),CF("Slow mode",32),CF("Slow Ki",33),CF("Wheel LP Hz",34),
     CF("Slow range deg",35),CF("Slow slew deg/s",36),CF("Quiet rate",37),CF("Quiet angle",38),CF("Quiet hold ms",39),
     CF("Observer mode",40),CF("Observer Hz",41),CF("Observer limit",42),CF("Observer slew",43),
-    CF("Bias Ki",44),CF("Bias limit",45),CF("Motion gate",46),CF("Observer hold",47)};
+    CF("Bias Ki",44),CF("Bias limit",45),CF("Motion gate",46),CF("Observer hold",47),CN("Reserve control",CT_MOMENTUM)};
+static const control_item_t ct_momentum[]={CF("Mode",48),CF("Start fraction",49),CF("Full fraction",50),CF("Max gain",51),CF("Max slew deg/s",52)};
 static const control_item_t ct_limits[]={CF("Speed trim",3),CF("Roll reference",22),CF("Rate reference",10),CF("Torque",17),CF("Wheel trip RPM",31)};
 static const control_item_t ct_draft[]={CA("Validate",5),CA("Discard changes",6),CA("Review A / D",7)};
 #define CM(title,items,parent,selection) {title,items,sizeof(items)/sizeof(items[0]),parent,selection}
@@ -438,7 +443,8 @@ static const control_menu_t control_menus[]={
     CM("COEFF",ct_coeff,CT_DYNAMIC,1), CM("FILTERS",ct_filter,CT_DYNAMIC,2), CM("PID LOOPS",ct_pid,CT_ROOT,1),
     CM("SPEED PID",ct_speed,CT_PID,0), CM("ANGLE PID",ct_angle,CT_PID,1), CM("RATE PID",ct_rate,CT_PID,2),
     CM("SPEED ADV",ct_speed_adv,CT_SPEED,3), CM("ANGLE ADV",ct_angle_adv,CT_ANGLE,3), CM("RATE ADV",ct_rate_adv,CT_RATE,3),
-    CM("REFERENCE",ct_reference,CT_ROOT,2), CM("LIMITS",ct_limits,CT_ROOT,3), CM("DRAFT",ct_draft,CT_ROOT,4)
+    CM("REFERENCE",ct_reference,CT_ROOT,2), CM("LIMITS",ct_limits,CT_ROOT,3), CM("DRAFT",ct_draft,CT_ROOT,4),
+    CM("RESERVE",ct_momentum,CT_REFERENCE,17)
 };
 static unsigned control_node, edit_field;
 static const char *control_title(void) { return control_menus[control_node].title; }
@@ -921,6 +927,7 @@ static void params_page(void) {
             else if(entry->child==CT_REFERENCE) caption="Upright trim";
             else if(entry->child==CT_LIMITS) caption="References / motor";
             else if(entry->child==CT_DRAFT) caption="Review / discard";
+            else if(entry->child==CT_MOMENTUM) caption="Slow coordination";
             else if(entry->action==1) caption="Keep settings";
             else if(entry->action==2) caption="Replace all fields";
             else if(entry->action==5) caption="Check all fields";
@@ -1024,7 +1031,15 @@ static void margin_page(void) {
     row(11,UI_MUTED,"Final ms %lu/%lu",(unsigned long)m.final_continuous_ms,(unsigned long)m.final_total_ms);
     unsigned slow = (unsigned)app_balance_current_tuning()->slow.mode;
     row(13,UI_MUTED,"Slow: %s", slow==0U ? "OFF" : slow==1U ? "SHADOW" : "ON");
-    row(14,UI_MUTED,"Momentum: reserved");
+    const app_momentum_debug_t *r=&snapshot.momentum;
+    row(14,UI_MUTED,"Reserve %s",snapshot.momentum_mode==2 ? "ON" : snapshot.momentum_mode==1 ? "SHADOW" : "OFF");
+    if(r->flags&APP_MOMENTUM_VALID) {
+        row(9,UI_MUTED,"Drift %.4g RPM/s",(double)r->trend_rpm_s);
+        if(r->flags&APP_MOMENTUM_OUTWARD) row(12,UI_MUTED,"Trend ETA %.4g s",(double)r->outward_horizon_s);
+        else row(12,UI_MUTED,"Trend ETA --");
+        row(15,UI_MUTED,"x%.2f %s",(double)r->gain,(r->flags&APP_MOMENTUM_RANGE) ? "LIMIT" :
+            (r->flags&APP_MOMENTUM_HELD) ? "HOLD" : "ADMITTED");
+    } else row(15,UI_MUTED,"Reserve data --");
     app_capture_perf_t perf=app_capture_perf(); row(16,UI_MUTED,"Overruns %lu",(unsigned long)perf.overruns);
 }
 static void menu_page(void) {

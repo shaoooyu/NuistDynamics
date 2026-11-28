@@ -1,6 +1,7 @@
 #include "app_storage.h"
 #include "app_control.h"
 #include "app_config.h"
+#include "config.h"
 #include "driver_flash.h"
 #include "main.h"
 #include <math.h>
@@ -8,9 +9,9 @@
 #include <string.h>
 
 #define STORAGE_MAGIC 0x4E444335UL
-/* v5/v6 are read-only migrated to v7, preserving old fields and defaulting
- * newly added observer fields to OFF. */
-#define STORAGE_VERSION 7UL
+/* v5..v10 read-only migration. Discard only v8/v9 periodic tails;
+ * retained parameters and slots survive, new coordination defaults SHADOW. */
+#define STORAGE_VERSION 11UL
 #define STORAGE_COMMIT UINT64_C(0x53A6C901B24E7D08)
 typedef struct {
     uint32_t magic, version, sequence, active, occupied;
@@ -18,9 +19,9 @@ typedef struct {
     uint32_t crc, reserved[2];
     uint64_t commit;
 } storage_record_t;
-_Static_assert(sizeof(app_balance_tuning_t) == 192U, "Bump storage version when tuning layout changes");
-_Static_assert(offsetof(storage_record_t, commit) == 1184U, "Storage layout must be stable");
-_Static_assert(sizeof(storage_record_t) == 1192U, "Storage layout must be stable");
+_Static_assert(sizeof(app_balance_tuning_t) == 212U, "Bump storage version when tuning layout changes");
+_Static_assert(offsetof(storage_record_t, commit) == 1304U, "Storage layout must be stable");
+_Static_assert(sizeof(storage_record_t) == 1312U, "Storage layout must be stable");
 typedef struct {
     uint32_t magic, version, sequence, active, occupied;
     unsigned char slots[APP_STORAGE_SLOTS][128];
@@ -74,38 +75,43 @@ static uint32_t crc32(const void *data, size_t size)
     return ~crc;
 }
 
+static void migrate_wheel_limit(app_balance_tuning_t *tuning, uint32_t version)
+{
+    /* Upgrade the old factory trip point, preserving explicitly lower limits
+     * and every unrelated tuning field. No flash write occurs during boot. */
+    if (version < 9U && tuning->wheel_limit_rpm == 2000.0f)
+        tuning->wheel_limit_rpm = WHEEL_TRIP_SPEED_RPM;
+}
+
 static bool read_record(unsigned int area, storage_record_t *record)
 {
     uint64_t commit;
     uint32_t header[2];
     if(!driver_flash_read(area,0,header,sizeof(header)) || header[0]!=STORAGE_MAGIC) return false;
-    if(header[1]==5U || header[1]==6U) {
-        if (header[1] == 6U) {
-            static storage_v6_t legacy6;
-            if(!driver_flash_read(area,0,&legacy6,sizeof(legacy6)) || legacy6.active!=0 || !legacy6.occupied ||
-               (legacy6.occupied&~((1U<<APP_STORAGE_SLOTS)-1U)) || !(legacy6.occupied&1U) ||
-               legacy6.commit!=STORAGE_COMMIT || legacy6.crc!=crc32(&legacy6,offsetof(storage_v6_t,crc))) return false;
-            memset(record,0,sizeof(*record)); record->magic=STORAGE_MAGIC; record->version=6U;
-            record->sequence=legacy6.sequence; record->occupied=legacy6.occupied;
-            for(unsigned i=0;i<APP_STORAGE_SLOTS;++i) { record->slots[i]=*app_balance_defaults(); memcpy(&record->slots[i],legacy6.slots[i],160); if((legacy6.occupied&(1U<<i)) && !app_storage_tuning_valid(&record->slots[i])) return false; }
-            return true;
-        }
-        static storage_v5_t legacy;
-        if(!driver_flash_read(area,offsetof(storage_v5_t,commit),&commit,sizeof(commit)) || commit!=STORAGE_COMMIT ||
-           !driver_flash_read(area,0,&legacy,sizeof(legacy)) || legacy.active!=0 || !legacy.occupied ||
-           (legacy.occupied&~((1U<<APP_STORAGE_SLOTS)-1U)) || !(legacy.occupied&1U) ||
-           legacy.crc!=crc32(&legacy,offsetof(storage_v5_t,crc))) return false;
-        memset(record,0,sizeof(*record));
-        record->magic=STORAGE_MAGIC; record->version=5U;
-        record->sequence=legacy.sequence; record->occupied=legacy.occupied;
+    if(header[1]>=5U && header[1]<=10U) {
+        /* One shared scratch buffer for all old layouts; do not allocate
+         * three permanent legacy records in the nearly-full MCU RAM. */
+        static union { uint64_t align; unsigned char bytes[1264]; } legacy;
+        size_t prefix=header[1]==5 ? 128U : header[1]==6 ? 160U : (header[1]==7 || header[1]==10) ? 192U : 204U;
+        size_t crc_offset=20U+APP_STORAGE_SLOTS*prefix;
+        size_t commit_offset=(crc_offset+12U+7U)&~7U;
+        uint32_t active,occupied,sequence,checksum;
+        if(!driver_flash_read(area,0,legacy.bytes,commit_offset+8U)) return false;
+        memcpy(&sequence,legacy.bytes+8,4);memcpy(&active,legacy.bytes+12,4);
+        memcpy(&occupied,legacy.bytes+16,4);memcpy(&checksum,legacy.bytes+crc_offset,4);
+        memcpy(&commit,legacy.bytes+commit_offset,8);
+        if(active || !occupied || !(occupied&1U) || (occupied&~((1U<<APP_STORAGE_SLOTS)-1U)) ||
+           commit!=STORAGE_COMMIT || checksum!=crc32(legacy.bytes,crc_offset)) return false;
+        memset(record,0,sizeof(*record));record->magic=STORAGE_MAGIC;record->version=header[1];
+        record->sequence=sequence;record->occupied=occupied;
         for(unsigned i=0;i<APP_STORAGE_SLOTS;++i) {
             record->slots[i]=*app_balance_defaults();
-            memcpy(&record->slots[i],legacy.slots[i],128);
-            if((legacy.occupied&(1U<<i)) && !app_storage_tuning_valid(&record->slots[i])) return false;
+            memcpy(&record->slots[i],legacy.bytes+20+i*prefix,
+                   prefix < 192U ? prefix : 192U);
+            migrate_wheel_limit(&record->slots[i], header[1]);
+            if((occupied&(1U<<i)) && !app_storage_tuning_valid(&record->slots[i])) return false;
         }
-        /* No boot-time Flash write. First explicit save commits a v6 record
-         * to the alternate area; the old committed copy remains recoverable. */
-        return true;
+        return true; /* No boot-time write; explicit save migrates alternate area. */
     }
     /* Read commit first: an interrupted payload must never be used. */
     if (!driver_flash_read(area, offsetof(storage_record_t, commit), &commit, sizeof(commit)) ||
@@ -115,8 +121,10 @@ static bool read_record(unsigned int area, storage_record_t *record)
         (record->occupied & ~((1U << APP_STORAGE_SLOTS) - 1U)) ||
         !(record->occupied & (1U << record->active)) ||
         record->crc != crc32(record, offsetof(storage_record_t, crc))) return false;
-    for (unsigned int i = 0; i < APP_STORAGE_SLOTS; ++i)
+    for (unsigned int i = 0; i < APP_STORAGE_SLOTS; ++i) {
+        migrate_wheel_limit(&record->slots[i], record->version);
         if ((record->occupied & (1U << i)) && !app_storage_tuning_valid(&record->slots[i])) return false;
+    }
     return true;
 }
 
