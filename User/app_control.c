@@ -41,7 +41,12 @@ static bool reaction_stop_required;
 static bool rear_enable_submitted;
 typedef enum { REAR_INIT, REAR_CLEAR, REAR_ARM, REAR_PULSE, REAR_SPEED } rear_operation_t;
 static rear_operation_t rear_operation;
-static uint32_t rear_started_ms, rear_duration_ms;
+static uint32_t rear_started_ms, rear_duration_ms, ground_drive_ms;
+enum { GROUND_BRAKE_TIMEOUT_MS = 5000, GROUND_SETTLED_MS = 200,
+       MARK_GROUND_DRIVE = 60001, MARK_GROUND_BRAKE = 60002,
+       MARK_GROUND_SETTLED = 60003, MARK_GROUND_TIMEOUT = 60004 };
+static uint32_t ground_last_feedback_ms, ground_quiet_start_ms;
+static bool ground_quiet;
 /* Held until a fresh output-off confirmation, including after operator STOP. */
 static bool rear_stop_pending;
 static bool rear_speed_active, rear_speed_ready, rear_serial_speed, rear_host_inhibit;
@@ -57,6 +62,7 @@ static void stop_rear_outputs(void)
     (void)driver_motor_set_torque(DRIVER_MOTOR_REAR_WHEEL, 0.0f);
     rear_speed_active = rear_speed_ready = rear_serial_speed = false;
     rear_target_rpm = 0.0f;
+    ground_drive_ms = 0U;
     (void)driver_servo_set_angle(0.0f);
 }
 
@@ -119,12 +125,46 @@ static void rear_speed_tick(uint32_t now)
     rear_speed_ready = true;
 }
 
+/* Count elapsed time between distinct CAN feedback samples. A noisy sample
+ * or a gap longer than two control frames starts a new quiet interval. */
+static bool ground_speed_settled(void)
+{
+    driver_motor_feedback_t f = driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL];
+    uint32_t gap = f.timestamp_ms - ground_last_feedback_ms;
+    if (!gap) return false;
+    ground_last_feedback_ms = f.timestamp_ms;
+    if (!f.valid || !f.enabled || f.fault || !isfinite(f.speed_rpm) || fabsf(f.speed_rpm) > 2.0f) {
+        ground_quiet = false;
+        return false;
+    }
+    if (!ground_quiet || gap > 2U * MOTOR_REAR_CONTROL_MS) {
+        ground_quiet = true;
+        ground_quiet_start_ms = f.timestamp_ms;
+    }
+    return (uint32_t)(f.timestamp_ms - ground_quiet_start_ms) >= GROUND_SETTLED_MS;
+}
+
 static void update_rear_outputs(uint32_t now_ms)
 {
     if (app_identify_active()) { app_control_rear_stop(); return; }
     if (rear_serial_speed) {
-        if (rear_duration_ms && (uint32_t)(now_ms-rear_started_ms) >= rear_duration_ms) app_control_rear_stop();
-        else rear_speed_tick(now_ms);
+        uint32_t elapsed = now_ms - rear_started_ms;
+        if (rear_duration_ms && elapsed >= rear_duration_ms) {
+            if (ground_drive_ms) (void)app_capture_mark(MARK_GROUND_TIMEOUT);
+            app_control_rear_stop();
+            return;
+        }
+        if (ground_drive_ms && elapsed >= ground_drive_ms && rear_target_rpm != 0.0f) {
+            rear_target_rpm = 0.0f;
+            ground_quiet = false;
+            ground_last_feedback_ms = driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].timestamp_ms;
+            (void)app_capture_mark(MARK_GROUND_BRAKE);
+        }
+        rear_speed_tick(now_ms);
+        if (ground_drive_ms && rear_target_rpm == 0.0f && ground_speed_settled()) {
+            (void)app_capture_mark(MARK_GROUND_SETTLED);
+            app_control_rear_stop();
+        }
         return;
     }
     bool run = driver_comm_command.valid && driver_comm_command.run &&
@@ -203,7 +243,7 @@ void app_control_init(void)
     rear_speed_active = rear_speed_ready = rear_serial_speed = rear_host_inhibit = false;
     rear_target_rpm = 0.0f;
     rear_user_rpm = MOTOR_REAR_DEFAULT_TARGET_RPM;
-    rear_started_ms = rear_duration_ms = 0U;
+    rear_started_ms = rear_duration_ms = ground_drive_ms = 0U;
 }
 
 /* Shared admission for preparation/start. Caller holds the short lock. */
@@ -326,15 +366,18 @@ const char *app_control_rear_torque(float torque_nm, uint32_t duration_ms)
     __set_PRIMASK(mask); return error;
 }
 
-const char *app_control_rear_speed(float rpm, uint32_t duration_ms)
+static const char *rear_speed_request(float rpm, uint32_t duration_ms, uint32_t drive_ms)
 {
     if (!isfinite(rpm) || fabsf(rpm) >= MOTOR_REAR_SPEED_LIMIT_RPM ||
         duration_ms > MOTOR_REAR_TEST_MAX_MS) return "REAR_RANGE";
     uint32_t mask = __get_PRIMASK(); __disable_irq();
     uint32_t now = HAL_GetTick();
     const char *error = NULL;
-    if (!initialized || parameter_update_active || app_fault_flags || app_identify_active())
+    if (!initialized || parameter_update_active || app_fault_flags || app_identify_active() || ground_drive_ms)
         error = "REAR_BUSY";
+    else if (drive_ms && (app_control_mode != APP_CONTROL_BALANCE || !balance_requested))
+        error = "NEED_BALANCE";
+    else if (drive_ms && rear_speed_active) error = "REAR_BUSY";
     else if (app_control_mode != APP_CONTROL_STOP && app_control_mode != APP_CONTROL_REAR_TEST &&
              app_control_mode != APP_CONTROL_BALANCE) error = "NEED_STOP_OR_BALANCE";
     else if (app_control_mode == APP_CONTROL_STOP) error = rear_admission();
@@ -348,7 +391,10 @@ const char *app_control_rear_speed(float rpm, uint32_t duration_ms)
         else if (!rear_start_speed(rpm, now)) error = "REAR_NOT_PREPARED_OR_STOPPED";
     }
     if (!error) {
-        rear_target_rpm = rear_user_rpm = rpm;
+        rear_target_rpm = rpm;
+        ground_drive_ms = drive_ms;
+        if (drive_ms) (void)app_capture_mark(MARK_GROUND_DRIVE);
+        else rear_user_rpm = rpm;
         rear_serial_speed = true; rear_host_inhibit = true;
         rear_started_ms = now; rear_duration_ms = duration_ms; rear_operation = REAR_SPEED;
         if (app_control_mode == APP_CONTROL_STOP) change_mode(APP_CONTROL_REAR_TEST);
@@ -356,12 +402,26 @@ const char *app_control_rear_speed(float rpm, uint32_t duration_ms)
     __set_PRIMASK(mask); return error;
 }
 
+const char *app_control_rear_speed(float rpm, uint32_t duration_ms)
+{
+    return rear_speed_request(rpm, duration_ms, 0U);
+}
+
+const char *app_control_rear_ground(float rpm, uint32_t drive_ms)
+{
+    if (fabsf(rpm) < 0.1f || !drive_ms || drive_ms >= MOTOR_REAR_TEST_MAX_MS)
+        return "REAR_RANGE";
+    uint32_t total_ms = drive_ms + GROUND_BRAKE_TIMEOUT_MS;
+    if (total_ms > MOTOR_REAR_TEST_MAX_MS) total_ms = MOTOR_REAR_TEST_MAX_MS;
+    return rear_speed_request(rpm, total_ms, drive_ms);
+}
+
 const char *app_control_rear_set_target(float rpm)
 {
     if (!isfinite(rpm) || fabsf(rpm) >= MOTOR_REAR_SPEED_LIMIT_RPM) return "REAR_RANGE";
     uint32_t mask = __get_PRIMASK(); __disable_irq();
     const char *error = !initialized ? "NOT_INITIALIZED" :
-                        parameter_update_active ? "PARAMETER_UPDATE" : NULL;
+                        ground_drive_ms ? "REAR_BUSY" : parameter_update_active ? "PARAMETER_UPDATE" : NULL;
     if (!error) {
         rear_user_rpm = rpm;
         if (rear_speed_active && rear_serial_speed) rear_target_rpm = rpm;
@@ -376,6 +436,7 @@ app_control_rear_status_t app_control_rear_status(void)
         .speed_active = rear_speed_active, .ready = rear_speed_ready,
         .serial = rear_serial_speed, .host_inhibited = rear_host_inhibit,
         .target_rpm = rear_target_rpm, .setpoint_rpm = rear_user_rpm,
+        .ground_braking = ground_drive_ms && rear_target_rpm == 0.0f,
         .continuous = rear_speed_active && rear_serial_speed && rear_duration_ms == 0U
     };
     __set_PRIMASK(mask); return s;

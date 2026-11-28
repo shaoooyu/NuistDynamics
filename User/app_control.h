@@ -65,11 +65,12 @@ const char *app_control_rear_torque(float torque_nm, uint32_t duration_ms);
  * BALANCE keeps the flywheel running. Requires INIT, auto-ARM_SPEED.
  * Zero rpm actively regulates to zero; rear stop disables the power stage. */
 const char *app_control_rear_speed(float rpm, uint32_t duration_ms);
+const char *app_control_rear_ground(float rpm, uint32_t drive_ms);
 /* Shared UI/console setpoint, retained across stops until reboot. Updating it
  * changes an active local speed command without extending its duration. */
 const char *app_control_rear_set_target(float rpm);
 typedef struct {
-    bool speed_active, ready, serial, host_inhibited, continuous;
+    bool speed_active, ready, serial, host_inhibited, continuous, ground_braking;
     float target_rpm, setpoint_rpm;
 } app_control_rear_status_t;
 app_control_rear_status_t app_control_rear_status(void);

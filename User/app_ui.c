@@ -691,7 +691,7 @@ static void home_page(void)
     bool host_ok = fresh(snapshot.command.valid, snapshot.command.timestamp_ms, COMMAND_TIMEOUT_MS);
     bool fly_ok = fresh(snapshot.motor[0].valid, snapshot.motor[0].timestamp_ms, MOTOR_TIMEOUT_MS) &&
                   isfinite(snapshot.motor[0].speed_rpm);
-    bool rear_ok = fresh(snapshot.motor[1].valid, snapshot.motor[1].timestamp_ms, MOTOR_TIMEOUT_MS);
+    bool rear_ok = fresh(snapshot.motor[1].valid, snapshot.motor[1].timestamp_ms, MOTOR_REAR_FEEDBACK_TIMEOUT_MS);
 
     /* Two full-width attitude instruments, then two pairs of measurements.
      * The six labels occur once. All measurements deliberately omit units. */
@@ -704,7 +704,8 @@ static void home_page(void)
     field(9U, 1U, 132U, 96U, UI_MUTED, TFT_UI_LEFT, "M2 REAR");
     metric(10U, 0U, 12U, 100U, snapshot.motor[0].speed_rpm, 0U, fly_ok, UI_TEXT);
     metric(10U, 1U, 128U, 100U, snapshot.motor[1].speed_rpm, 0U, rear_ok, UI_TEXT);
-    const char *rear_state=!rear_ok ? "NO LINK" : snapshot.motor[1].fault ? "FAULT" :
+    const char *rear_state=!snapshot.motor[1].valid ? "NO LINK" : !rear_ok ? "STALE" : snapshot.motor[1].fault ? "FAULT" :
+        snapshot.rear_control.ground_braking ? "BRAKE" :
         snapshot.rear_control.speed_active ? (snapshot.rear_control.ready ? "RUN" : "START") :
         snapshot.motor[1].enabled ? "ENABLED" : snapshot.rear_prepared ? "READY" : "STOP";
     section(12U, "REAR", rear_state);
@@ -794,7 +795,7 @@ static void diag_page(void)
     section(2U, "LINKS", "AGE ms");
     age_row(3U, "IMU", snapshot.imu.valid, snapshot.imu.timestamp_ms, IMU_TIMEOUT_MS);
     age_row(4U, "M1", snapshot.motor[0].valid, snapshot.motor[0].timestamp_ms, MOTOR_TIMEOUT_MS);
-    age_row(5U, "M2", snapshot.motor[1].valid, snapshot.motor[1].timestamp_ms, MOTOR_TIMEOUT_MS);
+    age_row(5U, "M2", snapshot.motor[1].valid, snapshot.motor[1].timestamp_ms, MOTOR_REAR_FEEDBACK_TIMEOUT_MS);
     age_row(6U, "HOST", snapshot.command.valid, snapshot.command.timestamp_ms, COMMAND_TIMEOUT_MS);
     section(7U, "CONTROL", mode_name());
     for (unsigned int i = 0; i < DRIVER_MOTOR_COUNT; ++i) {
@@ -989,7 +990,7 @@ static void rear_page(void) {
     driver_motor_feedback_t f=snapshot.motor[DRIVER_MOTOR_REAR_WHEEL];
     bool linked=fresh(f.valid,f.timestamp_ms,MOTOR_REAR_FEEDBACK_TIMEOUT_MS);
     section(2,"REAR FOC","NODE 1");
-    const char *state=!linked ? "NO LINK" : f.fault ? "FAULT" :
+    const char *state=!f.valid ? "NO LINK" : !linked ? "STALE" : f.fault ? "FAULT" :
         snapshot.rear_control.speed_active ? (snapshot.rear_control.ready ? "RUNNING" : "STARTING") :
         snapshot.rear_busy ? "WORKING" : snapshot.rear_prepared ? "READY" : "NOT READY";
     row(3,linked && !f.fault ? UI_TEXT : UI_WARNING,"%s",state);

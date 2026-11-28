@@ -529,7 +529,7 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"rear status", CMD_REAR_HELP}, {"rear init", CMD_REAR_HELP}, {"rear arm", CMD_REAR_HELP},
     {"rear torque <Nm> [ms=1000]", CMD_REAR_HELP}, {"rear stop", CMD_REAR_HELP},
     {"rear speed <rpm> [ms; default=continuous]", CMD_REAR_HELP},
-    {"rear speed", CMD_REAR_HELP},
+    {"rear speed", CMD_REAR_HELP}, {"rear ground <rpm> <ms>", CMD_REAR_HELP}, {"rear trace brake", CMD_REAR_HELP}, {"rear trace drive", CMD_REAR_HELP}, {"rear trace info", CMD_REAR_HELP},
     {"rear trace roll", CMD_REAR_HELP}, {"rear trace start", CMD_REAR_HELP}, {"rear trace status", CMD_REAR_HELP},
     {"rear trace fetch", CMD_REAR_HELP}, {"rear clear", CMD_REAR_HELP}, {"rear diag", CMD_REAR_HELP},
     {"fault show", CMD_FAULT_SHOW}, {"fault clear", CMD_FAULT_CLEAR}, {"fault forget", CMD_FAULT_FORGET},
@@ -696,7 +696,7 @@ static void rear_trace_process(void)
         rear_trace.extended=(value&0x8000U)!=0U;
         if (!(value&0x2000U)) { rear_trace_error(1U); return; }
         if (rear_trace.operation==0U) {
-            reply(output.id,"result=ok rear_trace=1 state=%lu samples=%u readable=%lu generation=%u rolling=%lu",
+            reply(output.id,"result=ok rear_trace=1 state=%lu samples=%u readable=%lu generation=%u rolling=%lu drive_info_query=1",
                   (unsigned long)((value>>10)&3U),rear_trace.samples,
                   (unsigned long)((value>>12)&1U),rear_trace.generation,(unsigned long)((value>>14)&1U));
             finish_job(); return;
@@ -706,10 +706,20 @@ static void rear_trace_process(void)
         }
         rear_trace.phase=1U;
     }
-    if (rear_trace.operation==1U || rear_trace.operation==3U) {
-        if (!rear_trace_word(rear_trace.operation==3U ? 0xfffcU : 0xffffU,&value)) return;
-        reply(output.id,"result=ok rear_trace=%s generation=%lu period_ms=4 capacity=512 motor_command=unchanged",
-              rear_trace.operation==3U ? "rolling" : "started",(unsigned long)value);
+    if (rear_trace.operation==6U) {
+        if (!rear_trace_word(0xfff9U,&value)) return;
+        reply(output.id,"result=ok generation=%u launch_observed=%u launch_eligible=%u brake_peak_mv=%u",
+              rear_trace.generation,(unsigned)((value>>17)&1U),(unsigned)((value>>16)&1U),
+              (unsigned)(value&65535U));
+        finish_job();
+        return;
+    }
+    if (rear_trace.operation==1U || rear_trace.operation>=3U) {
+        uint16_t word = rear_trace.operation==5U ? 0xfffaU : rear_trace.operation==4U ? 0xfffbU : rear_trace.operation==3U ? 0xfffcU : 0xffffU;
+        if (!rear_trace_word(word,&value)) return;
+        reply(output.id,"result=ok rear_trace=%s generation=%lu period_ms=%u capacity=512 motor_command=unchanged",
+              rear_trace.operation==5U ? "drive" : rear_trace.operation==4U ? "brake" : rear_trace.operation==3U ? "rolling" : "started",
+              (unsigned long)value, rear_trace.operation==5U ? 24U : 4U);
         finish_job(); return;
     }
     if (rear_trace.phase==1U) {
@@ -717,7 +727,7 @@ static void rear_trace_process(void)
         rear_trace.header[rear_trace.word++]=value; rear_trace_crc(value);
         if (rear_trace.word<11U) return;
         const uint32_t *h=rear_trace.header;
-        if (h[0]!=1U || h[1]!=2U || h[2]!=rear_trace.samples || h[3]!=512U || h[4]!=4U ||
+        if (h[0]!=1U || h[1]!=2U || h[2]!=rear_trace.samples || h[3]!=512U || (h[4]!=4U && h[4]!=24U) ||
             h[5]!=1U || !h[6] || (h[10]!=1U && h[10]!=UINT32_MAX)) { rear_trace_error(9U); return; }
         rear_trace.phase=2U;
     }
@@ -788,8 +798,8 @@ static bool rear_command(char *input, uint32_t id)
     const char *error = NULL;
     if (!strncmp(verb,"trace ",6)) {
         const char *action=verb+6;
-        unsigned op=!strcmp(action,"status") ? 0U : !strcmp(action,"start") ? 1U : !strcmp(action,"fetch") ? 2U : !strcmp(action,"roll") ? 3U : 4U;
-        if (op==4U) reply(id,"result=error code=SYNTAX hint=rear_trace_start_roll_status_fetch");
+        unsigned op=!strcmp(action,"status") ? 0U : !strcmp(action,"start") ? 1U : !strcmp(action,"fetch") ? 2U : !strcmp(action,"roll") ? 3U : !strcmp(action,"brake") ? 4U : !strcmp(action,"drive") ? 5U : !strcmp(action,"info") ? 6U : 7U;
+        if (op==7U) reply(id,"result=error code=SYNTAX hint=rear_trace_start_roll_brake_drive_info_status_fetch");
         else if (op==2U && !driver_motor_stopped_for(DRIVER_MOTOR_REAR_WHEEL))
             reply(id,"result=error code=REAR_STOP_FIRST");
         else if (begin_job(JOB_REAR_TRACE,id)) {
@@ -824,13 +834,16 @@ static bool rear_command(char *input, uint32_t id)
             (unsigned long)d.rx_bad, (unsigned long)d.can_errors, (unsigned long)d.ack_age_ms,
             (long)d.last_control_iq_ma, (unsigned long)d.first_stop.valid,
             stop_reason_name(d.first_stop.reason), d.first_stop.peer.status);
-        reply(id, "result=ok rear=1 current_status=0x%04X foc_fault=%u vbus_mv=%u op=%u result_code=%u cause=%s first_op=%u first_result=%u first_cause=%s",
+        if (!driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].valid) {
+            reply(id, "result=ok rear=1 link=UNSEEN foc_fault=unknown vbus_mv=unknown");
+        } else reply(id, "result=ok rear=1 current_status=0x%04X foc_fault=%u vbus_mv=%u op=%u result_code=%u cause=%s first_op=%u first_result=%u first_cause=%s",
             p.status, p.status>>8, p.vbus_mv, p.setup_operation, p.setup_result,
             motor_setup_result_name(p.setup_result), d.first_stop.peer.setup_operation,
             d.first_stop.peer.setup_result, motor_setup_result_name(d.first_stop.peer.setup_result));
-        reply(id, "result=ok rear=1 control_mode=%s rpm_cmd_x10=%ld first_mode=%s first_rpm_cmd_x10=%ld",
+        reply(id, "result=ok rear=1 control_mode=%s rpm_cmd_x10=%ld first_mode=%s first_rpm_cmd_x10=%ld tx_setup=%lu tx_stop=%lu",
             d.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.last_control_rpm_x10,
-            d.first_stop.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.first_stop.speed_cmd_rpm_x10);
+            d.first_stop.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.first_stop.speed_cmd_rpm_x10,
+            (unsigned long)d.tx_setup, (unsigned long)d.tx_stop);
         return true;
     } else if (!strcmp(verb, "speed")) {
         app_control_rear_status_t s = app_control_rear_status();
@@ -842,13 +855,14 @@ static bool rear_command(char *input, uint32_t id)
     else if (!strcmp(verb, "arm")) error = app_control_rear_arm();
     else if (!strcmp(verb, "stop")) app_control_rear_stop();
     else if (!strcmp(verb, "clear")) error = app_control_rear_clear();
-    else if (!strncmp(verb, "torque ", 7) || !strncmp(verb, "speed ", 6)) {
+    else if (!strncmp(verb, "torque ", 7) || !strncmp(verb, "speed ", 6) || !strncmp(verb, "ground ", 7)) {
+        bool ground = !strncmp(verb, "ground ", 7);
         bool speed = !strncmp(verb, "speed ", 6);
         const char *value_start = verb + (speed ? 6 : 7);
         char *end;
         errno = 0;
         float torque = strtof(value_start, &end);
-        unsigned long duration = speed ? 0U : 1000U;
+        unsigned long duration = (speed || ground) ? 0U : 1000U;
         if (errno || end == value_start || !isfinite(torque)) error = "REAR_RANGE";
         else if (*end) {
             if (*end != ' ' || end[1] < '0' || end[1] > '9') error = "SYNTAX";
@@ -858,7 +872,8 @@ static bool rear_command(char *input, uint32_t id)
                 if (errno || *end || duration == 0U || duration > MOTOR_REAR_TEST_MAX_MS) error = "REAR_RANGE";
             }
         }
-        if (!error) error = speed ? app_control_rear_speed(torque, (uint32_t)duration) :
+        if (!error) error = ground ? app_control_rear_ground(torque, (uint32_t)duration) :
+                            speed ? app_control_rear_speed(torque, (uint32_t)duration) :
                                    app_control_rear_torque(torque, (uint32_t)duration);
     } else error = "UNKNOWN_REAR_COMMAND";
     if (error) reply(id, "result=error rear=1 code=%s", error);
