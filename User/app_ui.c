@@ -434,7 +434,7 @@ static const control_item_t ct_reference[]={CF("Upright trim",21),CF("Slow mode"
     CF("Slow range deg",35),CF("Slow slew deg/s",36),CF("Quiet rate",37),CF("Quiet angle",38),CF("Quiet hold ms",39),
     CF("Observer mode",40),CF("Observer Hz",41),CF("Observer limit",42),CF("Observer slew",43),
     CF("Bias Ki",44),CF("Bias limit",45),CF("Motion gate",46),CF("Observer hold",47),CN("Reserve control",CT_MOMENTUM),CN("Equilibrium",CT_EQUILIBRIUM)};
-static const control_item_t ct_equilibrium[]={CF("Mode",54),CF("Observer Hz",55),CF("Residual Ki",56),CF("Range deg",57),CF("Slew deg/s",58),CF("Residual deg",59),CF("Fast disturbance",62),CF("Moving handover",63)};
+static const control_item_t ct_equilibrium[]={CF("Mode",54),CF("Observer Hz",55),CF("Residual Ki",56),CF("Range deg",57),CF("Slew deg/s",58),CF("Residual deg",59),CF("Fast disturbance",62),CF("Moving handover",63),CF("Fast profile",64)};
 static const control_item_t ct_momentum[]={CF("Mode",48),CF("Start fraction",49),CF("Full fraction",50),CF("Max gain",51),CF("Max slew deg/s",52)};
 static const control_item_t ct_limits[]={CF("Speed trim",3),CF("Roll reference",22),CF("Rate reference",10),CF("Torque",17),CF("Wheel trip RPM",31)};
 static const control_item_t ct_draft[]={CA("Validate",5),CA("Discard changes",6),CA("Review A / D",7)};

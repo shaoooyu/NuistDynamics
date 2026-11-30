@@ -40,7 +40,12 @@ typedef struct {
     float lqr_response_scale;
     /* v15: screened fast compensation and moving reference handover modes. */
     float fast_mode, equilibrium_moving_mode;
+    /* v16: screened gain/bandwidth pairs; 0 preserves the v15 behavior. */
+    float fast_profile;
 } app_balance_tuning_t;
+
+typedef struct { float gain, cutoff_hz; } app_fast_parameters_t;
+app_fast_parameters_t app_balance_fast_parameters(const app_balance_tuning_t *c);
 
 typedef struct { float memory, angle, rate, wheel; } app_lqr_coefficients_t;
 app_lqr_coefficients_t app_balance_lqr_coefficients(const app_balance_tuning_t *c);

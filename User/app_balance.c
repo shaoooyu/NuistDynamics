@@ -53,6 +53,13 @@ static bool fast_initialized, eq_moving_selected;
 static float eq_moving_lp, eq_moving_candidate;
 static uint32_t eq_moving_age_ms;
 
+app_fast_parameters_t app_balance_fast_parameters(const app_balance_tuning_t *c)
+{
+    return (app_fast_parameters_t){
+        .gain=c->fast_profile==2 ? 0.85f : APP_FAST_GAIN,
+        .cutoff_hz=c->fast_profile==0 ? APP_FAST_CUTOFF_HZ : 2.0f};
+}
+
 static void fast_reset(void)
 {
     fast_initialized=false; fast_blend=fast_shadow_previous=0;
@@ -183,7 +190,7 @@ const app_balance_tuning_t *app_balance_current_tuning(void)
 void app_balance_configure(const app_balance_tuning_t *tuning)
 {
     fast_reset();
-    fast_alpha=-expm1f(-6.28318530718f*APP_FAST_CUTOFF_HZ*CONTROL_PERIOD_MS*.001f);
+    fast_alpha=-expm1f(-6.28318530718f*app_balance_fast_parameters(tuning).cutoff_hz*CONTROL_PERIOD_MS*.001f);
     lqr_previous=0; lqr_initialized=false;
     filter_initialized = false;
     dynamic_initialized = false;
@@ -267,7 +274,7 @@ static void fast_observe(const app_balance_input_t *in,float wheel,float dt)
 
 static float fast_at_reference(float reference)
 {
-    return fast_blend*clamp_symmetric(APP_FAST_GAIN*APP_FAST_G_NOM*
+    return fast_blend*clamp_symmetric(app_balance_fast_parameters(&current_tuning).gain*APP_FAST_G_NOM*
         (reference-app_balance_debug.fast.beta_rad),APP_FAST_LIMIT_NM);
 }
 
@@ -577,6 +584,7 @@ float app_balance_update(const app_balance_input_t *input,
     const app_balance_tuning_t *c=app_balance_current_tuning();
     if (input == NULL || dt_ms != CONTROL_PERIOD_MS ||
         !isfinite(c->fast_mode) || !isfinite(c->equilibrium_moving_mode) ||
+        !isfinite(c->fast_profile) || c->fast_profile<0 || c->fast_profile>2 || floorf(c->fast_profile)!=c->fast_profile ||
         c->fast_mode<0 || c->fast_mode>2 || floorf(c->fast_mode)!=c->fast_mode ||
         c->equilibrium_moving_mode<0 || c->equilibrium_moving_mode>2 || floorf(c->equilibrium_moving_mode)!=c->equilibrium_moving_mode ||
         (c->fast_mode && (!APP_FAST_BALANCE_ENABLE || !APP_SLOW_REFERENCE_ENABLE ||
@@ -746,7 +754,7 @@ float app_balance_update(const app_balance_input_t *input,
             app_fast_debug_t *f=&app_balance_debug.fast;
             f->uncompensated_nm=APP_FAST_G_NOM*(l->reference_rad-f->beta_rad);
             f->candidate_nm=fast_at_reference(l->reference_rad);
-            if(fabsf(APP_FAST_GAIN*f->uncompensated_nm)>APP_FAST_LIMIT_NM) f->flags|=APP_FAST_LIMIT;
+            if(fabsf(app_balance_fast_parameters(c).gain*f->uncompensated_nm)>APP_FAST_LIMIT_NM) f->flags|=APP_FAST_LIMIT;
             f->applied_nm=c->fast_mode==2 ? f->candidate_nm:0;
             float drive=gains.angle*(input->roll_rad-l->reference_rad)+gains.rate*filtered+gains.wheel*wheel_speed;
             f->shadow_total_nm=clamp_symmetric(gains.memory*fast_shadow_previous+drive+

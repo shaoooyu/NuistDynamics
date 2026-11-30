@@ -1,5 +1,24 @@
 # 快扰动补偿与行进参考交接：操作说明
 
+## 2026-11-30 后续：快补偿参数档
+
+新增 `fast.profile`，与辨识激励的 profile 编号无关。`fast=off/shadow/on` 仍决定是否施加补偿。
+
+| fast.profile | 增益 | 两级低通截止频率 | 用途 |
+|---|---:|---:|---|
+| 0 | 0.65 | 1.6 Hz | 原实测档，默认及旧Flash迁移档 |
+| 1 | 0.65 | 2.0 Hz | 优先测试，缩短快估计滞后 |
+| 2 | 0.85 | 2.0 Hz | 更强候选，同时提高带宽与补偿增益 |
+
+三个档的补偿限幅均为0.60 N·m，总输出仍为1.60 N·m以内。三档均支持shadow；更强档未自动启用。切换仍须停止平衡、结束并排空采集。保持 `lqr.response_scale=1`，不叠加1.5倍响应。UI：`REFERENCE → Equilibrium → Fast profile`。
+
+配置升级为v16/65字段，Flash v17，读取v5～v16旧Flash；v16旧Flash完整保留，新增profile=0，启动不写Flash。旁路布局不变，快算法元数据标为 `momentum_fast_v2`，实际档位由配置中的 `fast.profile` 给出。主控及本目录配套电脑工具应同时更新。下面旧命令如需明确复现原档，请加 `fast.profile=0`。
+
+本轮模型筛选、实际C内核一致性结果及新命令位于：
+`experiments/2026-11-30_fast_design/analysis/REPORT.md`、`NEXT_TEST.md`。
+
+已有旧版持载数据可继续使用。没有新数据的“简单测试正常”只记为操作反馈，不等同于本轮新档位已经经过实测。
+
 2026-11-30。主控实现已构建，未连接或烧录硬件。FOC和前叉控制不需要改变。
 分析与生产C模型筛选在 `experiments/2026-11-30_fast_balance/analysis/REPORT.md`。
 
@@ -81,12 +100,12 @@ python tools/bike.py record --out $fastOut --name MOVE_on_20 --moving --seconds 
 
 ## 算法与可观测性
 
-快估计沿用角动量模型，在角度、车身角速度、绝对飞轮角速度上使用相同的两级1.6Hz低通：
+快估计沿用角动量模型，在角度、车身角速度、绝对飞轮角速度上使用相同的两级低通（0档1.6Hz，1/2档2.0Hz）：
 
 ```text
 beta_fast = LP2(theta) - J/G * dLP2(q)/dt - Jw/G * dLP2(omega_abs)/dt
 d_uncomp = G_nom * (reference - beta_fast)
-ff = blend * clip(0.65 * d_uncomp, ±0.60 Nm)
+ff = blend * clip(gain * d_uncomp, ±0.60 Nm)  # gain: 0/1档0.65，2档0.85
 u_raw = a*u_previous_limited + ktheta*(theta-reference) + kq*q_filtered + kw*omega_abs + (1-a)*ff
 ```
 
@@ -103,8 +122,8 @@ u_raw = a*u_previous_limited + ktheta*(theta-reference) + kq*q_filtered + kw*ome
 
 ## 文件与版本
 
-- 配置v15、64字段；Flash v16。Flash v5～v15迁移测试通过，保留v14/v15现有控制设置，新开关默认OFF，不在启动时写Flash。
-- schema8主帧不扩容；新增type14、10Hz `.fast.csv`，记录快估计、候选/实际补偿、独立候选总输出、行进候选与模式/门控。
+- 配置v16、65字段；Flash v17。Flash v5～v16迁移测试通过，v16保留全部已有设置，新增参数档0；不在启动时写Flash。
+- schema8主帧不扩容；type14/10Hz `.fast.csv`布局保持，momentum_fast_v2从配置读取参数档，旧v1仍支持解码。
 - type13格式不变，算法名改为 `momentum_equilibrium_v3`，新增行进更新标志。使用本工程新版tools解析。
 - `.bias.csv`仍表示旧两圈估计器；其门控关闭不代表新低通交接也关闭，请看 `.fast.csv` 与 `.equilibrium.csv`。
 - `analyze_lqr.py`在fast ON时只验证主帧可独立验证的补偿增量界和记忆/限幅/选择关系，明确输出 `raw_formula_verified=false`。10Hz旁路可与主帧同tick核对补偿；不能把丢样后的完整快估计状态当成已重建。

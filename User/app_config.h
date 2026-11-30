@@ -2,8 +2,8 @@
 #define APP_CONFIG_H
 #include "app_balance.h"
 #include <stddef.h>
-#define APP_CONFIG_VERSION 15U
-#define APP_CONFIG_FIELD_COUNT 64U
+#define APP_CONFIG_VERSION 16U
+#define APP_CONFIG_FIELD_COUNT 65U
 #define APP_CONFIG_META_ROWS (APP_CONFIG_FIELD_COUNT+1U)
 typedef enum { CONFIG_NONE, CONFIG_UI, CONFIG_SERIAL } app_config_source_t;
 typedef struct { const char *name, *label, *unit; size_t offset; float min, max, scale, step; unsigned integer; } app_config_field_t;

@@ -7,7 +7,8 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <stdio.h>
-_Static_assert(sizeof(app_balance_tuning_t)==256, "Configuration layout changed");
+_Static_assert(sizeof(app_balance_tuning_t)==260, "Configuration layout changed");
+_Static_assert(offsetof(app_balance_tuning_t,fast_profile)==256, "Keep v15 configuration prefix");
 _Static_assert(offsetof(app_balance_tuning_t,fast_mode)==248, "Keep v14 configuration prefix");
 _Static_assert(offsetof(app_balance_tuning_t,lqr_response_scale)==244, "Keep v13 configuration prefix");
 _Static_assert(offsetof(app_balance_tuning_t,lqr_wheel_scale)==240, "Keep v12 configuration prefix");
@@ -80,6 +81,7 @@ const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"lqr.response_scale","LQR response","x",offsetof(app_balance_tuning_t,lqr_response_scale),1,1.5,1,0.25,0},
     {"fast.mode","Fast disturbance","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,fast_mode),0,2,1,1,1},
     {"equilibrium.moving_mode","Moving handover","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,equilibrium_moving_mode),0,2,1,1,1},
+    {"fast.profile","Fast profile","BASE0_BW1_BOOST2",offsetof(app_balance_tuning_t,fast_profile),0,2,1,1,1},
 };
 static app_balance_tuning_t draft;
 static app_config_source_t owner;
