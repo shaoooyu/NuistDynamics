@@ -2,8 +2,8 @@
 #define APP_CONFIG_H
 #include "app_balance.h"
 #include <stddef.h>
-#define APP_CONFIG_VERSION 8U
-#define APP_CONFIG_FIELD_COUNT 51U
+#define APP_CONFIG_VERSION 15U
+#define APP_CONFIG_FIELD_COUNT 64U
 #define APP_CONFIG_META_ROWS (APP_CONFIG_FIELD_COUNT+1U)
 typedef enum { CONFIG_NONE, CONFIG_UI, CONFIG_SERIAL } app_config_source_t;
 typedef struct { const char *name, *label, *unit; size_t offset; float min, max, scale, step; unsigned integer; } app_config_field_t;
@@ -31,6 +31,6 @@ const char *app_config_quick(const char *field, const char *value);
 const char *app_config_publish(const app_balance_tuning_t *c);
 /* Whole rows, never silently truncated. One canonical field per metadata row. */
 int app_config_format(const app_balance_tuning_t *c, uint32_t revision, unsigned row, char *out, size_t size);
-/* Slow reference supported; active momentum policy remains unsupported. */
+/* Existing slow state also owns reserve-aware reference coordination. */
 bool app_reference_manager_supported(void);
 #endif

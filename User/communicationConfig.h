@@ -33,7 +33,7 @@
 /* Shared servo calibration in us: safe range 1000..1860.
  * Keep the latest local center of 1450. Physical angle/direction is uncalibrated. */
 #define COMM_SERVO_MIN_PULSE_US    1000U
-#define COMM_SERVO_CENTER_PULSE_US 1450U
+#define COMM_SERVO_CENTER_PULSE_US 1425U
 #define COMM_SERVO_MAX_PULSE_US    1860U
 
 /* NuistDynamics speed is signed motor-shaft rpm (not road speed or rpm_x10).

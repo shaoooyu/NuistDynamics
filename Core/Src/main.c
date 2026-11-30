@@ -39,6 +39,7 @@
 #include "driver_imu.h"
 #include "driver_motor.h"
 #include "driver_servo.h"
+#include "wheel_can.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -127,8 +128,8 @@ int main(void)
 
 #if APP_CONTROL_ENABLE
   static const driver_motor_config_t motor_config[DRIVER_MOTOR_COUNT] = {
-    {0x203U, 0x281U}, /* Reaction wheel: v4 classic extended CAN, three RX IDs. */
-    {0x213U, 0x291U}  /* Rear FOC: MOTOR_CAN_NODE=1, independent torque stream. */
+    {WHEEL_CURRENT, WHEEL_FAST}, /* Reaction wheel, node 0. */
+    {WHEEL_CURRENT + WHEEL_NODE_STRIDE, WHEEL_FAST + WHEEL_NODE_STRIDE} /* Rear wheel, node 1. */
   };
 
   if (!driver_uart_init() ||

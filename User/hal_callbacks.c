@@ -2,6 +2,9 @@
 #include "app_capture.h"
 #include "app_foc_test.h"
 #include "config.h"
+#if APP_CONTROL_PHASE_SYNC
+#include "control_phase.h"
+#endif
 #include "driver_motor.h"
 #include "fdcan.h"
 #include "driver_uart.h"
@@ -66,6 +69,17 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *tim)
 #if APP_FOC_CURRENT_TEST
         app_foc_test_tick();
 #else
+#if APP_BALANCE_LATENCY
+        driver_motor_latency_tick_begin();
+#endif
+#if APP_CONTROL_PHASE_SYNC
+        static control_phase_t phase;
+        /* TIM7 outranks the IMU publisher. ARR is live (ARPE=0), so update
+         * only near the start of this interval, well before either reload. */
+        uint16_t period = control_phase_period(&phase, driver_imu_data.valid, driver_imu_data.sequence,
+                                               DWT->CYCCNT, driver_imu_data.publish_cycles);
+        if (TIM7->CNT < 1000U) TIM7->ARR = period - 1U;
+#endif
         app_capture_control_begin();
         app_control_tick();
         driver_motor_tick();

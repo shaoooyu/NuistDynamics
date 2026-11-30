@@ -269,6 +269,7 @@ static const char *stop_reason_name(driver_motor_stop_reason_t reason)
     case MOTOR_STOP_OVERSPEED: return "OVERSPEED";
     case MOTOR_STOP_TX_REJECTED: return "TX_REJECTED";
     case MOTOR_STOP_CONFIRM_TIMEOUT: return "STOP_CONFIRM_TIMEOUT";
+    case MOTOR_STOP_BRAKE_TIMEOUT: return "BRAKE_TIMEOUT";
     default: return "OTHER";
     }
 }
@@ -519,6 +520,7 @@ typedef enum {
     CMD_FILTER_OFF, CMD_FILTER_SHADOW, CMD_FILTER_ON, CMD_FILTER_STATUS,
     CMD_DYNAMIC_OFF, CMD_DYNAMIC_SHADOW, CMD_DYNAMIC_ON, CMD_DYNAMIC_STATUS,
     CMD_SLOW_OFF, CMD_SLOW_SHADOW, CMD_SLOW_ON, CMD_SLOW_STATUS,
+    CMD_MOMENTUM_OFF, CMD_MOMENTUM_SHADOW, CMD_MOMENTUM_ON, CMD_MOMENTUM_STATUS,
     CMD_IDENT_RECORD, CMD_MOVING_RECORD, CMD_IDENT_START, CMD_IDENT_ABORT, CMD_IDENT_HEARTBEAT, CMD_IDENT_STATUS
 } command_t;
 static const struct { const char *name; command_t command; } commands[] = {
@@ -528,7 +530,7 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"rear status", CMD_REAR_HELP}, {"rear init", CMD_REAR_HELP}, {"rear arm", CMD_REAR_HELP},
     {"rear torque <Nm> [ms=1000]", CMD_REAR_HELP}, {"rear stop", CMD_REAR_HELP},
     {"rear speed <rpm> [ms; default=continuous]", CMD_REAR_HELP},
-    {"rear speed", CMD_REAR_HELP},
+    {"rear speed", CMD_REAR_HELP}, {"rear ground <rpm> <ms>", CMD_REAR_HELP}, {"rear trace brake", CMD_REAR_HELP}, {"rear trace drive", CMD_REAR_HELP}, {"rear trace info", CMD_REAR_HELP},
     {"rear trace roll", CMD_REAR_HELP}, {"rear trace start", CMD_REAR_HELP}, {"rear trace status", CMD_REAR_HELP},
     {"rear trace fetch", CMD_REAR_HELP}, {"rear clear", CMD_REAR_HELP}, {"rear diag", CMD_REAR_HELP},
     {"fault show", CMD_FAULT_SHOW}, {"fault clear", CMD_FAULT_CLEAR}, {"fault forget", CMD_FAULT_FORGET},
@@ -564,6 +566,8 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"balance dynamic on", CMD_DYNAMIC_ON}, {"balance dynamic status", CMD_DYNAMIC_STATUS},
     {"balance slow off",CMD_SLOW_OFF},{"balance slow shadow",CMD_SLOW_SHADOW},
     {"balance slow on",CMD_SLOW_ON},{"balance slow status",CMD_SLOW_STATUS},
+    {"balance momentum off",CMD_MOMENTUM_OFF},{"balance momentum shadow",CMD_MOMENTUM_SHADOW},
+    {"balance momentum on",CMD_MOMENTUM_ON},{"balance momentum status",CMD_MOMENTUM_STATUS},
     {"ident record", CMD_IDENT_RECORD}, {"ident start", CMD_IDENT_START},
     {"ident record moving", CMD_MOVING_RECORD},
     {"ident abort", CMD_IDENT_ABORT}, {"ident heartbeat", CMD_IDENT_HEARTBEAT},
@@ -695,7 +699,7 @@ static void rear_trace_process(void)
         rear_trace.extended=(value&0x8000U)!=0U;
         if (!(value&0x2000U)) { rear_trace_error(1U); return; }
         if (rear_trace.operation==0U) {
-            reply(output.id,"result=ok rear_trace=1 state=%lu samples=%u readable=%lu generation=%u rolling=%lu",
+            reply(output.id,"result=ok rear_trace=1 state=%lu samples=%u readable=%lu generation=%u rolling=%lu drive_info_query=1",
                   (unsigned long)((value>>10)&3U),rear_trace.samples,
                   (unsigned long)((value>>12)&1U),rear_trace.generation,(unsigned long)((value>>14)&1U));
             finish_job(); return;
@@ -705,10 +709,20 @@ static void rear_trace_process(void)
         }
         rear_trace.phase=1U;
     }
-    if (rear_trace.operation==1U || rear_trace.operation==3U) {
-        if (!rear_trace_word(rear_trace.operation==3U ? 0xfffcU : 0xffffU,&value)) return;
-        reply(output.id,"result=ok rear_trace=%s generation=%lu period_ms=4 capacity=512 motor_command=unchanged",
-              rear_trace.operation==3U ? "rolling" : "started",(unsigned long)value);
+    if (rear_trace.operation==6U) {
+        if (!rear_trace_word(0xfff9U,&value)) return;
+        reply(output.id,"result=ok generation=%u launch_observed=%u launch_eligible=%u brake_peak_mv=%u",
+              rear_trace.generation,(unsigned)((value>>17)&1U),(unsigned)((value>>16)&1U),
+              (unsigned)(value&65535U));
+        finish_job();
+        return;
+    }
+    if (rear_trace.operation==1U || rear_trace.operation>=3U) {
+        uint16_t word = rear_trace.operation==5U ? 0xfffaU : rear_trace.operation==4U ? 0xfffbU : rear_trace.operation==3U ? 0xfffcU : 0xffffU;
+        if (!rear_trace_word(word,&value)) return;
+        reply(output.id,"result=ok rear_trace=%s generation=%lu period_ms=%u capacity=512 motor_command=unchanged",
+              rear_trace.operation==5U ? "drive" : rear_trace.operation==4U ? "brake" : rear_trace.operation==3U ? "rolling" : "started",
+              (unsigned long)value, rear_trace.operation==5U ? 24U : 4U);
         finish_job(); return;
     }
     if (rear_trace.phase==1U) {
@@ -716,7 +730,7 @@ static void rear_trace_process(void)
         rear_trace.header[rear_trace.word++]=value; rear_trace_crc(value);
         if (rear_trace.word<11U) return;
         const uint32_t *h=rear_trace.header;
-        if (h[0]!=1U || h[1]!=2U || h[2]!=rear_trace.samples || h[3]!=512U || h[4]!=4U ||
+        if (h[0]!=1U || h[1]!=2U || h[2]!=rear_trace.samples || h[3]!=512U || (h[4]!=4U && h[4]!=24U) ||
             h[5]!=1U || !h[6] || (h[10]!=1U && h[10]!=UINT32_MAX)) { rear_trace_error(9U); return; }
         rear_trace.phase=2U;
     }
@@ -787,8 +801,8 @@ static bool rear_command(char *input, uint32_t id)
     const char *error = NULL;
     if (!strncmp(verb,"trace ",6)) {
         const char *action=verb+6;
-        unsigned op=!strcmp(action,"status") ? 0U : !strcmp(action,"start") ? 1U : !strcmp(action,"fetch") ? 2U : !strcmp(action,"roll") ? 3U : 4U;
-        if (op==4U) reply(id,"result=error code=SYNTAX hint=rear_trace_start_roll_status_fetch");
+        unsigned op=!strcmp(action,"status") ? 0U : !strcmp(action,"start") ? 1U : !strcmp(action,"fetch") ? 2U : !strcmp(action,"roll") ? 3U : !strcmp(action,"brake") ? 4U : !strcmp(action,"drive") ? 5U : !strcmp(action,"info") ? 6U : 7U;
+        if (op==7U) reply(id,"result=error code=SYNTAX hint=rear_trace_start_roll_brake_drive_info_status_fetch");
         else if (op==2U && !driver_motor_stopped_for(DRIVER_MOTOR_REAR_WHEEL))
             reply(id,"result=error code=REAR_STOP_FIRST");
         else if (begin_job(JOB_REAR_TRACE,id)) {
@@ -823,16 +837,16 @@ static bool rear_command(char *input, uint32_t id)
             (unsigned long)d.rx_bad, (unsigned long)d.can_errors, (unsigned long)d.ack_age_ms,
             (long)d.last_control_iq_ma, (unsigned long)d.first_stop.valid,
             stop_reason_name(d.first_stop.reason), d.first_stop.peer.status);
-        reply(id, "result=ok rear=1 current_status=0x%04X foc_fault=%u vbus_mv=%u op=%u result_code=%u cause=%s first_op=%u first_result=%u first_cause=%s",
+        if (!driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].valid) {
+            reply(id, "result=ok rear=1 link=UNSEEN foc_fault=unknown vbus_mv=unknown");
+        } else reply(id, "result=ok rear=1 current_status=0x%04X foc_fault=%u vbus_mv=%u op=%u result_code=%u cause=%s first_op=%u first_result=%u first_cause=%s",
             p.status, p.status>>8, p.vbus_mv, p.setup_operation, p.setup_result,
             motor_setup_result_name(p.setup_result), d.first_stop.peer.setup_operation,
             d.first_stop.peer.setup_result, motor_setup_result_name(d.first_stop.peer.setup_result));
-        app_control_periodic_audit_t audit=app_control_periodic_audit();
-        reply(id, "result=ok rear=1 control_mode=%s rpm_cmd_x10=%ld first_mode=%s first_rpm_cmd_x10=%ld p_epoch=%lu p_nz=%lu p_peak=%.6g p_first=%lu p_fault=%lu",
+        reply(id, "result=ok rear=1 control_mode=%s rpm_cmd_x10=%ld first_mode=%s first_rpm_cmd_x10=%ld tx_setup=%lu tx_stop=%lu",
             d.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.last_control_rpm_x10,
             d.first_stop.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.first_stop.speed_cmd_rpm_x10,
-            (unsigned long)audit.epoch_ms,(unsigned long)audit.nonzero_ticks,(double)audit.peak_nm,
-            (unsigned long)audit.first_nonzero_ms,(unsigned long)audit.rear_fault_ms);
+            (unsigned long)d.tx_setup, (unsigned long)d.tx_stop);
         return true;
     } else if (!strcmp(verb, "speed")) {
         app_control_rear_status_t s = app_control_rear_status();
@@ -844,23 +858,31 @@ static bool rear_command(char *input, uint32_t id)
     else if (!strcmp(verb, "arm")) error = app_control_rear_arm();
     else if (!strcmp(verb, "stop")) app_control_rear_stop();
     else if (!strcmp(verb, "clear")) error = app_control_rear_clear();
-    else if (!strncmp(verb, "torque ", 7) || !strncmp(verb, "speed ", 6)) {
+    else if (!strncmp(verb, "torque ", 7) || !strncmp(verb, "speed ", 6) || !strncmp(verb, "ground ", 7)) {
+        bool ground = !strncmp(verb, "ground ", 7);
         bool speed = !strncmp(verb, "speed ", 6);
         const char *value_start = verb + (speed ? 6 : 7);
         char *end;
         errno = 0;
         float torque = strtof(value_start, &end);
-        unsigned long duration = speed ? 0U : 1000U;
+        float turns = 0.0f;
+        unsigned long duration = (speed || ground) ? 0U : 1000U;
         if (errno || end == value_start || !isfinite(torque)) error = "REAR_RANGE";
         else if (*end) {
             if (*end != ' ' || end[1] < '0' || end[1] > '9') error = "SYNTAX";
             else {
                 const char *value = end+1;
                 errno = 0; duration = strtoul(value, &end, 10);
+                if (!errno && ground && *end == ' ') {
+                    value = end + 1;
+                    turns = strtof(value, &end);
+                    if (end == value || !isfinite(turns) || turns <= 0) error = "REAR_RANGE";
+                }
                 if (errno || *end || duration == 0U || duration > MOTOR_REAR_TEST_MAX_MS) error = "REAR_RANGE";
             }
         }
-        if (!error) error = speed ? app_control_rear_speed(torque, (uint32_t)duration) :
+        if (!error) error = ground ? app_control_rear_ground_distance(torque, (uint32_t)duration, turns) :
+                            speed ? app_control_rear_speed(torque, (uint32_t)duration) :
                                    app_control_rear_torque(torque, (uint32_t)duration);
     } else error = "UNKNOWN_REAR_COMMAND";
     if (error) reply(id, "result=error rear=1 code=%s", error);
@@ -891,6 +913,35 @@ static void dispatch(char *input)
         }
         if (*input++ != ' ') { reply(id, "result=error code=BAD_COMMAND"); return; }
     }
+#if APP_BALANCE_LATENCY
+    if (!strcmp(input, "latency arm")) {
+        driver_motor_latency_arm();
+        reply(id, "result=ok latency=armed");
+        return;
+    }
+    if (!strcmp(input, "latency end")) {
+        driver_motor_latency_end();
+        reply(id, "result=ok latency=frozen");
+        return;
+    }
+    if (!strcmp(input, "latency count")) {
+        reply(id, "result=ok rows=%u", driver_motor_latency_count());
+        return;
+    }
+    if (!strncmp(input, "latency row ", 12)) {
+        char *end;
+        unsigned long i = strtoul(input + 12, &end, 10);
+        driver_motor_latency_t r;
+        if (*end || end == input + 12 || !driver_motor_latency_read(i, &r))
+            reply(id, "result=error code=LATENCY_ROW");
+        else
+            reply(id, "result=ok row=%lu session=%u seq=%u iq=%d imu=%lu pub_tick=%lu tick_ready=%lu ready_req=%lu req_sof=%u req_ack=%u req_cycle=%lu replaced=%lu",
+                  i, r.session, r.sequence, (int)r.iq_2ma * 2, (unsigned long)r.imu_sequence,
+                  (unsigned long)r.publish_to_tick_cycles, (unsigned long)r.tick_to_ready_cycles, (unsigned long)r.ready_to_request_cycles,
+                  r.request_to_sof_us, r.request_to_ack_us, (unsigned long)r.request_cycle, (unsigned long)r.replaced_torque);
+        return;
+    }
+#endif
     if (!strncmp(input,"capture mark ",13)) {
         char *end; errno=0;
         unsigned long label=strtoul(input+13,&end,10);
@@ -917,6 +968,22 @@ static void dispatch(char *input)
     }
     switch (cmd) {
     case CMD_REAR_HELP: reply(id, "result=error code=SYNTAX"); break;
+    case CMD_MOMENTUM_OFF: case CMD_MOMENTUM_SHADOW: case CMD_MOMENTUM_ON: {
+        const char *e=app_config_quick("momentum.mode",cmd==CMD_MOMENTUM_OFF ? "off" : cmd==CMD_MOMENTUM_SHADOW ? "shadow" : "on");
+        if(e) { reply(id,"result=error code=%s",e); break; }
+    }
+    /* fall through */
+    case CMD_MOMENTUM_STATUS: {
+        uint32_t mask=__get_PRIMASK(); __disable_irq();
+        app_momentum_debug_t m=app_balance_debug.momentum;
+        unsigned mode=(unsigned)app_balance_current_tuning()->momentum.mode;
+        __set_PRIMASK(mask);
+        reply(id,"result=ok momentum=%u mean_rpm=%.5g trend_rpm_s=%.5g pos=%.5g neg=%.5g eta_s=%.5g gain=%.5g cand_rad_s=%.5g act_rad_s=%.5g flags=%lu",
+            mode,(double)m.mean_rpm,(double)m.trend_rpm_s,(double)m.positive_margin_rpm,(double)m.negative_margin_rpm,
+            (double)((m.flags&APP_MOMENTUM_OUTWARD) ? m.outward_horizon_s:NAN),(double)m.gain,
+            (double)m.candidate_rate_rad_s,(double)m.applied_rate_rad_s,(unsigned long)m.flags);
+        break;
+    }
     case CMD_SLOW_OFF: case CMD_SLOW_SHADOW: case CMD_SLOW_ON: {
         const char *e=app_config_quick("slow.mode",cmd==CMD_SLOW_OFF ? "off" : cmd==CMD_SLOW_SHADOW ? "shadow" : "on");
         if(e) { reply(id,"result=error code=%s",e); break; }
@@ -1061,15 +1128,15 @@ static void dispatch(char *input)
     }
     case CMD_HELP:
         reply(id,"result=help param=show,fields,begin,set,defaults,diff,validate,apply,cancel profile=slots,save,load");
-        reply(id,"result=help usage=param_set_<field>_<value> reset=param_defaults_confirm slots=1..5 param_apply=save_current profile_load=save_current slow=off,shadow,on momentum=UNSUPPORTED");
+        reply(id,"result=help usage=param_set_<field>_<value> reset=param_defaults_confirm slots=1..5 param_apply=save_current profile_load=save_current slow=off,shadow,on momentum=off,shadow,on");
         (void)begin_job(JOB_HELP,id); break;
     case CMD_INFO:
-        reply(id, "result=ok protocol=3 can_protocol=4 rear_trace_protocol=1 rear_trace_roll=1 rear_trace_fields=2 rear_stream=1 rear_continuous=1 rear_ui=1 app=balance uart=%u period_ms=%u build=\"%s %s\"",
+        reply(id, "result=ok protocol=3 can_protocol=5 rear_trace_protocol=1 rear_trace_roll=1 rear_trace_fields=2 rear_stream=1 rear_continuous=1 rear_ui=1 app=balance uart=%u period_ms=%u build=\"%s %s\"",
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
-        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=8 observer=off,shadow,on periodic=off,shadow,on moving=1 aux_frame_bytes=64 moving_bias_shadow=%u moving_reference=%u", (unsigned)APP_MOVING_BIAS_SHADOW_ENABLE, (unsigned)APP_MOVING_REFERENCE_ENABLE);
-        reply(id, "result=capabilities identify=%u identify_schema=%u profiles=1..%u",
+        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=%u moving=1 aux_frame_bytes=64 moving_bias_shadow=%u moving_reference=%u", APP_CONFIG_VERSION, (unsigned)APP_MOVING_BIAS_SHADOW_ENABLE, (unsigned)APP_MOVING_REFERENCE_ENABLE);
+        reply(id, "result=capabilities identify=%u identify_schema=%u profiles=1..%u equilibrium=off,shadow,on lqr=off,shadow,on observer=off,shadow,on",
               (unsigned)APP_IDENTIFICATION_ENABLE, APP_IDENTIFICATION_ENABLE ? 6U : 0U,
               (unsigned)IDENT_PROFILE_MAX);
         break;
@@ -1344,18 +1411,23 @@ static void binary_process(void)
         }
         return;
     }
-    if (app_capture_moving() && !binary.moving_meta) {
-#if APP_PERIODIC_ENABLE
-#define PERIODIC_METADATA " periodic=harmonic_damping_v2 periodic_hz=10"
+#if APP_EQUILIBRIUM_ENABLE
+#define APP_EQUILIBRIUM_CAPTURE_META "equilibrium=" APP_EQUILIBRIUM_ALGORITHM " equilibrium_hz=10 fast=momentum_fast_v1 fast_hz=10 fast_fc=1.6 fast_gain=0.65 fast_limit_nm=0.6 eq_jg=0.052483054085 eq_jwg=0.000143251770164 "
 #else
-#define PERIODIC_METADATA ""
+#define APP_EQUILIBRIUM_CAPTURE_META ""
 #endif
-#if APP_MOVING_REFERENCE_ENABLE
-        const char *meta="# moving_v1 main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_control_v3 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000 bias_rate_gate_dps=2 bias_angle_gate_deg=0.75 bias_tracking_fraction=0.15 bias_tracking_floor_rpm=2 bias_stop_rpm=2 bias_stop_ms=1000 bias_actual_min_rpm=2 bias_max_window_s=10 bias_hold_fraction=0.25 bias_hold_floor_rpm=4" PERIODIC_METADATA "\r\n";
-#elif APP_MOVING_BIAS_SHADOW_ENABLE
-        const char *meta="# moving_v1 main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_shadow_v1 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000" PERIODIC_METADATA "\r\n";
+#if APP_MOMENTUM_ENABLE
+#define APP_MOMENTUM_CAPTURE_META "momentum=" APP_MOMENTUM_ALGORITHM " momentum_hz=10 "
 #else
-        const char *meta="# moving_v1 main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable" PERIODIC_METADATA "\r\n";
+#define APP_MOMENTUM_CAPTURE_META ""
+#endif
+    if (app_capture_moving() && !binary.moving_meta) {
+#if APP_MOVING_REFERENCE_ENABLE
+        const char *meta="# moving_v1 " APP_EQUILIBRIUM_CAPTURE_META APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_control_v3 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000 bias_rate_gate_dps=2 bias_angle_gate_deg=0.75 bias_tracking_fraction=0.15 bias_tracking_floor_rpm=2 bias_stop_rpm=2 bias_stop_ms=1000 bias_actual_min_rpm=2 bias_max_window_s=10 bias_hold_fraction=0.25 bias_hold_floor_rpm=4\r\n";
+#elif APP_MOVING_BIAS_SHADOW_ENABLE
+        const char *meta="# moving_v1 " APP_EQUILIBRIUM_CAPTURE_META APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_shadow_v1 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000\r\n";
+#else
+        const char *meta="# moving_v1 " APP_EQUILIBRIUM_CAPTURE_META APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable\r\n";
 #endif
         binary_text(APP_CAPTURE_BINARY_META,meta,strlen(meta));
         binary.moving_meta=true; binary_text_send(); return;

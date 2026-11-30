@@ -4,3 +4,5 @@ mx.scratch
 .vscode/
 tests/
 tools/
+experiments/
+docs/

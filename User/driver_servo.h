@@ -6,7 +6,7 @@
 
 #include "communicationConfig.h"
 
-/* TIM2_CH1: shared safe range 1000..1860us, latest local center 1450us. */
+/* TIM2_CH1: shared safe range 1000..1860us, local center 1425us. */
 #define DRIVER_SERVO_MIN_PULSE_US    COMM_SERVO_MIN_PULSE_US
 #define DRIVER_SERVO_CENTER_PULSE_US COMM_SERVO_CENTER_PULSE_US
 #define DRIVER_SERVO_MAX_PULSE_US    COMM_SERVO_MAX_PULSE_US

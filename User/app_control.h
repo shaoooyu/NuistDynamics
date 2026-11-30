@@ -45,14 +45,6 @@ typedef struct {
     uint32_t base_continuous_ms, base_total_ms, final_continuous_ms, final_total_ms;
 } app_control_margin_t;
 app_control_margin_t app_control_margins(void);
-/* Independent, full-control-rate accounting at the periodic summing point.
- * Survives recorder resets and STOP, freezes at the first observed rear fault,
- * starts a new epoch only when entering BALANCE. Not measured motor torque. */
-typedef struct {
-    uint32_t epoch_ms, nonzero_ticks, first_nonzero_ms, rear_fault_ms;
-    float peak_nm;
-} app_control_periodic_audit_t;
-app_control_periodic_audit_t app_control_periodic_audit(void);
 void app_control_init(void);
 /* Requests return APP_REQUEST_OK (zero) on acceptance, otherwise a reason. */
 app_control_request_result_t app_control_request_prepare(void);
@@ -73,11 +65,13 @@ const char *app_control_rear_torque(float torque_nm, uint32_t duration_ms);
  * BALANCE keeps the flywheel running. Requires INIT, auto-ARM_SPEED.
  * Zero rpm actively regulates to zero; rear stop disables the power stage. */
 const char *app_control_rear_speed(float rpm, uint32_t duration_ms);
+const char *app_control_rear_ground(float rpm, uint32_t drive_ms);
+const char *app_control_rear_ground_distance(float rpm, uint32_t drive_ms, float turns);
 /* Shared UI/console setpoint, retained across stops until reboot. Updating it
  * changes an active local speed command without extending its duration. */
 const char *app_control_rear_set_target(float rpm);
 typedef struct {
-    bool speed_active, ready, serial, host_inhibited, continuous;
+    bool speed_active, ready, serial, host_inhibited, continuous, ground_braking;
     float target_rpm, setpoint_rpm;
 } app_control_rear_status_t;
 app_control_rear_status_t app_control_rear_status(void);
@@ -86,13 +80,14 @@ void app_control_rear_stop(void);
 /* Main-loop only, after withdrawing the start request. May also be used in
  * STOP to recover a motor/CAN fault; it never auto-starts. */
 app_control_request_result_t app_control_clear_fault(void);
+/* Home CENTER after a host overspeed: brake only, retaining the fault state.
+ * False means no brake was accepted; caller may attempt normal fault clear. */
+bool app_control_brake_after_overspeed(void);
 
 /* Main-loop parameter-update guard used by app_storage: verify STOP with no
  * start request and fresh output-off acknowledgement; inhibit starts/control ticks.
  * A true return must be paired with end, including on Flash errors.
  * Interrupts remain enabled. This module does not own parameters or Flash. */
-/* 开始时请求中心；返回true仅表示请求接受，不表示机械回中。
- * 结束后中心预装请求额外保持至少20ms，普通STOP无此附加保持。 */
 bool app_control_begin_parameter_update(void);
 void app_control_end_parameter_update(void);
 

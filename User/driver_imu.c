@@ -78,6 +78,9 @@ static void publish_data(const driver_imu_data_t *data)
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
     driver_imu_data = *data;
+#if APP_BALANCE_LATENCY || APP_CONTROL_PHASE_SYNC
+    if (data->valid) driver_imu_data.publish_cycles = DWT->CYCCNT;
+#endif
     __set_PRIMASK(primask);
 }
 

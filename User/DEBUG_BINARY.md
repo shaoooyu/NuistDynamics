@@ -172,6 +172,11 @@ reason=0 为正常停止，1 为取消。samples 为已移出采集队列、提�
 
 ## 电脑文件与验证
 
+2026-11-21：`ident record moving` 的 NDX1 辅助链新增 type=12 飞轮余量帧（10 Hz，
+44 字节 `<II8fI>`），元数据声明 `momentum=reserve_reference_v1 momentum_hz=10`。
+主样本 schema 不变，配置升级 v10。字段与有效性见 [MOMENTUM_REFERENCE.md](MOMENTUM_REFERENCE.md)。
+新版工具将其保存为 `.momentum.csv`，仍支持旧配置与旧辅助帧。
+
 ```powershell
 python tools/record_debug.py COM5 experiments/2026-10-31_balance/raw/run_bin_001.csv --rate 500 --format bin --seconds 60
 ```
@@ -192,3 +197,56 @@ python tools/analyze_debug.py build/redecoded_001.csv --strict
 ```
 
 100 字节 × 500 Hz = 50000 B/s，8N1 线上为 500000 bit/s，约占 921600 的 54.3%，另有头/回复开销。固件仍使用单 DMA 发送缓冲、512 条采样环形缓冲，不阻塞控制来等待发送。本实现不修改无线模块 RTS；实际吞吐、无线完整性及实时控制影响需上板长时间测试。
+# 2026-11-27：LQR schema 8
+
+LQR shadow/on 使用 NDB3（164 字节）、schema 8；OFF 仍使用旧 schema。
+字节 0～83 保留 schema 7 的公共字段；84～107 为 6 个 float：
+`lqr_previous_nm, lqr_raw_nm, lqr_limited_nm, lqr_reference_rad, lqr_wheel_rad_s, lqr_legacy_nm`；
+108 为 uint32 `lqr_flags`；112/116 为 float `slow_applied_rad, slow_next_rad`；120 为 uint32 `slow_flags`；
+124～140 为原五个 observer float；144 为 uint32 `observer_flags`。
+配置 v11 新增 `lqr.mode`；`# lqr` 记录候选版本与精确浮点系数。
+旧解码器不得按 schema 7 解读这些诊断槽。更新后的 `tools/debug_binary.py` / `bike.py` 已支持。
+操作和记忆/注入规则见 [LQR.md](LQR.md)。
+
+
+## 平衡位置参考扩展（2026-11-29，v2）
+
+配置v12在v11的54字段后追加6个 `equilibrium.*` 字段；配置v13再追加 `lqr.wheel_scale`，共61字段；Flash布局版本14。
+旧Flash v13读取时仅重置equilibrium为新版默认OFF，新增倍率为1，其余字段保留；迁移不自动写Flash。
+历史配置摘要和schema8主样本保持兼容，主帧仍为164字节、500Hz。
+
+联合采集新增NDX1 type13，payload为 `<II8fI`，44字节，10Hz：
+`tick,ms,beta_rad,body_term_rad,wheel_term_rad,residual_rad,target_rad,candidate_rad,applied_rad,wheel_lp_rad_s,flags`。
+对应导出 `.equilibrium.csv`。beta为绝对测量角；target/candidate/applied为相对manual trim的偏移。
+应用值属于当前tick，候选属于本tick更新后状态。非平衡阶段为全零无效记录。
+
+`# moving_v1`声明 `equilibrium=momentum_equilibrium_v2 equilibrium_hz=10 eq_jg=0.052483054085 eq_jwg=0.000143251770164`。工具继续兼容历史v1。
+仅功能编译启用时声明，仅运行模式非零时发送type13。旧文件没有该声明时不会要求type13。
+位值1/2/4为VALID/SHADOW/ON，8/16为READY/UPDATING，32/64/128/256为IDENT/MOTION/SATURATION/SETTLING，
+512/1024/2048/4096/8192为RANGE/SLEW/SOURCE/SEEDED/RESIDUAL_LIMIT。READY不是估计置信概率。
+v2新增16384/32768/65536为RESIDUAL_HELD/TORQUE_GUARD/RESERVE。MOTION和SATURATION在v2不再必然阻止参考跟踪，允许与UPDATING同时出现；IDENT/SETTLING/SOURCE仍禁止UPDATING。
+`# lqr wheel=`为乘 `lqr.wheel_scale` 后的实际系数，工具与完整配置交叉核验。
+完整算法、门控和采集命令见 `User/EQUILIBRIUM_REFERENCE.md`。
+
+## LQR响应倍率（2026-11-29）
+
+配置v14在v13的61字段后追加`lqr.response_scale`，共62字段；Flash v15。
+v14 Flash完整保留旧设置，新增响应倍率默认为1。schema8、type13及其采样率不变。
+`# lqr`中的memory/angle/rate/wheel均为实际响应倍率后的系数；wheel同时包含轮速反馈倍率。
+公式仍为incremental_172_v1，解码/审计必须结合配置中的response倍率，不再假设固定memory。
+工具兼容无此字段的旧文件，按response=1核验。详见`User/LQR_RESPONSE.md`。
+
+
+## 2026-11-30: fast compensation and moving handover
+
+Configuration v15 appends `fast.mode` and `equilibrium.moving_mode` (64 fields); Flash v16.
+Schema8 main records are unchanged. NDX1 type14 uses `<II8fI>` at10Hz:
+`tick,ms,beta_rad,uncompensated_nm,candidate_nm,applied_nm,shadow_total_nm,moving_candidate_rad,moving_rate_rad_s,blend,flags`.
+Declared as `fast=momentum_fast_v1 fast_hz=10 fast_fc=1.6 fast_gain=0.65 fast_limit_nm=0.6`.
+Flags: VALID1, SHADOW2, ON4, HELD8, LIMIT16, SEEDED32, MOVING64, IDENT128,
+MOVE_READY256, MOVE_SHADOW512, MOVE_ON1024, MOVE_FALLBACK2048, MOVE_HELD4096.
+`candidate_nm/applied_nm` are bounded feedforward targets before multiplication by `(1-a)`, not additive changes to total limited output.
+`shadow_total_nm` has independent saturated recursion history along measured inputs/reference.
+`momentum_equilibrium_v3` retains type13 payload and adds MOVING_UPDATE131072; SOURCE2048 may coexist with UPDATING16 only when MOVING_UPDATE is set.
+Use `.fast.csv` to distinguish fallback moving integration from the original two-turn `.bias.csv` estimator.
+Current tools retain v1/v2 reference telemetry and configuration v5-v14 compatibility.
