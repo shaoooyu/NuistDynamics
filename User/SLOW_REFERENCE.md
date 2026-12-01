@@ -6,7 +6,7 @@
 
 - `slow=off`：原控制器，输出和采集格式保持原行为。
 - `slow=shadow`：计算并记录慢参考状态，但不把修正量接入实际控制；用于先看状态、冻结原因和是否触顶。
-- `slow=on`：接入慢参考。只允许在 `dynamic=on`、速率滤波 `on` 且 `dynamic.w>0` 时启用。
+- `slow=on`：接入慢参考。非 OFF 模式要求 `lqr=on`，或 `dynamic=on`、速率滤波 `on` 且 `dynamic.w>0`。`equilibrium.mode=on` 时，由平衡位置观测器更新同一参考。 [平衡位置参考](EQUILIBRIUM_REFERENCE.md)
 
 出厂默认是 `off`。每次停止、故障或重新应用参数都会清零慢参考状态；它不是永久零点标定。
 
@@ -16,15 +16,16 @@
 
 ## 采集与检查
 
-启用 `slow=shadow/on` 的辨识采集使用 schema 6，仍为 164 字节/帧；最后 6 个诊断列记录已应用修正、下一周期修正、飞轮低通、慢候选力矩、静止计时和冻结/限幅标志。schema 5（慢参考关闭）保持兼容。
+完整控制采集按配置选择 schema 5～8，均为 164 字节。慢参考启用且 LQR、observer 均关闭时使用 schema 6。LQR 启用时使用 schema 8，可查看 `slow_applied_rad`、`slow_next_rad` 和 `slow_flags`。 [二进制协议](DEBUG_BINARY.md)
 
 PC 端命令均为停止态参数事务：
 
 ```text
-balance slow status
-balance slow off
-balance slow shadow
-balance slow on
+param show
+param begin
+param set slow.mode shadow
+param validate
+param apply
 ```
 
 建议先用 `shadow` 连续记录 120–180 s，确认 `slow_next_rad` 没有快速漂移、频繁触顶或长期处于冻结，再单独切换 `on` 做相同基线记录。慢参考只能改善长时间余量，不能替代抗扰控制，也不能从 shadow 记录直接推断车辆稳定性。

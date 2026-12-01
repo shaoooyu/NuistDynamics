@@ -42,6 +42,9 @@ typedef struct {
     float fast_mode, equilibrium_moving_mode;
     /* v16: screened gain/bandwidth pairs; 0 preserves the v15 behavior. */
     float fast_profile;
+    /* v17: 0 retains candidate172; 1 selects screened angle/rate feedback.
+     * Wheel and response scales remain independent explicit parameters. */
+    float lqr_feedback_profile;
 } app_balance_tuning_t;
 
 typedef struct { float gain, cutoff_hz; } app_fast_parameters_t;
@@ -84,7 +87,9 @@ typedef struct {
 } app_lqr_debug_t;
 enum {
     APP_LQR_VALID=1U, APP_LQR_SHADOW=2U, APP_LQR_ON=4U,
-    APP_LQR_CLIPPED=8U, APP_LQR_REFERENCE_CLIPPED=16U, APP_LQR_SEEDED=32U
+    APP_LQR_CLIPPED=8U, APP_LQR_REFERENCE_CLIPPED=16U, APP_LQR_SEEDED=32U,
+    /* legacy_nm is a zero placeholder, not a valid comparison, with this bit. */
+    APP_LQR_LEGACY_UNAVAILABLE=64U
 };
 
 typedef struct {

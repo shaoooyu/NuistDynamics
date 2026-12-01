@@ -530,7 +530,7 @@ static const struct { const char *name; command_t command; } commands[] = {
     {"rear status", CMD_REAR_HELP}, {"rear init", CMD_REAR_HELP}, {"rear arm", CMD_REAR_HELP},
     {"rear torque <Nm> [ms=1000]", CMD_REAR_HELP}, {"rear stop", CMD_REAR_HELP},
     {"rear speed <rpm> [ms; default=continuous]", CMD_REAR_HELP},
-    {"rear speed", CMD_REAR_HELP}, {"rear ground <rpm> <ms>", CMD_REAR_HELP}, {"rear trace brake", CMD_REAR_HELP}, {"rear trace drive", CMD_REAR_HELP}, {"rear trace info", CMD_REAR_HELP},
+    {"rear speed", CMD_REAR_HELP}, {"rear ground <rpm> <ms> [turns]", CMD_REAR_HELP}, {"rear trace brake", CMD_REAR_HELP}, {"rear trace drive", CMD_REAR_HELP}, {"rear trace info", CMD_REAR_HELP},
     {"rear trace roll", CMD_REAR_HELP}, {"rear trace start", CMD_REAR_HELP}, {"rear trace status", CMD_REAR_HELP},
     {"rear trace fetch", CMD_REAR_HELP}, {"rear clear", CMD_REAR_HELP}, {"rear diag", CMD_REAR_HELP},
     {"fault show", CMD_FAULT_SHOW}, {"fault clear", CMD_FAULT_CLEAR}, {"fault forget", CMD_FAULT_FORGET},

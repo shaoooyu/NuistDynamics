@@ -92,6 +92,11 @@
 #define APP_LQR_ANGLE 4.814332377644679f
 #define APP_LQR_RATE 1.1485699847787554f
 #define APP_LQR_WHEEL 0.00014253052374603898f
+/* Joint-design candidate J1: +10% angle / +15% rate. Screened with
+ * wheel_scale=1.75, response=1, equilibrium.fc=.5 Hz, fast.profile=2.
+ * These are a gain variant, not a newly solved Riccati optimum. */
+#define APP_LQR_J1_ANGLE 5.295765615409147f
+#define APP_LQR_J1_RATE 1.3208554824955686f
 
 /* Runtime response scaling preserves DC state-feedback gains. Default scale=1.
  * Disable this switch to reject any non-unit response setting. */

@@ -1,6 +1,8 @@
 # 快扰动补偿与行进参考交接：操作说明
 
-## 2026-11-30 后续：快补偿参数档
+2026-12-01 更新：当前配置v17、Flash v18。fast已支持有效范围内的LQR响应倍率，补偿与参考约束使用实际记忆系数；当前联合候选J1仍取response=1。下方旧试验命令保留作历史参考，当前操作见 [JOINT_FEEDBACK.md](JOINT_FEEDBACK.md)。
+
+## 快补偿参数档
 
 新增 `fast.profile`，与辨识激励的 profile 编号无关。`fast=off/shadow/on` 仍决定是否施加补偿。
 
@@ -12,14 +14,12 @@
 
 三个档的补偿限幅均为0.60 N·m，总输出仍为1.60 N·m以内。三档均支持shadow；更强档未自动启用。切换仍须停止平衡、结束并排空采集。保持 `lqr.response_scale=1`，不叠加1.5倍响应。UI：`REFERENCE → Equilibrium → Fast profile`。
 
-配置升级为v16/65字段，Flash v17，读取v5～v16旧Flash；v16旧Flash完整保留，新增profile=0，启动不写Flash。旁路布局不变，快算法元数据标为 `momentum_fast_v2`，实际档位由配置中的 `fast.profile` 给出。主控及本目录配套电脑工具应同时更新。下面旧命令如需明确复现原档，请加 `fast.profile=0`。
+配置升级为v16/65字段，Flash v17，读取v5～v16旧Flash；v16旧Flash完整保留，新增profile=0，启动不写Flash。旁路布局不变，快算法元数据标为 `momentum_fast_v2`，实际档位由配置中的 `fast.profile` 给出。上位机需支持配置 v16 和 `momentum_fast_v2`。文档中的示例显式选用原档 `fast.profile=0`，比较新档时修改该字段。
 
 本轮模型筛选、实际C内核一致性结果及新命令位于：
 `experiments/2026-11-30_fast_design/analysis/REPORT.md`、`NEXT_TEST.md`。
 
-已有旧版持载数据可继续使用。没有新数据的“简单测试正常”只记为操作反馈，不等同于本轮新档位已经经过实测。
-
-2026-11-30。主控实现已构建，未连接或烧录硬件。FOC和前叉控制不需要改变。
+2026-11-30 的实测记录使用原档。档 1 和档 2 为模型筛选候选。
 分析与生产C模型筛选在 `experiments/2026-11-30_fast_balance/analysis/REPORT.md`。
 
 ## 本版两个开关
@@ -29,7 +29,7 @@
 |`fast.mode`（短名 `fast`）|原LQR输出|计算快补偿和独立限幅输出记忆，不施加|施加有界快扰动补偿|
 |`equilibrium.moving_mode`|保留原行进冻结行为|计算独立行进参考候选，实际参考不变|行进轮速均值接管同一个参考状态|
 
-两者出厂、旧Flash迁移后均为OFF。均要求 `equilibrium=on`；快补偿还要求 `lqr.response_scale=1`。
+两者出厂及从 Flash v5～v15 迁移时为 OFF，Flash v16 保留原模式。均要求 `equilibrium=on`；快补偿使用实际 `lqr.response_scale`，出厂仍为1。
 保留 `lqr.wheel_scale=1.5`。首次不混合固定1.5倍响应，不叠加条件响应调度。
 屏幕位置：`REFERENCE → Equilibrium → Fast disturbance / Moving handover`。
 宏 `APP_FAST_BALANCE_ENABLE`、`APP_EQ_MOVING_ENABLE` 默认1；设0后拒绝对应非OFF运行参数。
@@ -37,13 +37,13 @@
 
 ## 先测试静止快补偿
 
-沿用你当前使用的构建预设烧录新版主控，不更换CAN时序预设。Debug、Release、balance-phase、balance-latency均已构建。
+使用 Debug 或 Release 构建主控。
 在工程根目录PowerShell执行：
 
 ```powershell
-$fastOut = 'D:/shaoy/Desktop/NuistDynamics/NuistDynamics/experiments/2026-11-30_fast_balance'
+$fastOut = 'experiments/2026-11-30_fast_balance'
 $fastCommon = @(
-    'lqr=on', 'lqr.wheel_scale=1.5', 'lqr.response_scale=1',
+    'lqr=on', 'lqr.wheel_scale=1.5', 'lqr.response_scale=1', 'fast.profile=0',
     'filter=on', 'lp=8', 'slow=on', 'momentum=shadow',
     'slow.cutoff_hz=0.1', 'slow.rate_gate_deg_s=0.3',
     'slow.angle_gate_deg=0.25', 'slow.quiet_ms=2000',
@@ -122,7 +122,7 @@ u_raw = a*u_previous_limited + ktheta*(theta-reference) + kq*q_filtered + kw*ome
 
 ## 文件与版本
 
-- 配置v16、65字段；Flash v17。Flash v5～v16迁移测试通过，v16保留全部已有设置，新增参数档0；不在启动时写Flash。
+- 配置v17、66字段；Flash v18。Flash v5～v17可迁移，新增feedback_profile默认为0；不在启动时写Flash。
 - schema8主帧不扩容；type14/10Hz `.fast.csv`布局保持，momentum_fast_v2从配置读取参数档，旧v1仍支持解码。
 - type13格式不变，算法名改为 `momentum_equilibrium_v3`，新增行进更新标志。使用本工程新版tools解析。
 - `.bias.csv`仍表示旧两圈估计器；其门控关闭不代表新低通交接也关闭，请看 `.fast.csv` 与 `.equilibrium.csv`。

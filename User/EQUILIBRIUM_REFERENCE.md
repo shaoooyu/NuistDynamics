@@ -1,13 +1,6 @@
 # 仅动量轮：平衡参考 v2 与联合反馈试验
 
-> 2026-11-30更新：快扰动补偿与行进交接见 [FAST_BALANCE.md](FAST_BALANCE.md)。当前配置v15/64字段、Flash v16；下文保留此前试验说明。启用fast时要求response=1。
-
-2026-11-29。替代 v1 操作指南。[分析报告](../experiments/2026-11-29_equilibrium_v2/analysis/REPORT.md)。
-改善静止持续受力及撤力恢复，同一固件包含 OFF / SHADOW / ON。不接入前叉协同，不修改 FOC；未连接设备或烧录。
-
-新增LQR响应倍率的推导、实测步骤与回退见 [LQR_RESPONSE.md](LQR_RESPONSE.md)。
-当前配置v14共62字段、Flash v15；下文v13/v14记录的是平衡参考v2首版发布格式。
-新响应倍率默认1，升级保留已验证的平衡参考设置。
+当前固件使用 `momentum_equilibrium_v3`、配置 v16（65 个字段）和 Flash v17。下文的静止试验来自 2026-11-29 的 v2 记录，复现时将快补偿和行进交接设为 OFF。原始分析报告位于本地 `experiments/2026-11-29_equilibrium_v2/analysis/REPORT.md`。 [LQR 响应倍率](LQR_RESPONSE.md) · [快速扰动补偿与行进交接](FAST_BALANCE.md)
 
 ## 本版行为
 
@@ -49,8 +42,7 @@ eta泄漏只作用于小残差，不作用于beta、manual trim或无载平衡�
 允许零增量，不为满足约束跳过变化率限制。这是局部参考约束，不是已证明的可恢复区域，
 也不替代原轮速、倾角、电机保护。下一tick状态变化仍可能造成限幅。
 
-辨识激励期间继续估计，但冻结参考应用；选中行进参考源时同样冻结应用。
-这轮参数按静止筛选，测试时不要启动后轮。
+辨识激励期间继续估计，参考应用冻结。选中行进参考源时，静止参考冻结。启用行进交接 ON 后，可在行进门控满足时更新同一参考。下文只测试静止工况。
 
 ## 参数与迁移
 
@@ -68,8 +60,7 @@ eta泄漏只作用于小残差，不作用于beta、manual trim或无载平衡�
 它们不再统一阻止参考跟踪。参数仍只允许STOP且采集排空、停机确认后修改。
 屏幕 `DYNAMIC → LQR wheel x` 可改倍率；`REFERENCE → Equilibrium` 可改参考参数。
 
-线协议配置v13共61字段，Flash布局v14。读取旧Flash v5～v13时，保留原LQR、observer、慢参考等字段，
-仅旧equilibrium迁移为新版默认OFF，并补倍率1。首次迁移不自动写Flash；明确保存新版ON后按原规则持久化。
+Flash v17 可读 v5～v16。旧 Flash v13 的平衡参考恢复为默认 OFF，原 LQR、observer 和慢参考配置保留。v14 起保留已有平衡参考设置，缺少的倍率默认为 1。显式保存时写入新布局。
 编译宏仍为 `APP_EQUILIBRIUM_ENABLE=1`。保持当前构建预设，例如 `cmake --build --preset Debug`，
 输出在 `build/Debug/`；不要为启用本功能改CAN相位/时序预设。
 
@@ -78,7 +69,7 @@ eta泄漏只作用于小残差，不作用于beta、manual trim或无载平衡�
 工程根目录PowerShell：
 
 ```powershell
-$eqOut = 'D:/shaoy/Desktop/NuistDynamics/NuistDynamics/experiments/2026-11-29_equilibrium_v2'
+$eqOut = 'experiments/2026-11-29_equilibrium_v2'
 ```
 
 `--moving`仅启用联合遥测与标记，不启动后轮。没有 `--profile`，Enter不注入激励。
@@ -86,7 +77,7 @@ $eqOut = 'D:/shaoy/Desktop/NuistDynamics/NuistDynamics/experiments/2026-11-29_eq
 **1. Shadow对照，倍率1。** 首30～60秒不碰车，再轻载保持。
 
 ```powershell
-python tools/bike.py record --out $eqOut --name EQ2_shadow_hold --moving --seconds 300 --progress 5 --observer on --set lqr=on lqr.wheel_scale=1 filter=on lp=8 slow=on momentum=on equilibrium=shadow slow.ki=0.0000022 slow.cutoff_hz=0.1 slow.limit_deg=0.2 slow.slew_deg_s=0.006 slow.rate_gate_deg_s=0.3 slow.angle_gate_deg=0.25 slow.quiet_ms=2000 equilibrium.cutoff_hz=0.4 equilibrium.ki=0.0000044 equilibrium.limit_deg=1 equilibrium.slew_deg_s=1.5 equilibrium.residual_limit_deg=0.04
+python tools/bike.py record --out $eqOut --name EQ2_shadow_hold --moving --seconds 300 --progress 5 --observer on --set fast=off equilibrium.moving_mode=off lqr=on lqr.wheel_scale=1 lqr.response_scale=1 filter=on lp=8 slow=on momentum=on equilibrium=shadow slow.ki=0.0000022 slow.cutoff_hz=0.1 slow.limit_deg=0.2 slow.slew_deg_s=0.006 slow.rate_gate_deg_s=0.3 slow.angle_gate_deg=0.25 slow.quiet_ms=2000 equilibrium.cutoff_hz=0.4 equilibrium.ki=0.0000044 equilibrium.limit_deg=1 equilibrium.slew_deg_s=1.5 equilibrium.residual_limit_deg=0.04
 ```
 
 左右交替各两次：约1秒建立轻力，先保持3秒，约0.5～1秒撤力，等待30～40秒恢复。
@@ -97,7 +88,7 @@ python tools/bike.py record --out $eqOut --name EQ2_shadow_hold --moving --secon
 **2. 停止平衡、结束并排空采集后，ON+1.5倍做180秒基线。**
 
 ```powershell
-python tools/bike.py record --out $eqOut --name EQ2_W15_baseline --moving --seconds 180 --progress 5 --observer on --set lqr=on lqr.wheel_scale=1.5 filter=on lp=8 slow=on momentum=shadow equilibrium=on slow.cutoff_hz=0.1 slow.rate_gate_deg_s=0.3 slow.angle_gate_deg=0.25 slow.quiet_ms=2000 equilibrium.cutoff_hz=0.4 equilibrium.ki=0.0000044 equilibrium.limit_deg=1 equilibrium.slew_deg_s=1.5 equilibrium.residual_limit_deg=0.04
+python tools/bike.py record --out $eqOut --name EQ2_W15_baseline --moving --seconds 180 --progress 5 --observer on --set fast=off equilibrium.moving_mode=off lqr=on lqr.wheel_scale=1.5 lqr.response_scale=1 filter=on lp=8 slow=on momentum=shadow equilibrium=on slow.cutoff_hz=0.1 slow.rate_gate_deg_s=0.3 slow.angle_gate_deg=0.25 slow.quiet_ms=2000 equilibrium.cutoff_hz=0.4 equilibrium.ki=0.0000044 equilibrium.limit_deg=1 equilibrium.slew_deg_s=1.5 equilibrium.residual_limit_deg=0.04
 ```
 
 **3. 基线正常后保持参数，做相同轻载程序。**
@@ -121,7 +112,7 @@ python tools/bike.py record --out $eqOut --name EQ2_W20_hold --moving --seconds 
 **恢复原控制组合：STOP且排空后，明确恢复倍率1与旧慢参考。**
 
 ```powershell
-python tools/bike.py record --out $eqOut --name EQ2_restore_original --moving --seconds 180 --progress 5 --set equilibrium=off lqr=on lqr.wheel_scale=1 slow=on momentum=on slow.ki=0.0000022 slow.cutoff_hz=0.1 slow.limit_deg=0.2 slow.slew_deg_s=0.006 slow.rate_gate_deg_s=0.3 slow.angle_gate_deg=0.25 slow.quiet_ms=2000
+python tools/bike.py record --out $eqOut --name EQ2_restore_original --moving --seconds 180 --progress 5 --set fast=off equilibrium.moving_mode=off equilibrium=off lqr=on lqr.wheel_scale=1 lqr.response_scale=1 slow=on momentum=on slow.ki=0.0000022 slow.cutoff_hz=0.1 slow.limit_deg=0.2 slow.slew_deg_s=0.006 slow.rate_gate_deg_s=0.3 slow.angle_gate_deg=0.25 slow.quiet_ms=2000
 ```
 
 只关equilibrium不会恢复倍率；回退必须写 `lqr.wheel_scale=1`。采集结束仍不自动停止平衡。
@@ -129,7 +120,7 @@ python tools/bike.py record --out $eqOut --name EQ2_restore_original --moving --
 ## 遥测
 
 主帧仍schema8、500Hz；`.equilibrium.csv`仍type13、10Hz、8float+flags。
-算法元数据为 `momentum_equilibrium_v2`，工具兼容旧v1。
+当前算法元数据为 `momentum_equilibrium_v3`，配套上位机工具可解码历史 v1/v2。
 LQR头 `wheel=` 输出倍率后的实际系数，`analyze_lqr.py`与配置倍率交叉核验。
 
 |flags位值|含义|
@@ -142,6 +133,7 @@ LQR头 `wheel=` 输出倍率后的实际系数，`analyze_lqr.py`与配置倍率
 |16384|残差学习暂停，参考仍可能跟踪|
 |32768|力矩或余量约束限制参考步长|
 |65536|方向性轮速余量开始收紧允许力矩|
+|131072|行进交接更新参考，允许与行进源和 UPDATING 同时出现|
 
 beta是绝对测量坐标；target/candidate/applied是相对trim偏移。applied属于当前tick，candidate用于下一tick。
 Shadow的力矩判断沿用实际轨迹LQR memory，不能解释为另一条完整闭环轨迹。

@@ -15,7 +15,8 @@ app_lqr_coefficients_t app_balance_lqr_coefficients(const app_balance_tuning_t *
     float s=c->lqr_response_scale;
     return (app_lqr_coefficients_t){
         .memory=s==1 ? APP_LQR_MEMORY : 1-s*(1-APP_LQR_MEMORY),
-        .angle=APP_LQR_ANGLE*s,.rate=APP_LQR_RATE*s,
+        .angle=(c->lqr_feedback_profile==1 ? APP_LQR_J1_ANGLE:APP_LQR_ANGLE)*s,
+        .rate=(c->lqr_feedback_profile==1 ? APP_LQR_J1_RATE:APP_LQR_RATE)*s,
         .wheel=(APP_LQR_WHEEL*s)*c->lqr_wheel_scale};
 }
 static app_balance_tuning_t tuning_buffers[2];
@@ -129,7 +130,7 @@ const char *app_balance_dynamic_blocker(void)
     if (!APP_DYNAMIC_ENABLE) return "DYNAMIC_DISABLED";
     if (current_tuning.slow.mode && (!APP_SLOW_REFERENCE_ENABLE || (current_tuning.lqr.mode!=2 && (dynamic_mode != 2U || current_tuning.dynamic.w<=0))))
         return "SLOW_REQUIRES_DYNAMIC_ON";
-    if (rate_filter_mode != 2U) return "LP8_ON_REQUIRED";
+    if (rate_filter_mode != 2U) return "RATE_FILTER_ON_REQUIRED";
     for (unsigned i = 0; i < 3U; ++i) {
         const app_balance_pid_params_t *p = &current_tuning.loop[i];
         if (!isfinite(p->kp) || !isfinite(p->ki) || !isfinite(p->kd))
@@ -283,8 +284,9 @@ static float fast_at_reference(float reference)
 static float reference_raw(float raw,float old_offset,float new_offset)
 {
     const app_balance_tuning_t *c=&current_tuning;
-    float result=raw-APP_LQR_ANGLE*c->lqr_response_scale*(new_offset-old_offset);
-    if(c->fast_mode==2) result+=(1-APP_LQR_MEMORY)*
+    app_lqr_coefficients_t gains=app_balance_lqr_coefficients(c);
+    float result=raw-gains.angle*(new_offset-old_offset);
+    if(c->fast_mode==2) result+=(1-gains.memory)*
         (fast_at_reference(c->upright_rad+new_offset)-fast_at_reference(c->upright_rad+old_offset));
     return result;
 }
@@ -419,7 +421,7 @@ static void equilibrium_advance(const app_balance_input_t *input, float dt,
      * Permit unwinding an existing clip, never deepen it or cross the opposite
      * torque limit. Encoder headroom bounds outward torque over a short horizon.
      * This algebra uses theta, q, wheel and LQR memory via raw_nm. */
-    float angle_gain=APP_LQR_ANGLE*c->lqr_response_scale;
+    float angle_gain=app_balance_lqr_coefficients(c).angle;
     float raw=reference_raw(app_balance_debug.lqr.raw_nm,applied_slow,eq_candidate);
     float cap=fminf(c->loop[2].output_limit,MOTOR_TORQUE_LIMIT_NM);
     float wrel=input->reaction_wheel_speed_rad_s;
@@ -578,17 +580,138 @@ static bool slow_reference_update(const app_balance_input_t *input,
 }
 #endif
 
+/* Legacy controller is an independent candidate when LQR owns the actuator.
+ * Diagnostic failures must not reset selected-controller or reference states. */
+typedef struct { float selected, reference, shadow_raw; bool saturated; } legacy_result_t;
+static bool legacy_update(const app_balance_input_t *input, const app_balance_tuning_t *c,
+                          float dt_s, float filtered, float wheel_speed,
+                          float applied_slow, legacy_result_t *out)
+{
+    if (dynamic_mode && app_balance_dynamic_blocker()!=NULL) return false;
+    (void)applied_slow;
+    /* Speed loop: zero wheel-speed target -> roll correction. */
+    const float roll_trim = pid_update(&app_balance_speed_pid, -wheel_speed, dt_s);
+    const float roll_ref = clamp_symmetric(
+        c->upright_rad + roll_trim,
+        c->roll_reference_limit_rad);
+
+    /* Roll loop: roll error -> body roll-rate reference. */
+    const float rate_ref = pid_update(&app_balance_roll_pid,
+                                      roll_ref - input->roll_rad, dt_s);
+    app_balance_debug.roll_ref_rad = roll_ref;
+    app_balance_debug.rate_ref_rad_s = rate_ref;
+
+    /* Actual - reference: wheel torque acts oppositely on the body. Only the
+     * gyro feedback branch is optionally filtered, never the rate reference. */
+    const float rate_error = (rate_filter_mode == 2U ? filtered : input->roll_rate_rad_s) - rate_ref;
+    const float nominal = pid_update(&app_balance_rate_pid, rate_error, dt_s);
+    if (!isfinite(roll_trim) || !isfinite(rate_ref) || !isfinite(nominal)) { return false; }
+    if(APP_MOMENTUM_ENABLE && dynamic_mode!=2 && c->lqr.mode!=2 && nominal!=app_balance_rate_pid.raw_output)
+        app_balance_debug.momentum.flags|=APP_MOMENTUM_SATURATION;
+    app_balance_debug.nominal_raw_nm = app_balance_rate_pid.raw_output;
+    app_balance_debug.nominal_limited_nm = nominal;
+    app_balance_debug.nominal_roll_ref_rad = roll_ref;
+    app_balance_debug.nominal_rate_ref_rad_s = rate_ref;
+    float selected=nominal;
+#if APP_SLOW_REFERENCE_ENABLE
+    float reference=roll_ref, shadow_raw=app_balance_rate_pid.raw_output;
+    bool saturated=nominal!=app_balance_rate_pid.raw_output;
+#endif
+#if APP_DYNAMIC_ENABLE
+    if (dynamic_mode) {
+        uint32_t flags = APP_DYNAMIC_VALID;
+        float slow = filtered;
+        if (dynamic_initialized) {
+            slow = dynamic_b * (filtered + dynamic_previous_input) +
+                   dynamic_a * dynamic_previous_output;
+        } else flags |= APP_DYNAMIC_SEEDED;
+        dynamic_previous_input = filtered;
+        dynamic_previous_output = slow;
+        dynamic_initialized = true;
+
+        /* Use a separate cascade with the SAME physical reference limits.
+         * A raw delta added outside the cascade would bypass those limits.
+         * Nominal PIDs still run unchanged in shadow, and are not re-tuned. */
+        const float trim_raw = -(c->dynamic.w / c->dynamic.k) * wheel_speed;
+        const float trim = clamp_symmetric(trim_raw, c->loop[0].output_limit);
+        /* Apply the state from the PREVIOUS tick. Candidate shadow and ON use
+         * identical estimator timing; shadow cannot alter actual references. */
+        const float roll_raw = c->upright_rad + applied_slow + trim;
+        const float dyn_roll_ref = clamp_symmetric(roll_raw, c->roll_reference_limit_rad);
+        const float rate_raw = (c->dynamic.k / c->dynamic.rate_high) *
+                               (dyn_roll_ref - input->roll_rad);
+        const float dyn_rate_ref = clamp_symmetric(rate_raw, c->loop[1].output_limit);
+        const float raw = c->dynamic.rate_high * (filtered - dyn_rate_ref) + (c->dynamic.rate_low-c->dynamic.rate_high) * slow;
+        const float candidate = clamp_symmetric(raw, c->loop[2].output_limit);
+        const float nominal_raw = app_balance_rate_pid.raw_output;
+        const float added = raw - nominal_raw;
+        if (!isfinite(wheel_speed) || !isfinite(slow) || !isfinite(nominal_raw) ||
+            !isfinite(raw) || !isfinite(added)) { return false; }
+        if (trim != trim_raw) flags |= APP_DYNAMIC_TRIM_CLIPPED;
+        if (dyn_roll_ref != roll_raw) flags |= APP_DYNAMIC_ROLL_CLIPPED;
+        if (dyn_rate_ref != rate_raw) flags |= APP_DYNAMIC_RATE_CLIPPED;
+        if (candidate != raw) flags |= APP_DYNAMIC_TORQUE_CLIPPED;
+        if(APP_MOMENTUM_ENABLE && dynamic_mode==2 && c->lqr.mode!=2 && candidate!=raw)
+            app_balance_debug.momentum.flags|=APP_MOMENTUM_SATURATION;
+        if (nominal != nominal_raw) flags |= APP_DYNAMIC_NOMINAL_CLIPPED;
+        app_balance_debug.rate_slow_rad_s = slow;
+        app_balance_debug.nominal_raw_nm = nominal_raw;
+        app_balance_debug.dynamic_added_nm = added;
+        app_balance_debug.dynamic_shadow_nm = candidate;
+        app_balance_debug.dynamic_roll_ref_rad = dyn_roll_ref;
+        app_balance_debug.dynamic_rate_ref_rad_s = dyn_rate_ref;
+        app_balance_debug.dynamic_flags = flags;
+
+        if (dynamic_mode == 2U) {
+            app_balance_debug.roll_ref_rad = dyn_roll_ref;
+            app_balance_debug.rate_ref_rad_s = dyn_rate_ref;
+            selected=candidate;
+#if APP_SLOW_REFERENCE_ENABLE
+            reference=dyn_roll_ref;
+            float shadow_roll=clamp_symmetric(c->upright_rad+slow_correction+trim,c->roll_reference_limit_rad);
+            float shadow_rate_raw=(c->dynamic.k/c->dynamic.rate_high)*(shadow_roll-input->roll_rad);
+            float shadow_rate=clamp_symmetric(shadow_rate_raw,c->loop[1].output_limit);
+            shadow_raw=c->dynamic.rate_high*(filtered-shadow_rate)+(c->dynamic.rate_low-c->dynamic.rate_high)*slow;
+            saturated=(flags&62U) || shadow_roll!=c->upright_rad+slow_correction+trim ||
+                shadow_rate!=shadow_rate_raw || fabsf(shadow_raw)>=c->loop[2].output_limit;
+#endif
+        }
+    }
+#endif
+    out->selected=selected;
+#if APP_SLOW_REFERENCE_ENABLE
+    out->reference=reference; out->shadow_raw=shadow_raw; out->saturated=saturated;
+#endif
+    return true;
+}
+
+static void legacy_reset(void)
+{
+    pid_reset(&app_balance_speed_pid); pid_reset(&app_balance_roll_pid); pid_reset(&app_balance_rate_pid);
+    dynamic_initialized=false;
+    app_balance_debug.nominal_raw_nm=0; app_balance_debug.nominal_limited_nm=0;
+    app_balance_debug.nominal_roll_ref_rad=0; app_balance_debug.nominal_rate_ref_rad_s=0;
+    app_balance_debug.rate_slow_rad_s=0; app_balance_debug.dynamic_added_nm=0;
+    app_balance_debug.dynamic_shadow_nm=0; app_balance_debug.dynamic_roll_ref_rad=0;
+    app_balance_debug.dynamic_rate_ref_rad_s=0; app_balance_debug.dynamic_flags=0;
+}
+
 float app_balance_update(const app_balance_input_t *input,
                          uint32_t dt_ms)
 {
     const app_balance_tuning_t *c=app_balance_current_tuning();
     if (input == NULL || dt_ms != CONTROL_PERIOD_MS ||
+        !isfinite(c->upright_rad) || !isfinite(c->roll_reference_limit_rad) || c->roll_reference_limit_rad<=0 ||
+        !isfinite(c->loop[2].output_limit) || c->loop[2].output_limit<=0 ||
+        c->loop[2].output_limit>MOTOR_TORQUE_LIMIT_NM ||
+        !isfinite(c->lqr_feedback_profile) ||
+        (c->lqr_feedback_profile!=0 && c->lqr_feedback_profile!=1) ||
         !isfinite(c->fast_mode) || !isfinite(c->equilibrium_moving_mode) ||
         !isfinite(c->fast_profile) || c->fast_profile<0 || c->fast_profile>2 || floorf(c->fast_profile)!=c->fast_profile ||
         c->fast_mode<0 || c->fast_mode>2 || floorf(c->fast_mode)!=c->fast_mode ||
         c->equilibrium_moving_mode<0 || c->equilibrium_moving_mode>2 || floorf(c->equilibrium_moving_mode)!=c->equilibrium_moving_mode ||
         (c->fast_mode && (!APP_FAST_BALANCE_ENABLE || !APP_SLOW_REFERENCE_ENABLE ||
-            c->equilibrium.mode!=2 || c->lqr.mode!=2 || c->lqr_response_scale!=1)) ||
+            c->equilibrium.mode!=2 || c->lqr.mode!=2)) ||
         (c->equilibrium_moving_mode && (!APP_EQ_MOVING_ENABLE || !APP_MOVING_REFERENCE_ENABLE || c->equilibrium.mode!=2)) ||
         (c->equilibrium.mode && (!APP_EQUILIBRIUM_ENABLE || !APP_SLOW_REFERENCE_ENABLE ||
             c->lqr.mode!=2 || c->slow.mode!=2 ||
@@ -598,9 +721,9 @@ float app_balance_update(const app_balance_input_t *input,
             !isfinite(c->lqr_response_scale) || c->lqr_response_scale<1 || c->lqr_response_scale>1.5f ||
             (!APP_LQR_RESPONSE_ENABLE && c->lqr_response_scale!=1) ||
             !APP_LQR_ENABLE || !APP_OBSERVER_ENABLE || c->observer.mode!=2 ||
-            !APP_RATE_FILTER_ENABLE || rate_filter_mode!=2 || c->filter.cutoff_hz!=8 ||
+            !APP_RATE_FILTER_ENABLE || rate_filter_mode!=2 ||
+            !isfinite(c->filter.cutoff_hz) || c->filter.cutoff_hz<4 || c->filter.cutoff_hz>12 ||
             (c->lqr.mode!=1 && c->lqr.mode!=2) || (c->lqr.mode==1 && dynamic_mode!=2))) ||
-        (dynamic_mode && app_balance_dynamic_blocker() != NULL) ||
         (current_tuning.slow.mode && ((dynamic_mode!=2U && c->lqr.mode!=2) || !APP_SLOW_REFERENCE_ENABLE)) ||
         (c->momentum.mode==2 && (!APP_MOMENTUM_ENABLE || c->slow.mode!=2)) ||
         !isfinite(input->roll_rad) ||
@@ -637,6 +760,7 @@ float app_balance_update(const app_balance_input_t *input,
     /* Encoder measures relative speed; the model uses absolute wheel speed. */
     const float wheel_speed = input->reaction_wheel_speed_rad_s +
                               input->roll_rate_rad_s;
+    if (!isfinite(wheel_speed)) { app_balance_reset(); return NAN; }
 #if APP_SLOW_REFERENCE_ENABLE
     fast_observe(input,wheel_speed,dt_s);
 #endif
@@ -647,101 +771,24 @@ float app_balance_update(const app_balance_input_t *input,
     app_balance_debug.slow_quiet_ms=0;
     app_balance_debug.slow_flags=0;
     app_balance_debug.lqr=(app_lqr_debug_t){0};
-    /* Speed loop: zero wheel-speed target -> roll correction. */
-    const float roll_trim = pid_update(&app_balance_speed_pid, -wheel_speed, dt_s);
-    const float roll_ref = clamp_symmetric(
-        c->upright_rad + roll_trim,
-        c->roll_reference_limit_rad);
-
-    /* Roll loop: roll error -> body roll-rate reference. */
-    const float rate_ref = pid_update(&app_balance_roll_pid,
-                                      roll_ref - input->roll_rad, dt_s);
-    app_balance_debug.roll_ref_rad = roll_ref;
-    app_balance_debug.rate_ref_rad_s = rate_ref;
-    app_balance_debug.valid = true;
-
-    /* Actual - reference: wheel torque acts oppositely on the body. Only the
-     * gyro feedback branch is optionally filtered, never the rate reference. */
-    const float rate_error = (rate_filter_mode == 2U ? filtered : input->roll_rate_rad_s) - rate_ref;
-    const float nominal = pid_update(&app_balance_rate_pid, rate_error, dt_s);
-    if (!isfinite(roll_trim) || !isfinite(rate_ref) || !isfinite(nominal)) { app_balance_reset(); return NAN; }
-    if(APP_MOMENTUM_ENABLE && dynamic_mode!=2 && c->lqr.mode!=2 && nominal!=app_balance_rate_pid.raw_output)
-        app_balance_debug.momentum.flags|=APP_MOMENTUM_SATURATION;
-    app_balance_debug.nominal_raw_nm = app_balance_rate_pid.raw_output;
-    app_balance_debug.nominal_limited_nm = nominal;
-    app_balance_debug.nominal_roll_ref_rad = roll_ref;
-    app_balance_debug.nominal_rate_ref_rad_s = rate_ref;
     const float applied_slow = c->slow.mode == 2U ? slow_correction : 0.0f;
-    float selected=nominal;
-#if APP_SLOW_REFERENCE_ENABLE
-    float reference=roll_ref, shadow_raw=app_balance_rate_pid.raw_output;
-    bool saturated=nominal!=app_balance_rate_pid.raw_output;
-#endif
-#if APP_DYNAMIC_ENABLE
-    if (dynamic_mode) {
-        uint32_t flags = APP_DYNAMIC_VALID;
-        float slow = filtered;
-        if (dynamic_initialized) {
-            slow = dynamic_b * (filtered + dynamic_previous_input) +
-                   dynamic_a * dynamic_previous_output;
-        } else flags |= APP_DYNAMIC_SEEDED;
-        dynamic_previous_input = filtered;
-        dynamic_previous_output = slow;
-        dynamic_initialized = true;
-
-        /* Use a separate cascade with the SAME physical reference limits.
-         * A raw delta added outside the cascade would bypass those limits.
-         * Nominal PIDs still run unchanged in shadow, and are not re-tuned. */
-        const float trim_raw = -(c->dynamic.w / c->dynamic.k) * wheel_speed;
-        const float trim = clamp_symmetric(trim_raw, c->loop[0].output_limit);
-        /* Apply the state from the PREVIOUS tick. Candidate shadow and ON use
-         * identical estimator timing; shadow cannot alter actual references. */
-        const float roll_raw = c->upright_rad + applied_slow + trim;
-        const float dyn_roll_ref = clamp_symmetric(roll_raw, c->roll_reference_limit_rad);
-        const float rate_raw = (c->dynamic.k / c->dynamic.rate_high) *
-                               (dyn_roll_ref - input->roll_rad);
-        const float dyn_rate_ref = clamp_symmetric(rate_raw, c->loop[1].output_limit);
-        const float raw = c->dynamic.rate_high * (filtered - dyn_rate_ref) + (c->dynamic.rate_low-c->dynamic.rate_high) * slow;
-        const float candidate = clamp_symmetric(raw, c->loop[2].output_limit);
-        const float nominal_raw = app_balance_rate_pid.raw_output;
-        const float added = raw - nominal_raw;
-        if (!isfinite(wheel_speed) || !isfinite(slow) || !isfinite(nominal_raw) ||
-            !isfinite(raw) || !isfinite(added)) { app_balance_reset(); return NAN; }
-        if (trim != trim_raw) flags |= APP_DYNAMIC_TRIM_CLIPPED;
-        if (dyn_roll_ref != roll_raw) flags |= APP_DYNAMIC_ROLL_CLIPPED;
-        if (dyn_rate_ref != rate_raw) flags |= APP_DYNAMIC_RATE_CLIPPED;
-        if (candidate != raw) flags |= APP_DYNAMIC_TORQUE_CLIPPED;
-        if(APP_MOMENTUM_ENABLE && dynamic_mode==2 && c->lqr.mode!=2 && candidate!=raw)
-            app_balance_debug.momentum.flags|=APP_MOMENTUM_SATURATION;
-        if (nominal != nominal_raw) flags |= APP_DYNAMIC_NOMINAL_CLIPPED;
-        app_balance_debug.rate_slow_rad_s = slow;
-        app_balance_debug.nominal_raw_nm = nominal_raw;
-        app_balance_debug.dynamic_added_nm = added;
-        app_balance_debug.dynamic_shadow_nm = candidate;
-        app_balance_debug.dynamic_roll_ref_rad = dyn_roll_ref;
-        app_balance_debug.dynamic_rate_ref_rad_s = dyn_rate_ref;
-        app_balance_debug.dynamic_flags = flags;
-
-        if (dynamic_mode == 2U) {
-            app_balance_debug.roll_ref_rad = dyn_roll_ref;
-            app_balance_debug.rate_ref_rad_s = dyn_rate_ref;
-            selected=candidate;
-#if APP_SLOW_REFERENCE_ENABLE
-            reference=dyn_roll_ref;
-            float shadow_roll=clamp_symmetric(c->upright_rad+slow_correction+trim,c->roll_reference_limit_rad);
-            float shadow_rate_raw=(c->dynamic.k/c->dynamic.rate_high)*(shadow_roll-input->roll_rad);
-            float shadow_rate=clamp_symmetric(shadow_rate_raw,c->loop[1].output_limit);
-            shadow_raw=c->dynamic.rate_high*(filtered-shadow_rate)+(c->dynamic.rate_low-c->dynamic.rate_high)*slow;
-            saturated=(flags&62U) || shadow_roll!=c->upright_rad+slow_correction+trim ||
-                shadow_rate!=shadow_rate_raw || fabsf(shadow_raw)>=c->loop[2].output_limit;
-#endif
-        }
+    legacy_result_t legacy={0};
+    bool legacy_valid=legacy_update(input,c,dt_s,filtered,wheel_speed,applied_slow,&legacy);
+    if (!legacy_valid) {
+        if (c->lqr.mode!=2) { app_balance_reset(); return NAN; }
+        legacy_reset();
     }
+    float selected=legacy_valid ? legacy.selected : 0;
+    app_balance_debug.valid=true;
+#if APP_SLOW_REFERENCE_ENABLE
+    float reference=legacy.reference, shadow_raw=legacy.shadow_raw;
+    bool saturated=legacy.saturated;
 #endif
     if (APP_LQR_ENABLE && c->lqr.mode) {
         app_lqr_coefficients_t gains=app_balance_lqr_coefficients(c);
         app_lqr_debug_t *l=&app_balance_debug.lqr;
         l->flags=APP_LQR_VALID | (c->lqr.mode==2 ? APP_LQR_ON : APP_LQR_SHADOW);
+        if (!legacy_valid) l->flags|=APP_LQR_LEGACY_UNAVAILABLE;
         if (!lqr_initialized) l->flags|=APP_LQR_SEEDED;
         l->previous_nm=lqr_previous;
         l->reference_rad=clamp_symmetric(c->upright_rad+applied_slow,c->roll_reference_limit_rad);
@@ -758,10 +805,12 @@ float app_balance_update(const app_balance_input_t *input,
             f->applied_nm=c->fast_mode==2 ? f->candidate_nm:0;
             float drive=gains.angle*(input->roll_rad-l->reference_rad)+gains.rate*filtered+gains.wheel*wheel_speed;
             f->shadow_total_nm=clamp_symmetric(gains.memory*fast_shadow_previous+drive+
-                (1-APP_LQR_MEMORY)*f->candidate_nm,fminf(c->loop[2].output_limit,MOTOR_TORQUE_LIMIT_NM));
+                (1-gains.memory)*f->candidate_nm,fminf(c->loop[2].output_limit,MOTOR_TORQUE_LIMIT_NM));
             fast_shadow_previous=f->shadow_total_nm;
             if(!isfinite(f->candidate_nm) || !isfinite(f->shadow_total_nm)) { app_balance_reset(); return NAN; }
-            if(c->fast_mode==2) l->raw_nm+=(1-APP_LQR_MEMORY)*f->applied_nm;
+            /* Normalize by the ACTUAL memory pole: the feedforward target
+             * retains its Nm meaning when response_scale changes. */
+            if(c->fast_mode==2) l->raw_nm+=(1-gains.memory)*f->applied_nm;
         }
 #endif
         if (!isfinite(l->raw_nm)) { app_balance_reset(); return NAN; }
@@ -781,7 +830,7 @@ float app_balance_update(const app_balance_input_t *input,
             shadow_raw=gains.memory*l->previous_nm + gains.angle*(input->roll_rad-sr)
                 + gains.rate*filtered + gains.wheel*wheel_speed;
 #if APP_SLOW_REFERENCE_ENABLE
-            if(c->fast_mode==2) shadow_raw+=(1-APP_LQR_MEMORY)*fast_at_reference(sr);
+            if(c->fast_mode==2) shadow_raw+=(1-gains.memory)*fast_at_reference(sr);
 #endif
             saturated=(l->flags&(APP_LQR_CLIPPED|APP_LQR_REFERENCE_CLIPPED)) ||
                 sr!=c->upright_rad+slow_correction || fabsf(shadow_raw)>=c->loop[2].output_limit;

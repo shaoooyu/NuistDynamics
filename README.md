@@ -9,6 +9,7 @@
 | 理解代码、调度、外设和参数存储 | [固件开发说明](User/README.md) |
 | 正常应用上板、启停和首次方向检查 | [FOC 接入与联调](User/FOC_INTEGRATION.md) |
 | 串口命令、故障现场、有限/连续采集 | [调试协议](User/DEBUG.md) |
+| LQR、平衡位置参考和快速补偿 | [LQR](User/LQR.md) · [平衡参考](User/EQUILIBRIUM_REFERENCE.md) · [快补偿与行进交接](User/FAST_BALANCE.md) |
 | 独立 FOC 台架测试 | [测试操作](User/FOC_CURRENT_TEST.md) |
 | 从电流与转速估算力矩常数 | [标定方法](User/FOC_TORQUE_CALIBRATION.md) |
 
@@ -27,9 +28,9 @@ cmake --build --preset Debug
 
 [User/config.h](User/config.h) 的 `APP_FOC_CURRENT_TEST` 选择模式：`0` 为带菜单的正常应用，`1` 为独立标定。改后必须重新构建、烧录；独立标定上电会自动准备 FOC，正常应用需显式选择 FOC INIT。
 
-小激励辨识由 `User/config.h` 的 `APP_IDENTIFICATION_ENABLE` 控制：调试采集时设为 `1`，比赛固件可设为 `0` 重新构建，此时辨识激励和 schema=2 辨识采集均关闭，普通平衡控制不变。
+小激励辨识由 `User/config.h` 的 `APP_IDENTIFICATION_ENABLE` 控制：调试采集时设为 `1`，比赛固件可设为 `0` 重新构建，此时辨识激励及 `ident record` / `ident record moving` 均关闭，普通平衡控制不变。
 
-当前正常应用使用 CAN v5，运行限流 50000 mA（50 A），按现有换算系数计算软件力矩上限为 1.6 N·m；独立标定使用 4 A。**这些是源码设置，不是已经验证的整车额定能力。** 参数总表及适用边界统一见 [FOC 接入说明](User/FOC_INTEGRATION.md)。Flash 中保存的 PID/零点可能覆盖代码默认值，实验应以实际参数快照为准。
+当前正常应用使用 CAN v5，运行限流 50000 mA（50 A），按现有换算系数计算软件力矩上限为 1.6 N·m；独立标定使用 4 A。**这些是源码设置，不是已经验证的整车额定能力。** 参数总表及适用边界统一见 [FOC 接入说明](User/FOC_INTEGRATION.md)。配置协议为 v17（66 个字段），Flash 存档为 v18。运行中的参数以 `param show` 或采集文件中的配置快照为准。
 
 ## 目录约定
 

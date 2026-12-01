@@ -1,6 +1,8 @@
 # LQR响应倍率：首测与回退
 
-> 2026-11-30更新：快扰动补偿与行进交接见 [FAST_BALANCE.md](FAST_BALANCE.md)。当前配置v15/64字段、Flash v16；下文保留此前试验说明。启用fast时要求response=1。
+2026-12-01 更新：配置 v17（66字段）、Flash v18。已解除 fast 与非单位 response 的旧实现限制：补偿注入及参考约束均使用 `(1-a_actual)`，保持补偿目标的 Nm 含义。response=1 的行为不变。
+
+当前首先测试的联合候选 J1 仍取 response=1，见 [当前候选](JOINT_FEEDBACK.md)。以下1.5倍响应是11月29日的历史试验，不是当前推荐步骤；支持组合不代表所有组合均已上机验证。
 
 2026-11-29。仅动量轮控制。本轮增加 `lqr.response_scale`，默认1，范围1～1.5；首测候选1.5。
 当前已验证的 `lqr.wheel_scale=1.5` 保持。两个倍率作用不同：wheel改变轮速反馈权重；response同时调整输出记忆与三项输入系数，保持低频/DC状态反馈增益。
@@ -29,11 +31,11 @@ u[k] = clip(a_new*u[k-1] + kθ_new*(θ-r) + kq_new*q + kw_new*ω)
 
 ## 参数保存与采集
 
-- 配置v14，共62项；Flash v15，在已验证v14 Flash尾部补`response=1`，保留原equilibrium ON、wheel倍率及其它配置。
+- 响应倍率首次加入配置 v14 和 Flash v15。从 Flash v14 迁移时保留已有平衡参考和轮速倍率，补入 `lqr.response_scale=1`。
 - 迁移不自动写Flash，也不自动启用1.5倍响应。更老Flash沿用原迁移规则。
 - schema8主帧、type13平衡参考旁路格式不变，`# lqr`输出实际四个系数。
-- 更新后的PC工具核对配置与实际系数，兼容历史v5～v13配置。请使用本工程当前tools。
-- Debug、Release、balance-phase、balance-latency均已构建；沿用你目前使用的预设，不为测试此功能改变CAN相位或FOC设置。尚未烧录。
+- 使用支持配置 v17 的本地上位机工具核对实际系数。历史配置 v5～v16 仍可解码。
+- 使用 Debug 或 Release 构建主控。
 
 ## 先空载，再同物品20秒持载
 
@@ -42,8 +44,8 @@ u[k] = clip(a_new*u[k-1] + kθ_new*(θ-r) + kq_new*q + kw_new*ω)
 工程根目录PowerShell：
 
 ```powershell
-$responseOut = 'D:/shaoy/Desktop/NuistDynamics/NuistDynamics/experiments/2026-11-29_lqr_response'
-python tools/bike.py record --out $responseOut --name EQ2_R15_W15_baseline --moving --seconds 90 --progress 5 --observer on --set lqr=on lqr.wheel_scale=1.5 lqr.response_scale=1.5 filter=on lp=8 slow=on momentum=shadow equilibrium=on equilibrium.cutoff_hz=0.4 equilibrium.ki=0.0000044 equilibrium.limit_deg=1 equilibrium.slew_deg_s=1.5 equilibrium.residual_limit_deg=0.04
+$responseOut = 'experiments/2026-11-29_lqr_response'
+python tools/bike.py record --out $responseOut --name EQ2_R15_W15_baseline --moving --seconds 90 --progress 5 --observer on --set fast=off equilibrium.moving_mode=off lqr=on lqr.wheel_scale=1.5 lqr.response_scale=1.5 filter=on lp=8 slow=on momentum=shadow equilibrium=on equilibrium.cutoff_hz=0.4 equilibrium.ki=0.0000044 equilibrium.limit_deg=1 equilibrium.slew_deg_s=1.5 equilibrium.residual_limit_deg=0.04
 ```
 
 保持空载，不启动后轮、不施加profile激励。检查是否出现新增连续高频振动或明显摆动；有则停止平衡后回退到1，不继续加载。

@@ -7,7 +7,8 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <stdio.h>
-_Static_assert(sizeof(app_balance_tuning_t)==260, "Configuration layout changed");
+_Static_assert(sizeof(app_balance_tuning_t)==264, "Configuration layout changed");
+_Static_assert(offsetof(app_balance_tuning_t,lqr_feedback_profile)==260, "Keep v16 configuration prefix");
 _Static_assert(offsetof(app_balance_tuning_t,fast_profile)==256, "Keep v15 configuration prefix");
 _Static_assert(offsetof(app_balance_tuning_t,fast_mode)==248, "Keep v14 configuration prefix");
 _Static_assert(offsetof(app_balance_tuning_t,lqr_response_scale)==244, "Keep v13 configuration prefix");
@@ -82,6 +83,7 @@ const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"fast.mode","Fast disturbance","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,fast_mode),0,2,1,1,1},
     {"equilibrium.moving_mode","Moving handover","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,equilibrium_moving_mode),0,2,1,1,1},
     {"fast.profile","Fast profile","BASE0_BW1_BOOST2",offsetof(app_balance_tuning_t,fast_profile),0,2,1,1,1},
+    {"lqr.feedback_profile","LQR feedback","BASE0_JOINT1",offsetof(app_balance_tuning_t,lqr_feedback_profile),0,1,1,1,1},
 };
 static app_balance_tuning_t draft;
 static app_config_source_t owner;
@@ -104,20 +106,29 @@ const char *app_config_validate(const app_balance_tuning_t *c) {
         if (!APP_LQR_ENABLE) return "LQR_DISABLED";
         if (!APP_LQR_RESPONSE_ENABLE && c->lqr_response_scale!=1) return "LQR_RESPONSE_DISABLED";
         if (!APP_OBSERVER_ENABLE || c->observer.mode!=2) return "LQR_REQUIRES_OBSERVER_ON";
-        if (!APP_RATE_FILTER_ENABLE || c->filter.mode!=2 || c->filter.cutoff_hz!=8)
-            return "LQR_REQUIRES_LP8";
+        if (!APP_RATE_FILTER_ENABLE || c->filter.mode!=2)
+            return "LQR_REQUIRES_RATE_FILTER_ON";
+        if (c->filter.cutoff_hz<4 || c->filter.cutoff_hz>12)
+            return "LQR_RATE_FILTER_RANGE_4_12";
         if (c->lqr.mode==1 && c->dynamic.mode!=2) return "LQR_SHADOW_REQUIRES_DYNAMIC_ON";
     }
     if(c->slow.mode) {
         if(!APP_SLOW_REFERENCE_ENABLE) return "SLOW_DISABLED";
         if(c->lqr.mode!=2 && (c->dynamic.mode!=2 || c->filter.mode!=2 || c->dynamic.w<=0)) return "SLOW_REQUIRES_DYNAMIC_ON";
-        if(fabsf(c->upright_rad)+c->slow.limit_rad>c->roll_reference_limit_rad) return "SLOW_REFERENCE_RANGE";
+        /* Equilibrium ON owns the reference range. The retained legacy slow
+         * limit is dormant; SHADOW still leaves legacy slow in charge. */
+        if(c->equilibrium.mode!=2 && fabsf(c->upright_rad)+c->slow.limit_rad>c->roll_reference_limit_rad)
+            return "SLOW_REFERENCE_RANGE";
     }
     if(c->observer.mode && !APP_OBSERVER_ENABLE) return "OBSERVER_DISABLED";
     if(c->momentum.full_fraction-c->momentum.start_fraction<0.05f) return "MOMENTUM_FRACTION_RANGE";
     if(c->momentum.mode && !APP_MOMENTUM_ENABLE) return "MOMENTUM_DISABLED";
     if(c->momentum.mode==2 && c->slow.mode!=2) return "MOMENTUM_REQUIRES_SLOW_ON";
-    if(c->momentum.mode && c->momentum.slew_max_rad_s<c->slow.slew_rad_s) return "MOMENTUM_SLEW_RANGE";
+    /* With equilibrium ON, momentum shadow is monitoring only: no legacy
+     * candidate velocity is calculated or applied. Validate this relationship
+     * again if the user selects the legacy reference path. */
+    if(c->equilibrium.mode!=2 && c->momentum.mode && c->momentum.slew_max_rad_s<c->slow.slew_rad_s)
+        return "MOMENTUM_SLEW_RANGE";
     if(c->equilibrium.mode) {
         if(!APP_EQUILIBRIUM_ENABLE) return "EQUILIBRIUM_DISABLED";
         if(c->lqr.mode!=2 || c->slow.mode!=2) return "EQUILIBRIUM_REQUIRES_LQR_SLOW_ON";
@@ -127,7 +138,6 @@ const char *app_config_validate(const app_balance_tuning_t *c) {
     if(c->fast_mode) {
         if(!APP_FAST_BALANCE_ENABLE) return "FAST_DISABLED";
         if(c->lqr.mode!=2 || c->equilibrium.mode!=2) return "FAST_REQUIRES_LQR_EQUILIBRIUM_ON";
-        if(c->lqr_response_scale!=1) return "FAST_REQUIRES_RESPONSE_ONE";
     }
     if(c->equilibrium_moving_mode) {
         if(!APP_EQ_MOVING_ENABLE || !APP_MOVING_REFERENCE_ENABLE) return "EQ_MOVING_DISABLED";

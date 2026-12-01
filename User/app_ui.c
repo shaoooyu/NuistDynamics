@@ -312,7 +312,7 @@ static const char *control_title(void);
 static const char *page_title(void)
 {
     switch (page) {
-    case PAGE_HOME: return snapshot.dynamic_mode == 2U ? "DYN ON" : snapshot.dynamic_mode == 1U ? "DYN SH" : "DYN OFF";
+    case PAGE_HOME: return app_balance_current_tuning()->lqr.mode==2 ? "LQR ON" : snapshot.dynamic_mode == 2U ? "DYN ON" : snapshot.dynamic_mode == 1U ? "DYN SH" : "DYN OFF";
     case PAGE_MENU: return "MENU";
     case PAGE_PARAMS: return "CONTROL";
     case PAGE_EXPERIMENT: return "EXPERIMENT";
@@ -419,7 +419,7 @@ enum { CT_ROOT, CT_DYNAMIC, CT_DEFAULTS, CT_COEFF, CT_FILTER, CT_PID, CT_SPEED, 
 #define CN(label,node) {label,-1,node,0}
 #define CA(label,action) {label,-1,-1,action}
 static const control_item_t ct_root[]={CN("Dynamic",CT_DYNAMIC),CN("Three-loop PID",CT_PID),CN("Reference",CT_REFERENCE),CN("Limits",CT_LIMITS),CN("Draft",CT_DRAFT),CN("Restore default",CT_DEFAULTS)};
-static const control_item_t ct_dynamic[]={CF("Mode",23),CN("Coefficients",CT_COEFF),CN("Filters",CT_FILTER),CF("LQR 172 mode",53),CF("LQR wheel x",60),CF("LQR response x",61)};
+static const control_item_t ct_dynamic[]={CF("Mode",23),CN("Coefficients",CT_COEFF),CN("Filters",CT_FILTER),CF("LQR 172 mode",53),CF("LQR wheel x",60),CF("LQR response x",61),CF("LQR feedback",65)};
 static const control_item_t ct_defaults[]={CA("Cancel",1),CA("Confirm reset",2)};
 static const control_item_t ct_coeff[]={CF("K",24),CF("W",25),CF("R high",26),CF("R low",27)};
 static const control_item_t ct_filter[]={CF("Rate LP mode",29),CF("Rate LP cutoff",30),CF("Shelf cutoff",28)};
@@ -706,7 +706,7 @@ static void home_page(void)
     metric(2U, 1U, 72U, 156U, snapshot.imu.roll_rad * DEG_PER_RAD, 2U, imu_ok, UI_TEXT);
     field(6U, 0U, 12U, 48U, UI_MUTED, TFT_UI_LEFT, "GYRO");
     metric(5U, 1U, 72U, 156U, snapshot.imu.roll_rate_rad_s * DEG_PER_RAD, 2U, imu_ok, UI_TEXT);
-    section(8U, (app_balance_dynamic_mode()==0 ? "DYN OFF" : app_balance_dynamic_mode()==1 ? "DYN SHADOW" : "DYN ON"), app_storage_has_saved() ? "FLASH" : "FACTORY");
+    section(8U, page_title(), app_storage_has_saved() ? "FLASH" : "FACTORY");
     field(9U, 0U, 12U, 96U, UI_MUTED, TFT_UI_LEFT, "M1 FLY");
     field(9U, 1U, 132U, 96U, UI_MUTED, TFT_UI_LEFT, "M2 REAR");
     metric(10U, 0U, 12U, 100U, snapshot.motor[0].speed_rpm, 0U, fly_ok, UI_TEXT);
@@ -851,7 +851,7 @@ static void review_page(void) {
     control_value(value,sizeof(value),f,editing ? edit_value : app_config_value(draft ? draft : active,selection));
     row(11,UI_ACCENT,"D %s",value);
     row(12,UI_MUTED,"%.6g .. %.6g",(double)f->min,(double)f->max);
-    row(14,UI_MUTED,"%s",selection<21 ? (active->dynamic.mode==2 ? "PID: comparison" : "PID: actual") : selection>=23 && selection<=28 ? (active->dynamic.mode==0 ? "DYN: standby" : active->dynamic.mode==1 ? "DYN: comparison" : "DYN: actual") : "Common settings");
+    row(14,UI_MUTED,"%s",selection==17 ? "Shared torque limit" : selection<21 ? (active->lqr.mode==2 || active->dynamic.mode==2 ? "Legacy comparison" : "PID: actual") : selection>=23 && selection<=28 ? (active->lqr.mode==2 ? "Legacy comparison" : active->dynamic.mode==0 ? "DYN: standby" : active->dynamic.mode==1 ? "DYN: comparison" : "DYN: actual") : "Common settings");
     if(editing && field_is_mode(f)) row(15,UI_MUTED,"U/D mode OK confirm");
     else if(editing) row(15,UI_MUTED,"Step %.6g",f->integer ? 1.0 : steps[step_index]);
     else row(15,UI_MUTED,"U/D field OK edit");
@@ -885,7 +885,7 @@ static void params_page(void) {
     const app_balance_tuning_t *c=shown_config();
     const char *state=editing ? "EDIT" : app_config_owner()==CONFIG_SERIAL ? "SERIAL" : app_config_draft() ? "DRAFT" : "ACTIVE";
     const char *detail=control_node>=CT_PID && control_node<=CT_RATE_ADV ?
-        (app_balance_dynamic_mode()==2 ? "Comparison" : "PID control") :
+        (c->lqr.mode==2 || c->dynamic.mode==2 ? "Gains: comparison" : "PID control") :
         control_node==CT_DEFAULTS ? "Factory" : control_node<=CT_FILTER ? mode_text(c->dynamic.mode) : "Settings";
     section(2,detail,state);
     unsigned first=selection/4*4;
@@ -916,8 +916,8 @@ static void params_page(void) {
             }
         } else {
             const char *caption="";
-            if(entry->child==CT_DYNAMIC) caption=mode_text(c->dynamic.mode);
-            else if(entry->child==CT_PID) caption=app_balance_dynamic_mode()==2 ? "Comparison" : "Actual output";
+            if(entry->child==CT_DYNAMIC) caption=c->lqr.mode==2 ? "LQR / legacy" : mode_text(c->dynamic.mode);
+            else if(entry->child==CT_PID) caption=c->lqr.mode==2 || c->dynamic.mode==2 ? "Gains: comparison" : "Actual output";
             else if(entry->child==CT_DEFAULTS) caption="Full config reset";
             else if(entry->child==CT_COEFF) caption="K / W / damping";
             else if(entry->child==CT_FILTER) caption="Feedback / shelf";
