@@ -66,6 +66,7 @@ const char *app_control_rear_torque(float torque_nm, uint32_t duration_ms);
  * Zero rpm actively regulates to zero; rear stop disables the power stage. */
 const char *app_control_rear_speed(float rpm, uint32_t duration_ms);
 const char *app_control_rear_ground(float rpm, uint32_t drive_ms);
+const char *app_control_rear_ground_distance(float rpm, uint32_t drive_ms, float turns);
 /* Shared UI/console setpoint, retained across stops until reboot. Updating it
  * changes an active local speed command without extending its duration. */
 const char *app_control_rear_set_target(float rpm);

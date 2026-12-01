@@ -44,7 +44,10 @@ static rear_operation_t rear_operation;
 static uint32_t rear_started_ms, rear_duration_ms, ground_drive_ms;
 enum { GROUND_BRAKE_TIMEOUT_MS = 5000, GROUND_SETTLED_MS = 200,
        MARK_GROUND_DRIVE = 60001, MARK_GROUND_BRAKE = 60002,
-       MARK_GROUND_SETTLED = 60003, MARK_GROUND_TIMEOUT = 60004 };
+       MARK_GROUND_SETTLED = 60003, MARK_GROUND_TIMEOUT = 60004,
+       MARK_GROUND_DISTANCE_BRAKE = 60005, MARK_GROUND_FEEDBACK_GAP = 60006 };
+static float ground_goal_turns, ground_travel_turns, ground_last_rpm, ground_smooth_rpm;
+static uint32_t ground_position_ms;
 static uint32_t ground_last_feedback_ms, ground_quiet_start_ms;
 static bool ground_quiet;
 /* Held until a fresh output-off confirmation, including after operator STOP. */
@@ -144,6 +147,34 @@ static bool ground_speed_settled(void)
     return (uint32_t)(f.timestamp_ms - ground_quiet_start_ms) >= GROUND_SETTLED_MS;
 }
 
+/* Net shaft travel in the commanded direction. PI4 ground stops measured
+ * from the main zero-speed request, including CAN and actuator delay. */
+static float braking_turns(float rpm)
+{
+    static const float speed[] = {0, 43.9f, 87.0f, 125.2f, 137.8f, 153.4f};
+    static const float travel[] = {0, .811f, 1.634f, 2.809f, 3.219f, 3.543f};
+    unsigned i = 1;
+    while (i + 1 < sizeof(speed)/sizeof(speed[0]) && rpm > speed[i]) ++i;
+    return travel[i-1] + (travel[i] - travel[i-1]) *
+           (rpm - speed[i-1]) / (speed[i] - speed[i-1]);
+}
+
+static unsigned ground_brake_reason(uint32_t now)
+{
+    driver_motor_feedback_t f = driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL];
+    if (!rear_feedback_ready(now)) return 0; /* rear_speed_tick owns faults */
+    int32_t dt = (int32_t)(f.timestamp_ms - ground_position_ms);
+    if (dt <= 0) return 0;
+    if ((uint32_t)dt > MOTOR_REAR_FEEDBACK_TIMEOUT_MS) return MARK_GROUND_FEEDBACK_GAP;
+    float rpm = rear_target_rpm > 0 ? f.speed_rpm : -f.speed_rpm;
+    ground_travel_turns += (ground_last_rpm + rpm) * (float)dt / 120000.0f;
+    ground_smooth_rpm += (rpm - ground_smooth_rpm) * (float)dt / (60.0f + dt);
+    ground_position_ms = f.timestamp_ms;
+    ground_last_rpm = rpm;
+    return ground_travel_turns + braking_turns(fmaxf(0, ground_smooth_rpm)) >= ground_goal_turns
+        ? MARK_GROUND_DISTANCE_BRAKE : 0;
+}
+
 static void update_rear_outputs(uint32_t now_ms)
 {
     if (app_identify_active()) { app_control_rear_stop(); return; }
@@ -154,11 +185,18 @@ static void update_rear_outputs(uint32_t now_ms)
             app_control_rear_stop();
             return;
         }
-        if (ground_drive_ms && elapsed >= ground_drive_ms && rear_target_rpm != 0.0f) {
+        unsigned brake_reason = 0;
+        if (ground_drive_ms && rear_target_rpm != 0.0f) {
+            if (elapsed >= ground_drive_ms) brake_reason = MARK_GROUND_BRAKE;
+            else if (ground_goal_turns > 0) brake_reason = ground_brake_reason(now_ms);
+        }
+        if (brake_reason) {
             rear_target_rpm = 0.0f;
             ground_quiet = false;
             ground_last_feedback_ms = driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].timestamp_ms;
-            (void)app_capture_mark(MARK_GROUND_BRAKE);
+            if (elapsed + GROUND_BRAKE_TIMEOUT_MS < rear_duration_ms)
+                rear_duration_ms = elapsed + GROUND_BRAKE_TIMEOUT_MS;
+            (void)app_capture_mark(brake_reason);
         }
         rear_speed_tick(now_ms);
         if (ground_drive_ms && rear_target_rpm == 0.0f && ground_speed_settled()) {
@@ -366,7 +404,7 @@ const char *app_control_rear_torque(float torque_nm, uint32_t duration_ms)
     __set_PRIMASK(mask); return error;
 }
 
-static const char *rear_speed_request(float rpm, uint32_t duration_ms, uint32_t drive_ms)
+static const char *rear_speed_request(float rpm, uint32_t duration_ms, uint32_t drive_ms, float turns)
 {
     if (!isfinite(rpm) || fabsf(rpm) >= MOTOR_REAR_SPEED_LIMIT_RPM ||
         duration_ms > MOTOR_REAR_TEST_MAX_MS) return "REAR_RANGE";
@@ -393,6 +431,13 @@ static const char *rear_speed_request(float rpm, uint32_t duration_ms, uint32_t 
     if (!error) {
         rear_target_rpm = rpm;
         ground_drive_ms = drive_ms;
+        ground_goal_turns = turns;
+        if (turns > 0) {
+            ground_position_ms = now;
+            ground_last_rpm = driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL].speed_rpm * (rpm > 0 ? 1 : -1);
+            ground_smooth_rpm = ground_last_rpm;
+            ground_travel_turns = 0;
+        }
         if (drive_ms) (void)app_capture_mark(MARK_GROUND_DRIVE);
         else rear_user_rpm = rpm;
         rear_serial_speed = true; rear_host_inhibit = true;
@@ -404,16 +449,21 @@ static const char *rear_speed_request(float rpm, uint32_t duration_ms, uint32_t 
 
 const char *app_control_rear_speed(float rpm, uint32_t duration_ms)
 {
-    return rear_speed_request(rpm, duration_ms, 0U);
+    return rear_speed_request(rpm, duration_ms, 0U, 0.0f);
 }
 
 const char *app_control_rear_ground(float rpm, uint32_t drive_ms)
 {
-    if (fabsf(rpm) < 0.1f || !drive_ms || drive_ms >= MOTOR_REAR_TEST_MAX_MS)
+    return app_control_rear_ground_distance(rpm, drive_ms, 0.0f);
+}
+
+const char *app_control_rear_ground_distance(float rpm, uint32_t drive_ms, float turns)
+{
+    if (!isfinite(turns) || turns < 0 || fabsf(rpm) < 0.1f || !drive_ms || drive_ms >= MOTOR_REAR_TEST_MAX_MS)
         return "REAR_RANGE";
     uint32_t total_ms = drive_ms + GROUND_BRAKE_TIMEOUT_MS;
     if (total_ms > MOTOR_REAR_TEST_MAX_MS) total_ms = MOTOR_REAR_TEST_MAX_MS;
-    return rear_speed_request(rpm, total_ms, drive_ms);
+    return rear_speed_request(rpm, total_ms, drive_ms, turns);
 }
 
 const char *app_control_rear_set_target(float rpm)

@@ -31,6 +31,7 @@ motor init
 | `rear torque <Nm> [ms]` | 后轮短时力矩脉冲；默认 1000 ms，最多 600000 ms，幅值限于 1.6 N·m（50 A，与飞轮相同） |
 | `rear speed <rpm> [ms]` | FOC 本地速度环，主控 50 Hz 刷新目标；绝对值小于 2000 电机轴 rpm；省略时长持续运行，显式时长 1..600000 ms；自动 ARM_SPEED，可独立运行或在平衡时运行 |
 | `rear speed` | 读取 controller=FOC、目标 rpm、ready、continuous、set_rpm、发送周期和 tuning=foc_default |
+| `rear ground <rpm> <ms> [turns]` | 后轮落地起停。到达行驶时限或预计能在目标轴转数处停稳时，将目标速度切到零。 |
 | `rear stop` / `rear clear` | 仅停止后轮 / 清除后轮故障 |
 | `balance start` / `balance stop` | 请求启动 / 撤销启动、取消初始化或停止平衡 |
 | `fault show` | 首次故障现场及当时参数 |
@@ -54,6 +55,14 @@ motor init
 力矩调试仍使用 `rear arm`，确认 enabled=1 后在当前配置的 600 秒 ARM 窗口内发送 `rear torque 0.02 500`。INIT 会转动校准；运行限流 50 A 不代表 INIT 校准电流。力矩脉冲仅在独立测试模式受理，速度命令可在 BALANCE 下受理；`rear stop` 保留飞轮平衡，`balance stop` 停止两路。参数、指令优先级和通信超时见 [FOC 接入说明](FOC_INTEGRATION.md)。
 
 `rear init` 的 accepted=1 仅表示主控受理。`rear status` 的 result_code=4 表示旧 FOC 拒绝请求；新固件增加 cause：ENCODER_READ / SPEED_INVALID / NOT_STATIONARY / ADC_ZERO / ADC_READ / VBUS_RANGE / ZERO_RESIDUAL / CHECK_START 等。`rear diag` 第二行区分当前 FOC 故障与首次停止现场，避免把拒绝后主控发送的急停误认为最初原因。出现故障后先记录两条查询，再 `rear clear`，等待 stopped=1、fault=0 后重新 INIT。限流仍为 500 mA 表示尚未应用成功后的运行配置，不能据此认定初始化拒绝是运行限流太小。
+
+### 后轮落地起停
+
+`rear ground <rpm> <ms>` 在行驶时限到达后切零。可选的 `turns` 是沿指令方向的正电机轴转数，反向行驶由负 `rpm` 指定。主控对收到的轮速积分，并按 PI4 落地数据估计切零后的剩余转数。估计达到目标或行驶时限到达时，主控将目标速度切到零。转数来自轮速反馈和制动估算，实际停点随负载和地面变化。
+
+切零后，连续新鲜反馈在 ±2 rpm 内保持 200 ms 后停止后轮输出，制动窗口最长 5 s。`rear stop` 可随时结束试验。上位机 `tools/bike.py record --ground-stop RPM DRIVE_MS --stop-at-turns TURNS` 可记录此次试验。省略 `--stop-at-turns` 时按时限切零。
+
+联合采集的事件编号为 `60001` 开始、`60002` 到达行驶时限、`60003` 停稳、`60004` 制动超时、`60005` 按目标转数提前切零、`60006` 因反馈时间间隔异常提前切零。反馈失效仍走原后轮停机流程。
 
 ## 参数事务
 
