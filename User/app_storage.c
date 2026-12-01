@@ -9,9 +9,12 @@
 #include <string.h>
 
 #define STORAGE_MAGIC 0x4E444335UL
-/* v5..v11 read-only migration. Discard only v8/v9 periodic tails;
- * preserve v11 momentum fields, append LQR OFF. No boot-time flash write. */
-#define STORAGE_VERSION 12UL
+/* v5..v16 read-only migration. v16 retains fast/moving modes, appends profile=0.
+ * v15 retains response; new modes default OFF. v13 used the v1 equilibrium semantics;
+ * retain its LQR/legacy prefix, reset ONLY equilibrium to v2 defaults OFF.
+ * v14 preserves the entire validated v2 configuration, appending response=1.
+ * No boot-time flash write. */
+#define STORAGE_VERSION 17UL
 #define STORAGE_COMMIT UINT64_C(0x53A6C901B24E7D08)
 typedef struct {
     uint32_t magic, version, sequence, active, occupied;
@@ -19,9 +22,9 @@ typedef struct {
     uint32_t crc, reserved[2];
     uint64_t commit;
 } storage_record_t;
-_Static_assert(sizeof(app_balance_tuning_t) == 216U, "Bump storage version when tuning layout changes");
-_Static_assert(offsetof(storage_record_t, commit) == 1328U, "Storage layout must be stable");
-_Static_assert(sizeof(storage_record_t) == 1336U, "Storage layout must be stable");
+_Static_assert(sizeof(app_balance_tuning_t) == 260U, "Bump storage version when tuning layout changes");
+_Static_assert(offsetof(storage_record_t, commit) == 1592U, "Storage layout must be stable");
+_Static_assert(sizeof(storage_record_t) == 1600U, "Storage layout must be stable");
 typedef struct {
     uint32_t magic, version, sequence, active, occupied;
     unsigned char slots[APP_STORAGE_SLOTS][128];
@@ -88,11 +91,11 @@ static bool read_record(unsigned int area, storage_record_t *record)
     uint64_t commit;
     uint32_t header[2];
     if(!driver_flash_read(area,0,header,sizeof(header)) || header[0]!=STORAGE_MAGIC) return false;
-    if(header[1]>=5U && header[1]<=11U) {
+    if(header[1]>=5U && header[1]<=16U) {
         /* One shared scratch buffer for all old layouts; do not allocate
          * three permanent legacy records in the nearly-full MCU RAM. */
-        static union { uint64_t align; unsigned char bytes[1312]; } legacy;
-        size_t prefix=header[1]==11 ? 212U : header[1]==5 ? 128U : header[1]==6 ? 160U : (header[1]==7 || header[1]==10) ? 192U : 204U;
+        static union { uint64_t align; unsigned char bytes[1576]; } legacy;
+        size_t prefix=header[1]==16 ? 256U : header[1]==15 ? 248U : header[1]==14 ? 244U : header[1]==13 ? 240U : header[1]==12 ? 216U : header[1]==11 ? 212U : header[1]==5 ? 128U : header[1]==6 ? 160U : (header[1]==7 || header[1]==10) ? 192U : 204U;
         size_t crc_offset=20U+APP_STORAGE_SLOTS*prefix;
         size_t commit_offset=(crc_offset+12U+7U)&~7U;
         uint32_t active,occupied,sequence,checksum;
@@ -107,7 +110,7 @@ static bool read_record(unsigned int area, storage_record_t *record)
         for(unsigned i=0;i<APP_STORAGE_SLOTS;++i) {
             record->slots[i]=*app_balance_defaults();
             memcpy(&record->slots[i],legacy.bytes+20+i*prefix,
-                   header[1]==11 ? 212U : prefix < 192U ? prefix : 192U);
+                   header[1]==13 ? 216U : header[1]>=11 ? prefix : prefix < 192U ? prefix : 192U);
             migrate_wheel_limit(&record->slots[i], header[1]);
             if((occupied&(1U<<i)) && !app_storage_tuning_valid(&record->slots[i])) return false;
         }

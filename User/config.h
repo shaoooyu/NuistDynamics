@@ -41,6 +41,41 @@
 #endif
 /* Metadata contract; coefficients come exclusively from applied configuration. */
 #define APP_DYNAMIC_VERSION 2U
+#ifndef APP_EQUILIBRIUM_ENABLE
+#define APP_EQUILIBRIUM_ENABLE 1
+#endif
+#if APP_EQUILIBRIUM_ENABLE != 0 && APP_EQUILIBRIUM_ENABLE != 1
+#error "APP_EQUILIBRIUM_ENABLE must be 0 or 1"
+#endif
+/* Command-equivalent ratios from the 2026-11-27 two-frequency model.
+ * Not a physical COM-height calibration. Modes default OFF, including migration. */
+#define APP_EQUILIBRIUM_ALGORITHM "momentum_equilibrium_v3"
+#define APP_EQUILIBRIUM_J_OVER_G 0.052483054085f
+#define APP_EQUILIBRIUM_JW_OVER_G 0.000143251770164f
+/* Residual leak is s^-1; wheel reserve uses a conservative equivalent inertia.
+ * These are engineering constraints, not a certified physical envelope. */
+#define APP_EQUILIBRIUM_RESIDUAL_LEAK_PER_S 0.10f
+#define APP_EQUILIBRIUM_JW_MIN 0.00835f
+#define APP_EQUILIBRIUM_RESERVE_HORIZON_S 0.5f
+
+#ifndef APP_FAST_BALANCE_ENABLE
+#define APP_FAST_BALANCE_ENABLE 1
+#endif
+#ifndef APP_EQ_MOVING_ENABLE
+#define APP_EQ_MOVING_ENABLE 1
+#endif
+#if (APP_FAST_BALANCE_ENABLE != 0 && APP_FAST_BALANCE_ENABLE != 1) || (APP_EQ_MOVING_ENABLE != 0 && APP_EQ_MOVING_ENABLE != 1)
+#error "Fast balance and moving reference switches must be 0 or 1"
+#endif
+#define APP_FAST_CUTOFF_HZ 1.6f
+#define APP_FAST_G_NOM 59.9354934f
+#define APP_FAST_GAIN 0.65f
+#define APP_FAST_LIMIT_NM 0.60f
+#define APP_FAST_BLEND_PER_S 2.0f
+#define APP_EQ_MOVING_KI 4.4e-6f
+#define APP_EQ_MOVING_SLEW_RAD_S 0.000872664626f /* 0.05 deg/s */
+#define APP_EQ_MOVING_SETTLE_MS 2000U
+
 /* Candidate 172 incremental LQR, 500 Hz. Runtime OFF/SHADOW/ON; boot OFF.
  * These are discrete gains, not the legacy K/R/W parameterization. */
 #ifndef APP_LQR_ENABLE
@@ -54,6 +89,15 @@
 #define APP_LQR_ANGLE 4.814332377644679f
 #define APP_LQR_RATE 1.1485699847787554f
 #define APP_LQR_WHEEL 0.00014253052374603898f
+
+/* Runtime response scaling preserves DC state-feedback gains. Default scale=1.
+ * Disable this switch to reject any non-unit response setting. */
+#ifndef APP_LQR_RESPONSE_ENABLE
+#define APP_LQR_RESPONSE_ENABLE 1U
+#endif
+#if APP_LQR_RESPONSE_ENABLE != 0U && APP_LQR_RESPONSE_ENABLE != 1U
+#error "APP_LQR_RESPONSE_ENABLE must be 0 or 1"
+#endif
 /* Slow reference: runtime off/shadow/on, factory OFF, zero-speed target.
  * ON requires dynamic ON or LQR ON. Compile-out rejects nonzero saved modes. */
 #ifndef APP_SLOW_REFERENCE_ENABLE

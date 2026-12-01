@@ -7,7 +7,12 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <stdio.h>
-_Static_assert(sizeof(app_balance_tuning_t)==216, "Configuration layout changed");
+_Static_assert(sizeof(app_balance_tuning_t)==260, "Configuration layout changed");
+_Static_assert(offsetof(app_balance_tuning_t,fast_profile)==256, "Keep v15 configuration prefix");
+_Static_assert(offsetof(app_balance_tuning_t,fast_mode)==248, "Keep v14 configuration prefix");
+_Static_assert(offsetof(app_balance_tuning_t,lqr_response_scale)==244, "Keep v13 configuration prefix");
+_Static_assert(offsetof(app_balance_tuning_t,lqr_wheel_scale)==240, "Keep v12 configuration prefix");
+_Static_assert(offsetof(app_balance_tuning_t,equilibrium)==216, "Keep v11 configuration prefix");
 _Static_assert(offsetof(app_balance_tuning_t,momentum)==192, "Keep legacy retained fields");
 _Static_assert(offsetof(app_balance_tuning_t,slow)==128, "Keep v5 prefix for migration");
 _Static_assert(offsetof(app_balance_tuning_t,observer)==160, "Keep v6 prefix for migration");
@@ -66,6 +71,17 @@ const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"momentum.gain_max","Reserve max gain","1",offsetof(app_balance_tuning_t,momentum.gain_max),1,2,1,0.1,0},
     {"momentum.slew_max_deg_s","Reserve max slew","deg/s",offsetof(app_balance_tuning_t,momentum.slew_max_rad_s),0.0001,0.01,57.2957795131,0.0001,0},
     {"lqr.mode","LQR 172 mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,lqr.mode),0,2,1,1,1},
+    {"equilibrium.mode","Equilibrium mode","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,equilibrium.mode),0,2,1,1,1},
+    {"equilibrium.cutoff_hz","Equilibrium LP","Hz",offsetof(app_balance_tuning_t,equilibrium.cutoff_hz),0.05,0.8,1,0.01,0},
+    {"equilibrium.ki","Residual Ki","1",offsetof(app_balance_tuning_t,equilibrium.ki),0,4.4e-6,1,1e-7,0},
+    {"equilibrium.limit_deg","Equilibrium range","deg",offsetof(app_balance_tuning_t,equilibrium.limit_rad),0.01,1.2,57.2957795131,0.01,0},
+    {"equilibrium.slew_deg_s","Equilibrium slew","deg/s",offsetof(app_balance_tuning_t,equilibrium.slew_rad_s),0.001,3.0,57.2957795131,0.01,0},
+    {"equilibrium.residual_limit_deg","Residual limit","deg",offsetof(app_balance_tuning_t,equilibrium.residual_limit_rad),0.01,0.2,57.2957795131,0.01,0},
+    {"lqr.wheel_scale","Wheel feedback","x",offsetof(app_balance_tuning_t,lqr_wheel_scale),1,2,1,0.25,0},
+    {"lqr.response_scale","LQR response","x",offsetof(app_balance_tuning_t,lqr_response_scale),1,1.5,1,0.25,0},
+    {"fast.mode","Fast disturbance","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,fast_mode),0,2,1,1,1},
+    {"equilibrium.moving_mode","Moving handover","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,equilibrium_moving_mode),0,2,1,1,1},
+    {"fast.profile","Fast profile","BASE0_BW1_BOOST2",offsetof(app_balance_tuning_t,fast_profile),0,2,1,1,1},
 };
 static app_balance_tuning_t draft;
 static app_config_source_t owner;
@@ -86,6 +102,7 @@ const char *app_config_validate(const app_balance_tuning_t *c) {
     if (c->filter.mode && !APP_RATE_FILTER_ENABLE) return "FILTER_DISABLED";
     if (c->lqr.mode) {
         if (!APP_LQR_ENABLE) return "LQR_DISABLED";
+        if (!APP_LQR_RESPONSE_ENABLE && c->lqr_response_scale!=1) return "LQR_RESPONSE_DISABLED";
         if (!APP_OBSERVER_ENABLE || c->observer.mode!=2) return "LQR_REQUIRES_OBSERVER_ON";
         if (!APP_RATE_FILTER_ENABLE || c->filter.mode!=2 || c->filter.cutoff_hz!=8)
             return "LQR_REQUIRES_LP8";
@@ -101,6 +118,21 @@ const char *app_config_validate(const app_balance_tuning_t *c) {
     if(c->momentum.mode && !APP_MOMENTUM_ENABLE) return "MOMENTUM_DISABLED";
     if(c->momentum.mode==2 && c->slow.mode!=2) return "MOMENTUM_REQUIRES_SLOW_ON";
     if(c->momentum.mode && c->momentum.slew_max_rad_s<c->slow.slew_rad_s) return "MOMENTUM_SLEW_RANGE";
+    if(c->equilibrium.mode) {
+        if(!APP_EQUILIBRIUM_ENABLE) return "EQUILIBRIUM_DISABLED";
+        if(c->lqr.mode!=2 || c->slow.mode!=2) return "EQUILIBRIUM_REQUIRES_LQR_SLOW_ON";
+        if(c->equilibrium.mode==2 && c->momentum.mode==2) return "EQUILIBRIUM_REQUIRES_MOMENTUM_SHADOW_OR_OFF";
+        if(fabsf(c->upright_rad)+c->equilibrium.limit_rad>c->roll_reference_limit_rad) return "EQUILIBRIUM_REFERENCE_RANGE";
+    }
+    if(c->fast_mode) {
+        if(!APP_FAST_BALANCE_ENABLE) return "FAST_DISABLED";
+        if(c->lqr.mode!=2 || c->equilibrium.mode!=2) return "FAST_REQUIRES_LQR_EQUILIBRIUM_ON";
+        if(c->lqr_response_scale!=1) return "FAST_REQUIRES_RESPONSE_ONE";
+    }
+    if(c->equilibrium_moving_mode) {
+        if(!APP_EQ_MOVING_ENABLE || !APP_MOVING_REFERENCE_ENABLE) return "EQ_MOVING_DISABLED";
+        if(c->equilibrium.mode!=2) return "EQ_MOVING_REQUIRES_EQUILIBRIUM_ON";
+    }
     /* The observer is an independent angle-estimation branch. */
     return NULL;
 }
@@ -187,7 +219,7 @@ const char *app_config_quick(const char *field,const char *value) {
 }
 int app_config_format(const app_balance_tuning_t *c,uint32_t revision,unsigned row,char *out,size_t size) {
     int n;
-    if(row==0) n=snprintf(out,size,"# config version=%u revision=%lu id=%08lx fields=%u pid_d=error_v1 slow=gated_integral_v1 observer=" APP_OBSERVER_ALGORITHM " momentum=" APP_MOMENTUM_ALGORITHM " lqr=" APP_LQR_ALGORITHM "\r\n",APP_CONFIG_VERSION,(unsigned long)revision,(unsigned long)app_config_id(c),APP_CONFIG_FIELD_COUNT);
+    if(row==0) n=snprintf(out,size,"# config version=%u revision=%lu id=%08lx fields=%u pid_d=error_v1 slow=selected_reference_v2 observer=" APP_OBSERVER_ALGORITHM " momentum=" APP_MOMENTUM_ALGORITHM " lqr=" APP_LQR_ALGORITHM "\r\n",APP_CONFIG_VERSION,(unsigned long)revision,(unsigned long)app_config_id(c),APP_CONFIG_FIELD_COUNT);
     else if(row<=APP_CONFIG_FIELD_COUNT) {
         uint32_t bits; memcpy(&bits,(const unsigned char *)c+app_config_fields[row-1].offset,4);
         n=snprintf(out,size,"# cfg %s=%.9g bits=%08lx\r\n",app_config_fields[row-1].name,(double)app_config_value(c,row-1),(unsigned long)bits);

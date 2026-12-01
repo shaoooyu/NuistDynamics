@@ -742,6 +742,7 @@ void app_control_tick(void)
         input.moving_mean_valid=(app_moving_bias_debug.flags&APP_BIAS_CYCLE_VALID)!=0;
         input.moving_update_allowed=app_moving_bias_update_allowed();
         input.moving_mean_rad_s=app_moving_bias_debug.mean_rad_s;
+        input.moving_feedback_valid=bias.rear_valid && bias.rear_output_enabled && !bias.rear_fault;
 #endif
         app_control_torque_nm = app_balance_update(&input, CONTROL_PERIOD_MS);
         fault = app_fault_check_torque(app_control_torque_nm);

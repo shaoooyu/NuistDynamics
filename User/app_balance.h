@@ -31,7 +31,52 @@ typedef struct {
     struct { float mode, start_fraction, full_fraction, gain_max, slew_max_rad_s; } momentum;
     /* v11: fixed, screened candidate; only execution mode is configurable. */
     struct { float mode; } lqr;
+    /* v12: stationary equilibrium-reference observer; legacy prefix retained. */
+    struct { float mode, cutoff_hz, ki, limit_rad, slew_rad_s, residual_limit_rad; } equilibrium;
+    /* v13 appended field. 1 preserves candidate 172; larger values are a
+     * deliberate state-feedback variant, not a newly solved LQR optimum. */
+    float lqr_wheel_scale;
+    /* v14: scales (1-memory) and all input gains together; 1 is exact legacy. */
+    float lqr_response_scale;
+    /* v15: screened fast compensation and moving reference handover modes. */
+    float fast_mode, equilibrium_moving_mode;
+    /* v16: screened gain/bandwidth pairs; 0 preserves the v15 behavior. */
+    float fast_profile;
 } app_balance_tuning_t;
+
+typedef struct { float gain, cutoff_hz; } app_fast_parameters_t;
+app_fast_parameters_t app_balance_fast_parameters(const app_balance_tuning_t *c);
+
+typedef struct { float memory, angle, rate, wheel; } app_lqr_coefficients_t;
+app_lqr_coefficients_t app_balance_lqr_coefficients(const app_balance_tuning_t *c);
+
+typedef struct {
+    float beta_rad, uncompensated_nm, candidate_nm, applied_nm, shadow_total_nm;
+    float moving_candidate_rad, moving_rate_rad_s, blend;
+    uint32_t flags;
+} app_fast_debug_t;
+enum {
+    APP_FAST_VALID=1U, APP_FAST_SHADOW=2U, APP_FAST_ON=4U,
+    APP_FAST_HELD=8U, APP_FAST_LIMIT=16U, APP_FAST_SEEDED=32U,
+    APP_FAST_MOVING=64U, APP_FAST_IDENT=128U,
+    APP_FAST_MOVE_READY=256U, APP_FAST_MOVE_SHADOW=512U, APP_FAST_MOVE_ON=1024U,
+    APP_FAST_MOVE_FALLBACK=2048U, APP_FAST_MOVE_HELD=4096U
+};
+
+typedef struct {
+    float beta_rad, body_term_rad, wheel_term_rad, residual_rad;
+    float target_rad, candidate_rad, applied_rad, wheel_lp_rad_s;
+    uint32_t flags;
+} app_equilibrium_debug_t;
+enum {
+    APP_EQ_VALID=1U, APP_EQ_SHADOW=2U, APP_EQ_ON=4U, APP_EQ_READY=8U,
+    APP_EQ_UPDATING=16U, APP_EQ_IDENT=32U, APP_EQ_MOTION=64U,
+    APP_EQ_SATURATION=128U, APP_EQ_SETTLING=256U, APP_EQ_RANGE=512U,
+    APP_EQ_SLEW=1024U, APP_EQ_SOURCE=2048U, APP_EQ_SEEDED=4096U,
+    APP_EQ_RESIDUAL_LIMIT=8192U, APP_EQ_RESIDUAL_HELD=16384U,
+    APP_EQ_TORQUE_GUARD=32768U, APP_EQ_RESERVE=65536U,
+    APP_EQ_MOVING_UPDATE=131072U
+};
 
 typedef struct {
     float previous_nm, raw_nm, limited_nm, reference_rad, wheel_rad_s, legacy_nm;
@@ -87,6 +132,8 @@ typedef struct {
     uint32_t slow_flags;
     app_momentum_debug_t momentum;
     app_lqr_debug_t lqr;
+    app_equilibrium_debug_t equilibrium;
+    app_fast_debug_t fast;
 } app_balance_debug_t;
 enum {
     APP_SLOW_VALID=1U, APP_SLOW_ON=2U, APP_SLOW_UPDATING=4U,
@@ -117,6 +164,9 @@ typedef struct {
     bool moving_mean_valid;
     bool moving_update_allowed;
     float moving_mean_rad_s;
+    /* Fresh rear telemetry, output enabled and no rear fault. Independent of
+     * the old 15..60 rpm phase-window validity; never inferred from wheel RPM. */
+    bool moving_feedback_valid;
 } app_balance_input_t;
 
 /* Balance calculation only. No rear-wheel motion, steering, run permission,

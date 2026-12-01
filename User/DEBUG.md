@@ -1,8 +1,6 @@
-> 2026-11-05 配置 v5 重构已实施。当前操作、存档、schema 5 和测试入口见 [重构操作说明](../docs/CONTROL_REFACTOR_OPERATIONS_20261105.md)。下文保留历史接口/实验说明，与新版冲突时以上述说明为准。
-
 # 串口控制台、故障记录与采集协议
 
-适用于正常应用 `APP_FOC_CURRENT_TEST=0`。默认 `APP_DEBUG_UART=1` 使用 USART1（921600、8N1）；设为 `3` 并重新构建可使用 USART3（921600、8N1），以 CubeMX 配置为准。独立标定使用另一套 [单字节命令](FOC_CURRENT_TEST.md)。电脑工具安装、保存路径和绘图命令统一见 [tools/README.md](../tools/README.md)。
+适用于正常应用 `APP_FOC_CURRENT_TEST=0`。默认 `APP_DEBUG_UART=1` 使用 USART1（921600、8N1）；设为 `3` 并重新构建可使用 USART3（921600、8N1），以 CubeMX 配置为准。独立标定使用另一套 [单字节命令](FOC_CURRENT_TEST.md)。上位机工具的安装和绘图说明位于本地 `tools/README.md`。
 
 ## 快速操作
 
@@ -57,7 +55,9 @@ motor init
 
 `rear init` 的 accepted=1 仅表示主控受理。`rear status` 的 result_code=4 表示旧 FOC 拒绝请求；新固件增加 cause：ENCODER_READ / SPEED_INVALID / NOT_STATIONARY / ADC_ZERO / ADC_READ / VBUS_RANGE / ZERO_RESIDUAL / CHECK_START 等。`rear diag` 第二行区分当前 FOC 故障与首次停止现场，避免把拒绝后主控发送的急停误认为最初原因。出现故障后先记录两条查询，再 `rear clear`，等待 stopped=1、fault=0 后重新 INIT。限流仍为 500 mA 表示尚未应用成功后的运行配置，不能据此认定初始化拒绝是运行限流太小。
 
-正常应用不再解释旧 `i/c/l/d/s/x` 单字节命令。参数编辑与存档通过屏幕进行，控制台没有调参命令。
+## 参数事务
+
+使用 `param show` 查看实际配置，`param fields` 查看字段。串口修改顺序为 `param begin`、`param set <字段> <值>`、`param validate`、`param apply`。`param diff` 查看差异，`param cancel` 放弃草稿。应用会写入槽 0，要求 STOP、输出已确认关闭且采集已结束并排空。`profile slots` 列出槽位，`profile save <1..5>` 将当前参数复制到备用槽，`profile load <1..5>` 读取备用槽并应用到槽 0。
 
 ## 回复、受理与输入恢复
 
@@ -71,7 +71,7 @@ motor init
 | `# F` | 冻结故障 |
 | `# H` | 帮助 |
 
-当前控制台协议为 **3**，CAN 协议为 **4**；有限 CSV 为 **debug_v3**，连续 CSV 为 **debug_stream_v1**，连续二进制为 **NDB1/version 1**。它们是不同版本号。`info` 公布二进制格式能力。启停、初始化和清故障仅返回受理或拒绝；完成情况看实际状态和事件，不维护每条控制命令的终态。
+`info` 报告控制台协议 **3**、CAN **v5** 和配置 **v16**。有限 CSV 使用 `debug_v3`。普通二进制连续采集使用 NDB1，完整控制采集使用 NDB3，并可带 NDX1 辅助帧。格式与上位机兼容性见 [二进制协议](DEBUG_BINARY.md)。启停、初始化和清故障返回受理或拒绝，完成情况看实际状态和事件。
 
 `check` 的 request=OK 表示可受理，ready=1 表示当前也满足入场条件，两者可以不同。ARMING 会再次检查。应用 STOP 不等于已取得输出关闭确认；还需 stopped=1。清故障后确认 faults=0、motor_fault=0、stopped=1，再决定是否 INIT/启动。
 

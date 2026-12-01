@@ -1,10 +1,10 @@
 # 增量 LQR 候选 172：shadow / on
 
-2026-11-27。当前工程已实现两种模式，一次烧录即可分别测试。默认及旧 Flash 迁移为 `lqr=off`；显式应用模式会随整组配置保存，重新上电保留，但不自动启动电机。
+2026-11-27。当前工程已实现两种模式，一次烧录即可分别测试。出厂和从 Flash v5～v11 迁移时为 `lqr=off`；显式应用模式会随整组配置保存，重新上电保留，但不自动启动电机。
 
 ## 控制结构
 
-每 2 ms 计算，所有角度/角速度均为 rad、rad/s，输出为现有名义 Nm：
+下面是两个倍率均为 1、快补偿关闭时的递推。角度用 rad，角速度用 rad/s，每 2 ms 输出一次名义力矩（N·m）。
 
 ```text
 reference = clamp(upright_trim + applied_slow_reference, ±roll_reference_limit)
@@ -17,7 +17,7 @@ candidate = clamp(raw, ±torque_limit)
 previous_candidate = candidate
 ```
 
-这是带控制增量惩罚的离散 LQR，系数由离线筛选固定。不是将低频等效 K=128.05、R=30.55、W=0.003791 填入旧 dynamic。
+这是带控制增量惩罚的离散 LQR，基础系数由离线筛选，实际系数由轮速反馈与响应倍率决定。不是将低频等效 K=128.05、R=30.55、W=0.003791 填入旧 dynamic。
 
 - `lqr=off`：原控制器。
 - `lqr=shadow`：原 dynamic ON 驱动，LQR 独立计算并维护自己的限幅后命令记忆。shadow 不影响慢参考的门控、积分或实际输出。
@@ -25,15 +25,15 @@ previous_candidate = candidate
 
 原始倾倒/超速/通信故障、observer 拒绝、力矩上限和辨识中止保护仍执行。LQR 没有串级的速度修正/角速度参考，因而不使用那两个内部级限幅；总参考和力矩限制保留，`rate_ref_rad_s=0` 表示没有该串级目标。发生故障停机，不自动切回旧控制器。
 
-慢参考只有一份状态。更新依据实际选中的控制器参考、限幅和运动门控，沿用原 quiet/ident/motion/slew/range 和 momentum 协调。LQR 的参考不加旧 `-W/K*Omega`，避免轮速反馈重复。moving mean 接口仍接到这份状态；本轮先测试停车平衡。
+慢参考只有一份状态。更新依据实际选中的控制器参考、限幅和运动门控，沿用原 quiet/ident/motion/slew/range 和 momentum 协调。LQR 的参考不加旧 `-W/K*Omega`，避免轮速反馈重复。平衡位置参考 ON 时由观测器管理实际参考，行进交接可以继续更新同一状态。 [平衡位置参考](EQUILIBRIUM_REFERENCE.md) · [行进交接](FAST_BALANCE.md)
 
 辨识注入加在控制器限幅之后，不进入 LQR 命令记忆。现有辨识器在 `abs(base+injection)>=limit` 时先中止并把注入归零；owner 仍执行最终总力矩限幅。shadow 不使用真实 legacy 输出或注入作下一拍记忆。停止、错误输入及配置变化清空记忆，从零重新启动。
 
 `lqr` 模式依赖 observer ON、filter ON 且截止频率恰为 8 Hz；shadow 还要求 dynamic ON。所有参数改变仍走 STOP 且电机停止确认后的事务；不支持平衡中热切换。切换命令不会暗改 trim 或 K/W/R。
 
-编译总开关：`User/config.h` 的 `APP_LQR_ENABLE=1`。无需分别编译 shadow/on。Flash 格式升为 12，配置协议升为 11；读取旧格式 5～11，原有参数/槽保留，新增 LQR OFF。旧版电脑完整参数备份恢复到新版时也显式设置 LQR OFF。
+编译总开关：`User/config.h` 的 `APP_LQR_ENABLE=1`。无需分别编译 shadow/on。当前配置协议为 v16，Flash 为 v17。`lqr.wheel_scale` 调整轮速反馈权重，`lqr.response_scale` 调整输出记忆和输入系数。两者出厂值均为 1。 [LQR 响应倍率](LQR_RESPONSE.md)
 
-## 操作顺序
+## 2026-11-27 首轮试验操作
 
 烧录本次构建的 `build/Debug/NuistDynamics.hex`（尚未代你烧录）。使用本工程更新后的电脑脚本；旧解码器不认识 schema 8。
 
@@ -110,8 +110,8 @@ python tools/analyze_lqr.py experiments/2026-11-27_lqr_trial/实际文件名.csv
 
 见 `experiments/2026-11-27_lqr_bridge/analysis/IMPLEMENTATION_LQR.md`。离线设计依据为同目录 `REPORT_IDENTIFICATION.md`；本次不将假设模型的预测收益称为实测结果。
 
-首轮实机结果见 `experiments/2026-11-27_lqr_trial/analysis/REPORT.md`：八次短推全部恢复，匹配旧基线后恢复时间中位数缩短约 23%，归一化峰值力矩增加约 17%，三次短暂限幅。下一步沿用 LQR172 和原力矩上限，采集 ON profile 21。
+首轮实机结果见 `experiments/2026-11-27_lqr_trial/analysis/REPORT.md`：八次短推全部恢复，匹配旧基线后恢复时间中位数缩短约 23%，归一化峰值力矩增加约 17%，三次短暂限幅。随后沿用 LQR172 和原力矩上限，采集 ON profile 21。
 
-后续两组 p21 联合结果见 `experiments/2026-11-27_lqr_trial/analysis/REPORT_P21.md`：第一组因 800 rpm 辨识保护中止，第二组完成 348 s；0.55 Hz、18 mN·m 角速度响应相对旧记录分别降低约 17%、21%。当前下一项为原配置 ON profile 22。辨识 DONE/ABORT 后采集器约 0.5 s 自动收尾，结束记录不会停止平衡；不要把 quality 的正常采集 END 当成辨识完成。
+后续两组 p21 联合结果见 `experiments/2026-11-27_lqr_trial/analysis/REPORT_P21.md`：第一组因 800 rpm 辨识保护中止，第二组完成 348 s；0.55 Hz、18 mN·m 角速度响应相对旧记录分别降低约 17%、21%。之后用原配置采集 ON profile 22。辨识 DONE/ABORT 后采集器约 0.5 s 自动收尾，结束记录不会停止平衡；不要把 quality 的正常采集 END 当成辨识完成。
 
-最新 p22 及两频模型见 `experiments/2026-11-27_lqr_trial/analysis/REPORT_P22.md`：p22 已正常完成，0.70 Hz 角速度响应相对旧记录降低约 24%。离线扫描 216 组权重后，当前仍推荐 LQR172；下一项改为慢参考 ON、无激励的约 360 s 静止基线。暂不需要重复 p21/p22。新候选未接入固件。
+最新 p22 及两频模型见 `experiments/2026-11-27_lqr_trial/analysis/REPORT_P22.md`：p22 已正常完成，0.70 Hz 角速度响应相对旧记录降低约 24%。离线扫描 216 组权重后，当时保留 LQR172，后续试验转入慢参考 ON 的无激励静止基线。

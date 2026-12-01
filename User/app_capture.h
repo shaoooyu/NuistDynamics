@@ -26,7 +26,7 @@ bool app_capture_moving(void);
 bool app_capture_mark(uint32_t label_id); /* Timestamp at MCU receipt; never actuates. */
 #define APP_CAPTURE_AUX_FRAME_SIZE 64U
 enum { APP_CAPTURE_MOTION=6, APP_CAPTURE_SLOW=7, APP_CAPTURE_EVENT=8, APP_CAPTURE_AUX_END=9,
-       APP_CAPTURE_MOVING_BIAS=10, APP_CAPTURE_MOMENTUM=12 };
+       APP_CAPTURE_MOVING_BIAS=10, APP_CAPTURE_MOMENTUM=12, APP_CAPTURE_EQUILIBRIUM=13, APP_CAPTURE_FAST=14 };
 bool app_capture_aux_peek(uint8_t frame[64], uint32_t sequence);
 void app_capture_aux_advance(void);
 void app_capture_aux_end(uint8_t frame[64], uint32_t sequence);

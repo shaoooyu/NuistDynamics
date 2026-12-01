@@ -1,12 +1,8 @@
-> 2026-11-05 配置 v5 重构已实施。当前操作、存档、schema 5 和测试入口见 [重构操作说明](../docs/CONTROL_REFACTOR_OPERATIONS_20261105.md)。下文保留历史接口/实验说明，与新版冲突时以上述说明为准。
+# 连续采集二进制协议
 
-> 2026-11-06：发送端已改为双槽DMA流水发送，500Hz/schema5保持不变。故障定位及上板操作见[采集丢样修复](../docs/CAPTURE_TRANSPORT_FIX_20261106.md)。下文单发送缓冲说明为历史实现。
+普通 `capture stream … bin` 使用 NDB1、schema 1（100 字节/帧）。`ident record` 与 `ident record moving` 使用 NDB3（164 字节/帧，500 Hz），按捕获时的配置依次选择 LQR（schema 8）、observer（7）、慢参考（6）或基础完整控制（5）。联合采集另带 NDX1（64 字节/帧）。当前参数快照为配置 v16、65 个字段。 [LQR schema 8](#lqr-schema-8) · [平衡参考与快补偿](#平衡参考与快补偿旁路)
 
-# 连续采集二进制协议 NDB1 / version 1
-
-2026-11-06：新增 [profile22](PROFILE22_IDENTIFICATION.md)，0.70 Hz、18 mN·m、AB、184 秒。沿用现行 schema5 / identify version6，wave version4 的 `tone_peak_nm=0.018`；解码器的 profile 上限同步扩为 22，17～21 的波形定义不变。
-
-仅适用于正常应用的连续采集。有限采集仍为 CSV；普通控制台仍为文本。
+标为历史的段落用于解码旧数据。2026-11-06 已切换双槽 DMA 发送，排查吞吐见 [采集丢样修复](../docs/CAPTURE_TRANSPORT_FIX_20261106.md)。
 
 ## 命令和输出切换
 
@@ -20,13 +16,13 @@ capture stream 500 [csv|bin]
 
 bin 启动返回文本 `# R id=9001 result=ok format=bin binary_protocol=1 frame_bytes=100`。此前排队的文本回复全部完成 DMA 后，开始输出 BEGIN 帧。BEGIN 至 END 之间的所有板端输出均为二进制帧；电脑发给板子的命令始终是现有文本、以换行结束。
 
-BEGIN 后发送四行元数据：现有 stream_v1 头、motor_config、tuning、25 列列名；随后发送样本。元数据和命令回复以文本作为帧内载荷，长行分片。日志订阅和其他批量输出仍受原来的输出互斥约束；控制请求、capture status 等回复使用 REPLY 帧。持续命令输入仍可能挤占采样发送带宽。
+BEGIN 后发送流描述、冻结的配置及采集元数据，随后发送样本。元数据和命令回复以文本作为帧内载荷，长行分片。日志订阅和其他批量输出仍受原来的输出互斥约束；控制请求、capture status 等回复使用 REPLY 帧。持续命令输入仍可能挤占采样发送带宽。
 
 `capture stop` 停止取样，排空已接受的样本和待发回复，然后发送正常 END。END 的 DMA 完成后恢复文本控制台、释放输出槽位，采集进入 done。bin 的 END 本身就是原始启动请求的完成通知，不再另发文本 `result=end`。
 
 `output cancel` 停止取样并丢弃待发样本，完成当前已经开始分片的消息，发送封装的取消/命令回复，然后发送取消 END。END 已提交 DMA 时无法追溯改写，取消确认可能在正常 END 之后以文本返回。若在 BEGIN 前取消，只返回文本取消回复，不生成二进制帧。取消后不能 fetch 重导。停止采集和取消输出均不停止电机。
 
-## NDB2 / schema 4：动态反馈扩展
+## 历史 NDB2 / schema 4：动态反馈扩展
 
 2026-11-04 起，动态 `shadow/on` 的 `ident record` 使用 NDB2；动态 off 仍为 NDB1/schema 3，普通调试采集仍为 NDB1/schema 1。现有 schema 2 文件继续可解码。操作见 [动态反馈](DYNAMIC_FEEDBACK.md)。不要用旧版解码器接收 NDB2。
 
@@ -74,7 +70,7 @@ CRC 为 CRC-32/ISO-HDLC：反射多项式 `0xEDB88320`，初值与最终异或�
 
 BEGIN 字段顺序：`request_id, clock_hz, divider, control_period_ms, can_protocol, sample_schema`，均为 uint32。当前后三者为 `2, 4, 1`；divider 为 5/2/1，对应 100/250/500 Hz。
 
-## 当前辨识采集 schema=3
+## 历史辨识采集 schema 3
 
 动态 off 时 `ident record` 返回 `sample_schema=3`，只支持 500 Hz。`ident configure 1..21`，STOP 配置、人工启动、心跳和中止流程与下述历史 schema 2 相同。schema 3 保留 84 字节载荷 / 100 字节帧长；动态 shadow/on 使用上述 schema 4，普通 `capture stream` 的 schema 1 不变。新版主机工具兼容 schema 1/2/3/4，旧工具需升级。
 
@@ -139,7 +135,7 @@ profile 1/2 是正负 5 mN·m 单脉冲，3/4 是正负 10 mN·m 单脉冲；5/6
 
 profile 11/12 为三频相位 A/B：0.55、0.7、3 Hz，每个分量峰值 0.006 Nm，总峰值上界 0.018 Nm；主机执行实际 C 波形测得指令峰值约 0.01786/0.01775 Nm，稳定 RMS 约 0.00735 Nm。这些是指令值，不是实测轴端力矩。每周期 20 s，共 6 周期；自启动起 152 s 完成，含 10 s 基线、122 s 激励及 20 s 恢复。首周期包含渐入，不用于稳态估计；使用 30–130 s 的 5 个完整周期。原 1–10 档波形不变。
 
-当前 `identify` 元数据版本为 3；11/12 的 `identify_wave version=2` 记录 `bins=11,14,60`、相位、`scale=1/3`、`tone_peak_nm=0.006` 和 `cycles=6`，原档位仍输出波形版本 1。NDB1 帧版本、schema=2 字节布局及 100 字节帧长不变。使用新档位必须同步更新 `record_identification.py` 与 `debug_binary.py`，旧解码器可能拒绝新 profile。新增档位不会自动运行或改变平衡增益；仍须 STOP 配置、采集就绪、稳定 BALANCE 后人工 Enter 启动。操作与分析入口见 [三频辨识操作说明](../docs/research/three_tone_identification.md)。
+当前 `identify` 元数据版本为 3；11/12 的 `identify_wave version=2` 记录 `bins=11,14,60`、相位、`scale=1/3`、`tone_peak_nm=0.006` 和 `cycles=6`，原档位仍输出波形版本 1。NDB1 帧版本、schema=2 字节布局及 100 字节帧长不变。使用新档位必须同步更新 `record_identification.py` 与 `debug_binary.py`，旧解码器可能拒绝新 profile。新增档位不会自动运行或改变平衡增益；仍须 STOP 配置、采集就绪、稳定 BALANCE 后人工 Enter 启动。操作与分析入口见 本地 `docs/research/three_tone_identification.md`。
 
 ## SAMPLE 数据区布局
 
@@ -196,14 +192,37 @@ python tools/debug_binary.py experiments/2026-10-31_balance/raw/run_bin_001.bin 
 python tools/analyze_debug.py build/redecoded_001.csv --strict
 ```
 
-100 字节 × 500 Hz = 50000 B/s，8N1 线上为 500000 bit/s，约占 921600 的 54.3%，另有头/回复开销。固件仍使用单 DMA 发送缓冲、512 条采样环形缓冲，不阻塞控制来等待发送。本实现不修改无线模块 RTS；实际吞吐、无线完整性及实时控制影响需上板长时间测试。
-# 2026-11-27：LQR schema 8
+100 字节 × 500 Hz = 50000 B/s，8N1 线上为 500000 bit/s，约占 921600 的 54.3%，另有头/回复开销。默认构建使用 512 条采样环形缓冲和双槽 DMA 发送，控制循环独立于串口发送。本实现不修改无线模块 RTS；实际吞吐、无线完整性及实时控制影响需上板长时间测试。
+## LQR schema 8
 
 LQR shadow/on 使用 NDB3（164 字节）、schema 8；OFF 仍使用旧 schema。
 字节 0～83 保留 schema 7 的公共字段；84～107 为 6 个 float：
 `lqr_previous_nm, lqr_raw_nm, lqr_limited_nm, lqr_reference_rad, lqr_wheel_rad_s, lqr_legacy_nm`；
 108 为 uint32 `lqr_flags`；112/116 为 float `slow_applied_rad, slow_next_rad`；120 为 uint32 `slow_flags`；
 124～140 为原五个 observer float；144 为 uint32 `observer_flags`。
-配置 v11 新增 `lqr.mode`；`# lqr` 记录候选版本与精确浮点系数。
-旧解码器不得按 schema 7 解读这些诊断槽。更新后的 `tools/debug_binary.py` / `bike.py` 已支持。
-操作和记忆/注入规则见 [LQR.md](LQR.md)。
+`# lqr` 记录算法 `incremental_172_v1` 及实际的 memory、angle、rate、wheel 系数。四项均受 `lqr.response_scale` 影响，wheel 另乘 `lqr.wheel_scale`。历史文件缺少倍率字段时按 1 核对。 [LQR](LQR.md) · [响应倍率](LQR_RESPONSE.md)
+
+
+## 平衡参考与快补偿旁路
+
+配置 v16 在 v15 的 64 个字段后追加 `fast.profile`。Flash v17 的迁移规则见 [固件开发说明](README.md#参数界面与存储)。主帧仍为 schema 8、164 字节、500 Hz。上位机工具保存在本地 `tools/`，需使用支持配置 v16、`momentum_equilibrium_v3` 和 `momentum_fast_v2` 的版本。配套解码器可读配置 v5～v16、历史平衡参考 v1/v2 及快补偿 v1。
+
+### NDX1 type 13 平衡参考
+
+启用 `equilibrium.mode` 的联合采集每秒记录 10 条。载荷为 44 字节、小端 `<II8fI>`，导出为 `.equilibrium.csv`。
+
+`tick,ms,beta_rad,body_term_rad,wheel_term_rad,residual_rad,target_rad,candidate_rad,applied_rad,wheel_lp_rad_s,flags`
+
+`beta_rad` 为绝对测量角。target、candidate、applied 为相对手动 trim 的偏移。applied 属于本 tick，candidate 为本 tick 更新后的值。非平衡时诊断值与 flags 为零。`# moving_v1` 声明 `equilibrium=momentum_equilibrium_v3 equilibrium_hz=10 eq_jg=0.052483054085 eq_jwg=0.000143251770164`。
+
+位值 1/2/4 为 VALID/SHADOW/ON，8/16 为 READY/UPDATING，32/64/128/256 为 IDENT/MOTION/SATURATION/SETTLING，512/1024/2048/4096/8192 为 RANGE/SLEW/SOURCE/SEEDED/RESIDUAL_LIMIT，16384/32768/65536/131072 为 RESIDUAL_HELD/TORQUE_GUARD/RESERVE/MOVING_UPDATE。MOTION 和 SATURATION 可与 UPDATING 同时出现。SOURCE 与 UPDATING 同时出现时会设置 MOVING_UPDATE。 [平衡位置参考](EQUILIBRIUM_REFERENCE.md)
+
+### NDX1 type 14 快补偿与行进交接
+
+`fast.mode` 或 `equilibrium.moving_mode` 非 OFF 时，联合采集以 10 Hz 发送同样的 44 字节、小端 `<II8fI>` 载荷，导出为 `.fast.csv`。
+
+`tick,ms,beta_rad,uncompensated_nm,candidate_nm,applied_nm,shadow_total_nm,moving_candidate_rad,moving_rate_rad_s,blend,flags`
+
+当前元数据为 `fast=momentum_fast_v2 fast_hz=10 fast_profile=config fast_limit_nm=0.6`。实际增益和截止频率由配置字段 `fast.profile` 决定。历史 v1 用元数据中的 `fast_fc` 和 `fast_gain`。
+
+位值 1/2/4/8/16/32/64/128 为 VALID/SHADOW/ON/HELD/LIMIT/SEEDED/MOVING/IDENT，256/512/1024/2048/4096 为 MOVE_READY/MOVE_SHADOW/MOVE_ON/MOVE_FALLBACK/MOVE_HELD。`candidate_nm` 和 `applied_nm` 是乘以 `1-a` 前的补偿目标。`shadow_total_nm` 在同一观测输入和参考上维护独立的限幅递推。可结合 `.bias.csv` 检查行进参考使用两圈均值还是连续低通。 [快扰动补偿与行进交接](FAST_BALANCE.md)

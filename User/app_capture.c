@@ -136,6 +136,26 @@ static void aux_snapshot(void)
         uint32_t w[]={capture.tick,capture.pending.ms,float_word(app_balance_debug.slow_applied_rad),
             float_word(app_balance_debug.slow_wheel_rad_s),float_word(app_balance_debug.slow_quiet_ms),slow};
         (void)aux_push(APP_CAPTURE_SLOW,w,sizeof(w));
+#if APP_EQUILIBRIUM_ENABLE
+        if (capture.tuning.equilibrium.mode) {
+            const app_equilibrium_debug_t *e=&app_balance_debug.equilibrium;
+            uint32_t ew[]={capture.tick,capture.pending.ms,float_word(e->beta_rad),
+                float_word(e->body_term_rad),float_word(e->wheel_term_rad),float_word(e->residual_rad),
+                float_word(e->target_rad),float_word(e->candidate_rad),float_word(e->applied_rad),
+                float_word(e->wheel_lp_rad_s),e->flags};
+            (void)aux_push(APP_CAPTURE_EQUILIBRIUM,ew,sizeof(ew));
+        }
+#endif
+#if APP_FAST_BALANCE_ENABLE || APP_EQ_MOVING_ENABLE
+        if(capture.tuning.fast_mode || capture.tuning.equilibrium_moving_mode) {
+            const app_fast_debug_t *f=&app_balance_debug.fast;
+            uint32_t fw[]={capture.tick,capture.pending.ms,float_word(f->beta_rad),
+                float_word(f->uncompensated_nm),float_word(f->candidate_nm),float_word(f->applied_nm),
+                float_word(f->shadow_total_nm),float_word(f->moving_candidate_rad),
+                float_word(f->moving_rate_rad_s),float_word(f->blend),f->flags};
+            (void)aux_push(APP_CAPTURE_FAST,fw,sizeof(fw));
+        }
+#endif
 #if APP_MOMENTUM_ENABLE
         const app_momentum_debug_t *m=&app_balance_debug.momentum;
         uint32_t mw[]={capture.tick,capture.pending.ms,float_word(m->mean_rpm),
@@ -764,19 +784,19 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
     driver_uart_get_stats(&uart);
     if (row == 0U) {
         if (stream) return snprintf(line, capacity,
-            "# %s can_protocol=5 clock_hz=%lu imu_only=0 divider=%lu control_period_ms=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=11\r\n",
+            "# %s can_protocol=5 clock_hz=%lu imu_only=0 divider=%lu control_period_ms=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=%u\r\n",
             capture.identify ? "identify_stream_v1" : "debug_stream_v1",
             (unsigned long)SystemCoreClock, (unsigned long)capture.sample_divider,
-            (unsigned long)CONTROL_PERIOD_MS,capture.dynamic_mode,APP_DYNAMIC_VERSION,capture.filter_mode);
+            (unsigned long)CONTROL_PERIOD_MS,capture.dynamic_mode,APP_DYNAMIC_VERSION,capture.filter_mode,APP_CONFIG_VERSION);
         int length = snprintf(line, capacity,
-            "# debug_v3 can_protocol=5 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=11\r\n",
+            "# debug_v3 can_protocol=5 clock_hz=%lu samples=%lu imu_only=%u divider=%lu control_period_ms=%lu period_min_cycles=%lu period_max_cycles=%lu work_max_cycles=%lu overruns=%lu repeated=%lu skipped=%lu uart_errors=%lu tx_aborts=%lu rx_dropped=%lu dynamic_mode=%u dynamic_version=%u rate_filter_mode=%u config_version=%u\r\n",
             (unsigned long)SystemCoreClock, (unsigned long)capture.count, capture.imu_only ? 1U : 0U,
             (unsigned long)capture.sample_divider, (unsigned long)CONTROL_PERIOD_MS,
             (unsigned long)(capture.period_min == UINT32_MAX ? 0U : capture.period_min),
             (unsigned long)capture.period_max, (unsigned long)capture.work_max, (unsigned long)capture.overruns,
             (unsigned long)capture.repeated, (unsigned long)capture.skipped,
             (unsigned long)uart.uart_errors, (unsigned long)uart.tx_aborts,
-            (unsigned long)uart.rx_dropped_bytes,capture.dynamic_mode,APP_DYNAMIC_VERSION,capture.filter_mode);
+            (unsigned long)uart.rx_dropped_bytes,capture.dynamic_mode,APP_DYNAMIC_VERSION,capture.filter_mode,APP_CONFIG_VERSION);
         return length;
     }
     if (row == 1U) {
@@ -819,10 +839,11 @@ int app_capture_format_row(uint32_t row, char *line, size_t capacity)
 int app_capture_config_meta(unsigned row,char *line,size_t capacity)
 {
     const app_balance_tuning_t *c=&capture.tuning;
+    app_lqr_coefficients_t gains=app_balance_lqr_coefficients(c);
     if(row<APP_CONFIG_META_ROWS) return app_config_format(c,capture.revision,row,line,capacity);
     if(row==APP_CONFIG_META_ROWS+2U) return snprintf(line,capacity,
         "# lqr algorithm=" APP_LQR_ALGORITHM " mode=%u sample_ms=2 memory=%.12g angle=%.12g rate=%.12g wheel=%.12g state=clipped_candidate injection=external reference=trim_plus_slow\r\n",
-        (unsigned)c->lqr.mode,(double)APP_LQR_MEMORY,(double)APP_LQR_ANGLE,(double)APP_LQR_RATE,(double)APP_LQR_WHEEL);
+        (unsigned)c->lqr.mode,(double)gains.memory,(double)gains.angle,(double)gains.rate,(double)gains.wheel);
     bool dynamic=row==APP_CONFIG_META_ROWS+1U;
     float t=tanf(3.14159265359f*(dynamic ? c->dynamic.cutoff_hz : c->filter.cutoff_hz)*.002f);
     float b=t/(1+t),a=(1-t)/(1+t);

@@ -414,12 +414,12 @@ static void go(ui_page_t next, unsigned int selected)
 typedef struct { const char *label; int field, child, action; } control_item_t;
 typedef struct { const char *title; const control_item_t *items; unsigned count, parent, parent_selection; } control_menu_t;
 enum { CT_ROOT, CT_DYNAMIC, CT_DEFAULTS, CT_COEFF, CT_FILTER, CT_PID, CT_SPEED, CT_ANGLE, CT_RATE,
-       CT_SPEED_ADV, CT_ANGLE_ADV, CT_RATE_ADV, CT_REFERENCE, CT_LIMITS, CT_DRAFT, CT_MOMENTUM };
+       CT_SPEED_ADV, CT_ANGLE_ADV, CT_RATE_ADV, CT_REFERENCE, CT_LIMITS, CT_DRAFT, CT_MOMENTUM, CT_EQUILIBRIUM };
 #define CF(label,index) {label,index,-1,0}
 #define CN(label,node) {label,-1,node,0}
 #define CA(label,action) {label,-1,-1,action}
 static const control_item_t ct_root[]={CN("Dynamic",CT_DYNAMIC),CN("Three-loop PID",CT_PID),CN("Reference",CT_REFERENCE),CN("Limits",CT_LIMITS),CN("Draft",CT_DRAFT),CN("Restore default",CT_DEFAULTS)};
-static const control_item_t ct_dynamic[]={CF("Mode",23),CN("Coefficients",CT_COEFF),CN("Filters",CT_FILTER),CF("LQR 172 mode",53)};
+static const control_item_t ct_dynamic[]={CF("Mode",23),CN("Coefficients",CT_COEFF),CN("Filters",CT_FILTER),CF("LQR 172 mode",53),CF("LQR wheel x",60),CF("LQR response x",61)};
 static const control_item_t ct_defaults[]={CA("Cancel",1),CA("Confirm reset",2)};
 static const control_item_t ct_coeff[]={CF("K",24),CF("W",25),CF("R high",26),CF("R low",27)};
 static const control_item_t ct_filter[]={CF("Rate LP mode",29),CF("Rate LP cutoff",30),CF("Shelf cutoff",28)};
@@ -433,7 +433,8 @@ static const control_item_t ct_rate_adv[]={CF("P/I/D terms",20),CF("Integral max
 static const control_item_t ct_reference[]={CF("Upright trim",21),CF("Slow mode",32),CF("Slow Ki",33),CF("Wheel LP Hz",34),
     CF("Slow range deg",35),CF("Slow slew deg/s",36),CF("Quiet rate",37),CF("Quiet angle",38),CF("Quiet hold ms",39),
     CF("Observer mode",40),CF("Observer Hz",41),CF("Observer limit",42),CF("Observer slew",43),
-    CF("Bias Ki",44),CF("Bias limit",45),CF("Motion gate",46),CF("Observer hold",47),CN("Reserve control",CT_MOMENTUM)};
+    CF("Bias Ki",44),CF("Bias limit",45),CF("Motion gate",46),CF("Observer hold",47),CN("Reserve control",CT_MOMENTUM),CN("Equilibrium",CT_EQUILIBRIUM)};
+static const control_item_t ct_equilibrium[]={CF("Mode",54),CF("Observer Hz",55),CF("Residual Ki",56),CF("Range deg",57),CF("Slew deg/s",58),CF("Residual deg",59),CF("Fast disturbance",62),CF("Moving handover",63),CF("Fast profile",64)};
 static const control_item_t ct_momentum[]={CF("Mode",48),CF("Start fraction",49),CF("Full fraction",50),CF("Max gain",51),CF("Max slew deg/s",52)};
 static const control_item_t ct_limits[]={CF("Speed trim",3),CF("Roll reference",22),CF("Rate reference",10),CF("Torque",17),CF("Wheel trip RPM",31)};
 static const control_item_t ct_draft[]={CA("Validate",5),CA("Discard changes",6),CA("Review A / D",7)};
@@ -444,7 +445,7 @@ static const control_menu_t control_menus[]={
     CM("SPEED PID",ct_speed,CT_PID,0), CM("ANGLE PID",ct_angle,CT_PID,1), CM("RATE PID",ct_rate,CT_PID,2),
     CM("SPEED ADV",ct_speed_adv,CT_SPEED,3), CM("ANGLE ADV",ct_angle_adv,CT_ANGLE,3), CM("RATE ADV",ct_rate_adv,CT_RATE,3),
     CM("REFERENCE",ct_reference,CT_ROOT,2), CM("LIMITS",ct_limits,CT_ROOT,3), CM("DRAFT",ct_draft,CT_ROOT,4),
-    CM("RESERVE",ct_momentum,CT_REFERENCE,17)
+    CM("RESERVE",ct_momentum,CT_REFERENCE,17), CM("EQUILIBRIUM",ct_equilibrium,CT_REFERENCE,18)
 };
 static unsigned control_node, edit_field;
 static const char *control_title(void) { return control_menus[control_node].title; }

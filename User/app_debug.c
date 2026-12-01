@@ -1100,8 +1100,8 @@ static void dispatch(char *input)
               APP_DEBUG_UART, CONTROL_PERIOD_MS, __DATE__, __TIME__);
         reply(id, "result=config ilimit_ma=%u trip_rpm=%.6g torque_limit_nm=%.6g samples=%u",
               MOTOR_RUN_ILIMIT_MA, (double)WHEEL_TRIP_SPEED_RPM, (double)MOTOR_TORQUE_LIMIT_NM, APP_DEBUG_SAMPLES);
-        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=11 lqr=off,shadow,on observer=off,shadow,on moving=1 aux_frame_bytes=64 moving_bias_shadow=%u moving_reference=%u", (unsigned)APP_MOVING_BIAS_SHADOW_ENABLE, (unsigned)APP_MOVING_REFERENCE_ENABLE);
-        reply(id, "result=capabilities identify=%u identify_schema=%u profiles=1..%u",
+        reply(id, "result=capabilities stream_formats=csv,bin binary_protocol=1,3 binary_frame_bytes=100,164 dynamic_version=2 config_version=%u moving=1 aux_frame_bytes=64 moving_bias_shadow=%u moving_reference=%u", APP_CONFIG_VERSION, (unsigned)APP_MOVING_BIAS_SHADOW_ENABLE, (unsigned)APP_MOVING_REFERENCE_ENABLE);
+        reply(id, "result=capabilities identify=%u identify_schema=%u profiles=1..%u equilibrium=off,shadow,on lqr=off,shadow,on observer=off,shadow,on",
               (unsigned)APP_IDENTIFICATION_ENABLE, APP_IDENTIFICATION_ENABLE ? 6U : 0U,
               (unsigned)IDENT_PROFILE_MAX);
         break;
@@ -1376,6 +1376,11 @@ static void binary_process(void)
         }
         return;
     }
+#if APP_EQUILIBRIUM_ENABLE
+#define APP_EQUILIBRIUM_CAPTURE_META "equilibrium=" APP_EQUILIBRIUM_ALGORITHM " equilibrium_hz=10 fast=momentum_fast_v2 fast_hz=10 fast_profile=config fast_limit_nm=0.6 eq_jg=0.052483054085 eq_jwg=0.000143251770164 "
+#else
+#define APP_EQUILIBRIUM_CAPTURE_META ""
+#endif
 #if APP_MOMENTUM_ENABLE
 #define APP_MOMENTUM_CAPTURE_META "momentum=" APP_MOMENTUM_ALGORITHM " momentum_hz=10 "
 #else
@@ -1383,11 +1388,11 @@ static void binary_process(void)
 #endif
     if (app_capture_moving() && !binary.moving_meta) {
 #if APP_MOVING_REFERENCE_ENABLE
-        const char *meta="# moving_v1 " APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_control_v3 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000 bias_rate_gate_dps=2 bias_angle_gate_deg=0.75 bias_tracking_fraction=0.15 bias_tracking_floor_rpm=2 bias_stop_rpm=2 bias_stop_ms=1000 bias_actual_min_rpm=2 bias_max_window_s=10 bias_hold_fraction=0.25 bias_hold_floor_rpm=4\r\n";
+        const char *meta="# moving_v1 " APP_EQUILIBRIUM_CAPTURE_META APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_control_v3 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000 bias_rate_gate_dps=2 bias_angle_gate_deg=0.75 bias_tracking_fraction=0.15 bias_tracking_floor_rpm=2 bias_stop_rpm=2 bias_stop_ms=1000 bias_actual_min_rpm=2 bias_max_window_s=10 bias_hold_fraction=0.25 bias_hold_floor_rpm=4\r\n";
 #elif APP_MOVING_BIAS_SHADOW_ENABLE
-        const char *meta="# moving_v1 " APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_shadow_v1 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000\r\n";
+        const char *meta="# moving_v1 " APP_EQUILIBRIUM_CAPTURE_META APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable bias=two_turn_shadow_v1 bias_hz=10 bias_bucket_ms=40 bias_turns=2 bias_min_rpm=15 bias_max_rpm=60 bias_settle_ms=1000\r\n";
 #else
-        const char *meta="# moving_v1 " APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable\r\n";
+        const char *meta="# moving_v1 " APP_EQUILIBRIUM_CAPTURE_META APP_MOMENTUM_CAPTURE_META "main_hz=500 motion_hz=20 slow_hz=10 event_max_hz=10 aux_frame_bytes=64 rear_axis=foc_shaft steering=host_command actual_steering=unavailable\r\n";
 #endif
         binary_text(APP_CAPTURE_BINARY_META,meta,strlen(meta));
         binary.moving_meta=true; binary_text_send(); return;

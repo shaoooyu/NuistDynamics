@@ -14,7 +14,7 @@
 
 ## 当前源码配置
 
-以下按 2026-10-31 的 [config.h](config.h)、[driver_motor.c](driver_motor.c)、[foc_can_feedback.h](foc_can_feedback.h) 核对。编译覆盖和 Flash 参数可能改变实际运行设置，连接后用 `info`、`status detail`、菜单及 CSV 参数头确认。
+以下按当前的 [config.h](config.h)、[driver_motor.c](driver_motor.c)、[foc_can_feedback.h](foc_can_feedback.h) 核对。编译覆盖和 Flash 参数可能改变实际运行设置，连接后用 `info`、`status detail`、菜单及 CSV 参数头确认。
 
 | 项目 | 源码值 | 含义 |
 | --- | --- | --- |
@@ -32,9 +32,9 @@
 
 主控请求 50 A 不证明对端接受 50 A，也不证明其采样跳闸、热能力和电源匹配。对端限流校验、实际反馈和保护配置需一起核对；INIT 校准电流由 FOC 管理，不能用运行限流推断。历史配套版本曾使用 8 A 校准，该数值不替代当前 FOC 固件核验。
 
-## CAN v4
+## 历史 CAN v4 双节点接入（2026-11-10）
 
-**2026-11-10 当前后轮固件：`D:/shaoy/Desktop/FOC/G431FOC/output/codex_foc_speed_31x_node1/G431FOC.hex`。它增加 FOC 本地速度闭环的 CAN 入口，并保留用户确认的 node 1 实装分压 31:1；飞轮 node 0 保持 21:1。配套主控为 `D:/shaoy/Desktop/NuistDynamics/NuistDynamics/build/Debug/NuistDynamics.hex`，本次无须重烧飞轮。** ADC 脚 0.74 V 对应约 22.94 V。源码 `board_pins.h` 与产物 `hardware_profile.txt` 均标注硬件差异；换回原设计电阻时须同步恢复软件分压比例。较早的 `codex_rear_31x_node1` 不支持 ARM_SPEED。
+**当时的后轮固件：`D:/shaoy/Desktop/FOC/G431FOC/output/codex_foc_speed_31x_node1/G431FOC.hex`。它增加 FOC 本地速度闭环的 CAN 入口，并保留用户确认的 node 1 实装分压 31:1；飞轮 node 0 保持 21:1。配套主控为 `D:/shaoy/Desktop/NuistDynamics/NuistDynamics/build/Debug/NuistDynamics.hex`，本次无须重烧飞轮。** ADC 脚 0.74 V 对应约 22.94 V。源码 `board_pins.h` 与产物 `hardware_profile.txt` 均标注硬件差异；换回原设计电阻时须同步恢复软件分压比例。较早的 `codex_rear_31x_node1` 不支持 ARM_SPEED。
 
 经典 CAN、1 Mbps、29 位扩展数据帧，FD/BRS 关闭，多字节字段小端。节点 0 控制飞轮，节点 1 控制后轮；后轮运行限流跟随飞轮，默认 50 A、力矩 ±1.6 N·m、速度保护 2000 rpm。两块 FOC 必须分别烧录 node 0 和 node 1 构建。断电连接 CANH/CANL、参考地和总线两端终端电阻，使用收发器接口，不将 MCU 引脚直接当 CANH/CANL。
 
@@ -51,7 +51,7 @@
 
 FOC 的经典 CAN 反馈跟随命令返回，并有 20 ms 心跳，因此降低后轮命令频率也会降低正常后轮反馈频率。FOC 的 100 ms 命令看门狗保持有效。后轮主控 ACK 超时 60 ms、完整反馈有效期 80 ms、首次运行确认超时 100 ms；飞轮原有超时保持不变。
 
-FOC 正常 ARM 和 ARM_SPEED 都只清理旧接收命令、建立新会话并保留 CAN 在线，避免另一节点运行时受到重置扰动；故障后的外设恢复仍保留。当前烧录产物以上方“当前后轮固件”为准。FOC Cortex-M4 模拟回归覆盖正常 ARM 不停止/重建 CAN、旧目标丢弃及排队急停优先。
+FOC 正常 ARM 和 ARM_SPEED 都只清理旧接收命令、建立新会话并保留 CAN 在线，避免另一节点运行时受到重置扰动；故障后的外设恢复仍保留。该段记录的烧录产物为上方 v4 后轮构建。FOC Cortex-M4 模拟回归覆盖正常 ARM 不停止/重建 CAN、旧目标丢弃及排队急停优先。
 
 ## 历史 v4 后轮速度闭环（2026-11-10）
 
@@ -136,7 +136,7 @@ python tools/build_gcc.py --node 1 --output output/node1
 
 以下是扶持/支架下的功能检查，不是脱手平衡增益。更换安装或执行器后可以重新做；历史已完成的测试不代表新配置自动通过。
 
-在 STOP、确认输出关闭后进入 TUNE。增益按 SI 数值输入，Ki/Kd 均为零；退出 TUNE 根页并看到 `DEFAULT SAVED` 才完成应用。限幅与直立偏置先核对实际值，不要求为这项检查提高现有力矩限幅。
+在 STOP、确认输出关闭后进入 CONTROL → Three-loop PID。首次纯 P 方向检查使用 SI 增益并将 Ki/Kd 设为零。退出 CONTROL 根页后，`CONTROL SAVED` 表示参数已应用并保存。先核对当前限幅和直立偏置。
 
 | 阶段 | Wheel speed Kp | Roll angle Kp | Roll rate Kp | 检查 |
 | --- | ---: | ---: | ---: | --- |
