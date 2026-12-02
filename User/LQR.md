@@ -2,9 +2,16 @@
 
 2026-11-27。当前工程已实现两种模式，一次烧录即可分别测试。出厂和从 Flash v5～v11 迁移时为 `lqr=off`；显式应用模式会随整组配置保存，重新上电保留，但不自动启动电机。
 
-## 2026-12-01 当前入口
+## 2026-12-02 当前入口
 
-当前配置 v17（66字段）、Flash v18。`lqr.feedback_profile=0` 保留原172反馈；`1` 为联合候选 J1 的角度／角速度反馈。旧 Flash 迁移补入0，不自动切换。
+最新D50同物品重复记录支持将profile3作为静止持载方向的工作配置继续推进；保持response1、wheel1、LP8、equilibrium0.5Hz、fast2 ON。撤载峰后衰减可重复地更快，加载峰值仍有试次差异。见[重复组结果](../experiments/2026-12-02_feedback_pair/analysis/repeat/REPORT.md)。
+
+晚间已收到RF2/D50同一较重物品实测：D50两次撤载衰减更快，后段无持续回摆；第一侧加载峰值明显更大。保留D50作持续受力优先的探索配置，RF2为对照；[结果与取舍](../experiments/2026-12-02_feedback_pair/analysis/REPORT.md)。下方原始设计描述中的“尚未实测”现由本次报告补充。
+
+补充：已接入 `lqr.feedback_profile=3`（D116收缩50%，D50），与profile2/RF2均使用response1、wheel1、LP8、equilibrium0.5Hz、fast2 ON。两组同固件顺序测试，见[配对操作命令](../experiments/2026-12-02_lqr_redesign/analysis/PAIR_TEST.md)。profile3是主反馈档，不是fast3。
+
+当前配置 v17（66字段）、Flash v18。`lqr.feedback_profile=0` 保留原172反馈；`1` 为联合候选 J1 的角度／角速度反馈；`2` 为四系数独立设计RF2。旧 Flash 迁移补入0，不自动切换。
+RF2已经实现，尚未实测；推荐profile2、response1、wheel1、LP8、equilibrium0.5Hz、fast ON/profile2，不沿用J1的wheel1.75。新一轮求解400组DARE并独立搜索反馈，最终RF2属于后者，不声称Riccati最优性。见[本轮报告](../experiments/2026-12-02_lqr_redesign/analysis/REPORT.md)与[测试/回退命令](../experiments/2026-12-02_lqr_redesign/analysis/NEXT_TEST.md)。J1仍是实机基准；当前优先测试RF2，不要求先测T2。
 完整候选还需显式设置 wheel=1.75、response=1、equilibrium cutoff=0.5Hz，保持 fast ON/profile2。详见 [联合设计与操作](JOINT_FEEDBACK.md)。下方11月27日命令为历史首测流程，不作为当前推荐基线。
 
 ## 控制结构
@@ -34,7 +41,7 @@ previous_candidate = candidate
 
 辨识注入加在控制器限幅之后，不进入 LQR 命令记忆。现有辨识器在 `abs(base+injection)>=limit` 时先中止并把注入归零；owner 仍执行最终总力矩限幅。shadow 不使用真实 legacy 输出或注入作下一拍记忆。停止、错误输入及配置变化清空记忆，从零重新启动。
 
-`lqr` 模式依赖 observer ON、filter ON 且截止频率恰为 8 Hz；shadow 还要求 dynamic ON。所有参数改变仍走 STOP 且电机停止确认后的事务；不支持平衡中热切换。切换命令不会暗改 trim 或 K/W/R。
+`lqr` 模式依赖 observer ON、filter ON 且截止频率在 4～12 Hz；本轮J1/RF2均使用8Hz。shadow还要求dynamic ON，且不是“J1继续输出、RF2同时旁观”。所有参数改变仍走 STOP 且电机停止确认后的事务；不支持平衡中热切换。切换命令不会暗改 trim 或 K/W/R。
 
 编译总开关：`User/config.h` 的 `APP_LQR_ENABLE=1`。无需分别编译 shadow/on。当前配置协议为 v17，Flash 为 v18。`lqr.wheel_scale` 调整轮速反馈权重，`lqr.response_scale` 调整输出记忆和输入系数。两者出厂值均为 1。 [LQR 响应倍率](LQR_RESPONSE.md)
 

@@ -1,6 +1,16 @@
 # 联合反馈候选 J1（2026-12-01）
 
-**同日后续更新：** 补齐角速度滤波与输出记忆的交叉筛选后，首测建议更新为J2组合（仍使用feedback_profile=1，LP6、response1.2）。本页保留J1来源与回退说明。当前操作见[滤波联合设计测试步骤](../experiments/2026-12-01_filter_observer/analysis/NEXT_TEST.md)，证据见[补充报告](../experiments/2026-12-01_filter_observer/analysis/REPORT.md)。
+**D50重复组更新：** 第二条同物品记录第一侧加载峰值675rpm、未记录到限幅，未重现首条1041rpm事件；四次撤载峰后衰减优势重复，峰值并非全部更低。D50作为当前静止持载工作配置继续推进，RF2保留对照，不要求第三条重复。见[重复组报告](../experiments/2026-12-02_feedback_pair/analysis/repeat/REPORT.md)。
+
+**2026-12-02 晚间实测更新：** RF2/D50完成同一较重物品双侧持载。D50撤载衰减更快、无长尾，但第一侧加载峰值642→1041rpm、限幅占用增加；第二侧加载更好。按持续受力优先目标保留D50作探索配置、RF2作对照，尚非全面优胜。见[实测报告](../experiments/2026-12-02_feedback_pair/analysis/REPORT.md)。下文“尚未实测”为早期设计时状态。
+
+**后续配对试验：** 已增加profile3/D50（D116收缩50%），可与profile2/RF2在同版固件依次测试。两组wheel/response均为1、fast2 ON，见[配对命令](../experiments/2026-12-02_lqr_redesign/analysis/PAIR_TEST.md)。J1仍为回退基准。
+
+**2026-12-02 后续主反馈重设计：** 当前优先测试RF2（`lqr.feedback_profile=2`、response1、wheel1、LP8、reference0.5Hz、fast2 ON）。本轮新求解400组DARE，最终RF2来自独立四系数搜索与边界收缩，不是新DARE最优解。模型峰值/恢复中位数改善约3.6%/8.8%，无新增模型失效或未恢复，但仍有个别恢复变慢及噪声代价；尚无实机收益。见[报告](../experiments/2026-12-02_lqr_redesign/analysis/REPORT.md)与[操作](../experiments/2026-12-02_lqr_redesign/analysis/NEXT_TEST.md)。J1继续作为已测基准，不要求先测试下述T2。
+
+**2026-12-02 联合瞬态候选已接入：** 新增可选fast3档，与response1.1、wheel1.85、equilibrium0.55Hz组成T2。J1仍是已实测基准；T2离线筛选有约5%峰值、7%撤载恢复改善，也存在噪声代价和一个新增模型边界失效。见[筛选报告](../experiments/2026-12-02_joint_transient/analysis/REPORT.md)和[改参/回退步骤](../experiments/2026-12-02_joint_transient/analysis/NEXT_TEST.md)。旧档及默认参数未替换。
+
+**2026-12-02 更新：当前工作基准为 J1，撤回此前仅凭仿真优先推荐 J2 的操作建议。** J1/J2 同一较重物品实测中，J2 未展示一致收益，第二侧加载的轮速峰值与限幅占用更高。当前组合为 feedback_profile=1、LP8、response=1、wheel=1.75、equilibrium=0.5 Hz。见[实测比较](../experiments/2026-12-01_J1_J2_compare/analysis/REPORT.md)及[本轮推进与操作](../experiments/2026-12-02_model_constraints/analysis/REPORT.md)。历史仿真仍保留作敏感性证据，不再作为 J2 首选依据。
 
 本次新增可选反馈档，不改变默认档或已保存的旧配置。J1 是模型族筛选的反馈变体，不是重新求解 Riccati 方程得到的全局最优 LQR。
 
@@ -14,7 +24,7 @@
 | equilibrium.cutoff_hz | 0.4 | 0.5 |
 | fast.profile | 2 | 2 |
 
-`feedback_profile` 只改变两项反馈系数，不会隐式修改轮速倍率或参考带宽。因此应使用完整候选命令。姿态 observer、LP8、共用限幅、残差积分、静止/行进交接、快补偿0.60Nm目标界均沿用当前配置。
+`feedback_profile` 从0切到1只改变两项反馈系数；新profile2则独立指定全部四项。它不会隐式修改轮速倍率或参考带宽，因此应使用各自完整候选命令。姿态 observer、LP8、共用限幅、残差积分、静止/行进交接、快补偿0.60Nm目标界均沿用当前配置。
 
 ## 实现
 

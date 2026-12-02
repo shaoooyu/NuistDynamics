@@ -13,6 +13,18 @@ app_balance_debug_t app_balance_debug;
 app_lqr_coefficients_t app_balance_lqr_coefficients(const app_balance_tuning_t *c)
 {
     float s=c->lqr_response_scale;
+    if(c->lqr_feedback_profile==3) {
+        return (app_lqr_coefficients_t){
+            .memory=s==1 ? APP_LQR_D50_MEMORY:1-s*(1-APP_LQR_D50_MEMORY),
+            .angle=APP_LQR_D50_ANGLE*s,.rate=APP_LQR_D50_RATE*s,
+            .wheel=(APP_LQR_D50_WHEEL*s)*c->lqr_wheel_scale};
+    }
+    if(c->lqr_feedback_profile==2) {
+        return (app_lqr_coefficients_t){
+            .memory=s==1 ? APP_LQR_RF2_MEMORY:1-s*(1-APP_LQR_RF2_MEMORY),
+            .angle=APP_LQR_RF2_ANGLE*s,.rate=APP_LQR_RF2_RATE*s,
+            .wheel=(APP_LQR_RF2_WHEEL*s)*c->lqr_wheel_scale};
+    }
     return (app_lqr_coefficients_t){
         .memory=s==1 ? APP_LQR_MEMORY : 1-s*(1-APP_LQR_MEMORY),
         .angle=(c->lqr_feedback_profile==1 ? APP_LQR_J1_ANGLE:APP_LQR_ANGLE)*s,
@@ -50,6 +62,7 @@ static uint32_t eq_quiet_ms;
 static bool eq_initialized;
 static float fast_theta[2], fast_rate[2], fast_wheel[2], fast_alpha, fast_blend;
 static float fast_shadow_previous;
+static float fast_lead_lp, fast_lead_alpha;
 static bool fast_initialized, eq_moving_selected;
 static float eq_moving_lp, eq_moving_candidate;
 static uint32_t eq_moving_age_ms;
@@ -57,13 +70,15 @@ static uint32_t eq_moving_age_ms;
 app_fast_parameters_t app_balance_fast_parameters(const app_balance_tuning_t *c)
 {
     return (app_fast_parameters_t){
-        .gain=c->fast_profile==2 ? 0.85f : APP_FAST_GAIN,
+        .gain=c->fast_profile>=2 ? 0.85f : APP_FAST_GAIN,
         .cutoff_hz=c->fast_profile==0 ? APP_FAST_CUTOFF_HZ : 2.0f};
 }
 
 static void fast_reset(void)
 {
     fast_initialized=false; fast_blend=fast_shadow_previous=0;
+    fast_lead_lp=0;
+    fast_lead_alpha=-expm1f(-6.28318530718f*APP_FAST_LEAD_HZ*(CONTROL_PERIOD_MS*.001f));
     eq_moving_selected=false; eq_moving_age_ms=0;
     eq_moving_lp=eq_moving_candidate=0;
 }
@@ -254,6 +269,7 @@ static void fast_observe(const app_balance_input_t *in,float wheel,float dt)
         fast_rate[0]=fast_rate[1]=in->roll_rate_rad_s;
         fast_wheel[0]=fast_wheel[1]=wheel;
         fast_initialized=true; f->flags|=APP_FAST_SEEDED;
+        fast_lead_lp=in->roll_rad;
         fast_shadow_previous=lqr_previous;
     }
     fast_theta[0]+=fast_alpha*(in->roll_rad-fast_theta[0]);
@@ -265,6 +281,13 @@ static void fast_observe(const app_balance_input_t *in,float wheel,float dt)
     fast_rate[1]+=dq; fast_wheel[1]+=dw;
     f->beta_rad=fast_theta[1]-APP_EQUILIBRIUM_J_OVER_G*dq/dt-
         APP_EQUILIBRIUM_JW_OVER_G*dw/dt;
+    if(c->fast_profile==3) {
+        /* Lead the filtered momentum estimate. No differentiation of raw
+         * sensors and no assumption that absolute roll zero means unloaded.
+         * Continue estimating while application blends out during movement. */
+        fast_lead_lp+=fast_lead_alpha*(f->beta_rad-fast_lead_lp);
+        f->beta_rad+=APP_FAST_LEAD_GAIN*(f->beta_rad-fast_lead_lp);
+    }
     bool held=in->moving_reference_selected || in->identification_active;
     if(held) f->flags|=APP_FAST_HELD;
     if(in->moving_reference_selected) f->flags|=APP_FAST_MOVING;
@@ -279,16 +302,47 @@ static float fast_at_reference(float reference)
         (reference-app_balance_debug.fast.beta_rad),APP_FAST_LIMIT_NM);
 }
 
-/* Exact reference dependence including the bounded feedforward. Memory and
- * measured state remain fixed for this local constraint. */
-static float reference_raw(float raw,float old_offset,float new_offset)
+/* Cache the fixed state of one local reference constraint. The ordered float
+ * operations in reference_project match the original reference_raw exactly.
+ * In particular, retain blend*clip before multiplying by (1-memory). */
+typedef struct {
+    float angle, memory_delta, fast_gain, blend, upright, beta, old_fast;
+    bool fast_on;
+} reference_map_t;
+
+static reference_map_t reference_map(float old_offset)
 {
     const app_balance_tuning_t *c=&current_tuning;
     app_lqr_coefficients_t gains=app_balance_lqr_coefficients(c);
-    float result=raw-gains.angle*(new_offset-old_offset);
-    if(c->fast_mode==2) result+=(1-gains.memory)*
-        (fast_at_reference(c->upright_rad+new_offset)-fast_at_reference(c->upright_rad+old_offset));
+    reference_map_t map={.angle=gains.angle,.memory_delta=1-gains.memory,
+        .fast_on=c->fast_mode==2};
+    if(map.fast_on) {
+        map.fast_gain=app_balance_fast_parameters(c).gain*APP_FAST_G_NOM;
+        map.blend=fast_blend;map.upright=c->upright_rad;
+        map.beta=app_balance_debug.fast.beta_rad;
+        map.old_fast=map.blend*clamp_symmetric(map.fast_gain*
+            (map.upright+old_offset-map.beta),APP_FAST_LIMIT_NM);
+    }
+    return map;
+}
+
+static float reference_project(const reference_map_t *map,float raw,float old_offset,float new_offset)
+{
+    float result=raw-map->angle*(new_offset-old_offset);
+    if(map->fast_on) {
+        float next_fast=map->blend*clamp_symmetric(map->fast_gain*
+            (map->upright+new_offset-map->beta),APP_FAST_LIMIT_NM);
+        result+=map->memory_delta*(next_fast-map->old_fast);
+    }
     return result;
+}
+
+/* Exact reference dependence including bounded feedforward; memory and
+ * measured state remain fixed for this local constraint. */
+static float reference_raw(float raw,float old_offset,float new_offset)
+{
+    reference_map_t map=reference_map(old_offset);
+    return reference_project(&map,raw,old_offset,new_offset);
 }
 
 static float reference_guard(float raw,float offset,float step,float lower,float upper,float gain)
@@ -298,14 +352,16 @@ static float reference_guard(float raw,float offset,float step,float lower,float
         float hi=(raw-fminf(lower,raw))/gain;
         return fmaxf(lo,fminf(hi,step));
     }
+    const reference_map_t map=reference_map(offset);
     lower=fminf(lower,raw); upper=fmaxf(upper,raw);
-    float trial=reference_raw(raw,offset,offset+step);
+    float trial=reference_project(&map,raw,offset,offset+step);
     if(trial>=lower && trial<=upper) return step;
-    /* Monotone: Ktheta > (1-memory)*fast_gain*G even inside the clip. */
+    /* Preserve the original float grid and branch decisions. Re-solving the
+     * affine pieces can select a different cell near float rounding plateaus. */
     float lo=0,hi=1;
     for(unsigned i=0;i<16;++i) {
         float mid=.5f*(lo+hi);
-        trial=reference_raw(raw,offset,offset+mid*step);
+        trial=reference_project(&map,raw,offset,offset+mid*step);
         if(trial>=lower && trial<=upper) lo=mid; else hi=mid;
     }
     return lo*step;
@@ -705,9 +761,9 @@ float app_balance_update(const app_balance_input_t *input,
         !isfinite(c->loop[2].output_limit) || c->loop[2].output_limit<=0 ||
         c->loop[2].output_limit>MOTOR_TORQUE_LIMIT_NM ||
         !isfinite(c->lqr_feedback_profile) ||
-        (c->lqr_feedback_profile!=0 && c->lqr_feedback_profile!=1) ||
+        (c->lqr_feedback_profile!=0 && c->lqr_feedback_profile!=1 && c->lqr_feedback_profile!=2 && c->lqr_feedback_profile!=3) ||
         !isfinite(c->fast_mode) || !isfinite(c->equilibrium_moving_mode) ||
-        !isfinite(c->fast_profile) || c->fast_profile<0 || c->fast_profile>2 || floorf(c->fast_profile)!=c->fast_profile ||
+        !isfinite(c->fast_profile) || c->fast_profile<0 || c->fast_profile>3 || floorf(c->fast_profile)!=c->fast_profile ||
         c->fast_mode<0 || c->fast_mode>2 || floorf(c->fast_mode)!=c->fast_mode ||
         c->equilibrium_moving_mode<0 || c->equilibrium_moving_mode>2 || floorf(c->equilibrium_moving_mode)!=c->equilibrium_moving_mode ||
         (c->fast_mode && (!APP_FAST_BALANCE_ENABLE || !APP_SLOW_REFERENCE_ENABLE ||

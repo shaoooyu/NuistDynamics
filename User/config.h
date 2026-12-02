@@ -75,6 +75,11 @@
 #define APP_FAST_GAIN 0.65f
 #define APP_FAST_LIMIT_NM 0.60f
 #define APP_FAST_BLEND_PER_S 2.0f
+#define APP_FAST_ALGORITHM "momentum_fast_v3"
+/* Profile 3 only: unity-DC lead on the momentum estimate, not raw gyro.
+ * H(z)=1+0.5*(1-LP4Hz(z)); finite high-frequency boost, same 0.60 Nm cap. */
+#define APP_FAST_LEAD_GAIN 0.5f
+#define APP_FAST_LEAD_HZ 4.0f
 #define APP_EQ_MOVING_KI 4.4e-6f
 #define APP_EQ_MOVING_SLEW_RAD_S 0.000872664626f /* 0.05 deg/s */
 #define APP_EQ_MOVING_SETTLE_MS 2000U
@@ -87,7 +92,7 @@
 #if APP_LQR_ENABLE != 0U && APP_LQR_ENABLE != 1U
 #error "APP_LQR_ENABLE must be 0 or 1"
 #endif
-#define APP_LQR_ALGORITHM "incremental_172_v1"
+#define APP_LQR_ALGORITHM "incremental_feedback_v2"
 #define APP_LQR_MEMORY 0.9624025050933873f
 #define APP_LQR_ANGLE 4.814332377644679f
 #define APP_LQR_RATE 1.1485699847787554f
@@ -97,6 +102,19 @@
  * These are a gain variant, not a newly solved Riccati optimum. */
 #define APP_LQR_J1_ANGLE 5.295765615409147f
 #define APP_LQR_J1_RATE 1.3208554824955686f
+/* RF2: independent four-coefficient state-feedback redesign, NOT a new DARE
+ * optimum. R04 boundary interpolation, screened with wheel/response=1,
+ * LP8, equilibrium=.5 Hz, fast profile2. Keep legacy profiles unchanged. */
+#define APP_LQR_RF2_MEMORY 0.9628702410149612f
+#define APP_LQR_RF2_ANGLE 5.224317089550924f
+#define APP_LQR_RF2_RATE 1.5048087124904521f
+#define APP_LQR_RF2_WHEEL 0.00030365417299043436f
+/* D116 halfway toward J1: four-coefficient candidate, wheel/response=1,
+ * LP8, equilibrium=.5 Hz, fast profile2. Not a new DARE optimum. */
+#define APP_LQR_D50_MEMORY 0.9654175046545351f
+#define APP_LQR_D50_ANGLE 4.8363523031844124f
+#define APP_LQR_D50_RATE 1.4795050718450469f
+#define APP_LQR_D50_WHEEL 0.0003342611605364439f
 
 /* Runtime response scaling preserves DC state-feedback gains. Default scale=1.
  * Disable this switch to reject any non-unit response setting. */

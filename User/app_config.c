@@ -82,8 +82,8 @@ const app_config_field_t app_config_fields[APP_CONFIG_FIELD_COUNT] = {
     {"lqr.response_scale","LQR response","x",offsetof(app_balance_tuning_t,lqr_response_scale),1,1.5,1,0.25,0},
     {"fast.mode","Fast disturbance","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,fast_mode),0,2,1,1,1},
     {"equilibrium.moving_mode","Moving handover","OFF0_SH1_ON2",offsetof(app_balance_tuning_t,equilibrium_moving_mode),0,2,1,1,1},
-    {"fast.profile","Fast profile","BASE0_BW1_BOOST2",offsetof(app_balance_tuning_t,fast_profile),0,2,1,1,1},
-    {"lqr.feedback_profile","LQR feedback","BASE0_JOINT1",offsetof(app_balance_tuning_t,lqr_feedback_profile),0,1,1,1,1},
+    {"fast.profile","Fast profile","BASE0_BW1_BOOST2_LEAD3",offsetof(app_balance_tuning_t,fast_profile),0,3,1,1,1},
+    {"lqr.feedback_profile","Feedback profile","BASE0_JOINT1_RF2_D50",offsetof(app_balance_tuning_t,lqr_feedback_profile),0,3,1,1,1},
 };
 static app_balance_tuning_t draft;
 static app_config_source_t owner;
