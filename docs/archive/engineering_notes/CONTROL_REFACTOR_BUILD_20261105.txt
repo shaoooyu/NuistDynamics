@@ -1,0 +1,24 @@
+2026-11-05 Debug firmware (not flashed; not committed)
+RAM: 116016 / 131072 B (88.51%)
+FLASH: 201868 / 516096 B (39.11%); final 8192 B reserved for two storage areas
+Configuration: v5 / 128 B; storage record: 808 B; commit offset: 800 B
+Normal application APP_SPI_LINK_TEST=0
+Validation: 16 C suites/variants; Python 97 tests, 96 passed, 1 historical-sample skip
+Log: build/refactor_validation.log
+Final confirmation-page text adjustment: UI behavior/layout tests and Debug build passed.
+Recorder CLI help and rejection of removed --preset verified without opening serial ports.
+
+D:\shaoy\Desktop\NuistDynamics\NuistDynamics\build\Debug\NuistDynamics.elf
+bytes=2290272
+sha256=da87456cbf7fe65cce3a4d2237607c3df0a52ec258c9922823c4fa3f3f813a4c
+
+D:\shaoy\Desktop\NuistDynamics\NuistDynamics\build\Debug\NuistDynamics.hex
+bytes=567887
+sha256=c3919cc9299525a5ceebefaee3520cb36a9e997730285b58be5714327d8f710e
+
+Single factory configuration shared by boot/reset. No named dynamic presets or template labels.
+Restore default: explicit confirmation -> draft -> exit/apply commits current slot 0.
+Backups 1..5 survive reset. Failed commit preserves old actual settings and pending draft.
+Current/backup persistence and 202 interrupted-write cases retained.
+Historical metadata template labels remain readable; new records use values and config ID.
+Preview: build/control_profile_menu.png; reset view: build/control_defaults_pages.png

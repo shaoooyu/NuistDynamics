@@ -1,4 +1,4 @@
-主控和配套飞轮、后轮 FOC 使用 1 Mbit/s 经典 CAN 标准帧（协议 v5）。先同时核对主控和两个轮端的协议版本，再联调。帧 ID、控制帧的会话号与反馈字段见 [主控协议定义](wheel_can.h) 和 [反馈解析](foc_can_feedback.h)。下文标为 v4 的内容供历史固件对照。
+主控和配套飞轮、后轮 FOC 使用 1 Mbit/s 经典 CAN 标准帧（协议 v5）。先同时核对主控和两个轮端的协议版本，再联调。帧 ID、控制帧的会话号与反馈字段见 [主控协议定义](../../User/wheel_can.h) 和 [反馈解析](../../User/foc_can_feedback.h)。下文标为 v4 的内容供历史固件对照。
 
 # 正常应用的 FOC 接入与联调
 
@@ -10,11 +10,11 @@
 
 主控集成回归覆盖地址 0 超时后保持 STOP、无 IMU 的后轮 INIT/速度运行、手动停止与再次启动、后轮掉线停止、禁止缺席飞轮进入平衡，以及已观察到的飞轮故障仍阻止后轮启动。未进行实机验证。
 
-适用于 `APP_FOC_CURRENT_TEST=0`。本页统一维护当前配置、协议和上板流程。独立台架模式见 [FOC 测试](FOC_CURRENT_TEST.md)，串口命令见 [DEBUG.md](DEBUG.md)。实验、研究及测试链接指向本地资料，相关目录目前不随 Git 提交。
+适用于 `APP_FOC_CURRENT_TEST=0`。本页统一维护当前配置、协议和上板流程。独立台架模式见 [FOC 测试](FOC_CALIBRATION.md)，串口命令见 [DEBUG.md](DEBUG_PROTOCOL.md)。实验、研究及测试链接指向本地资料，相关目录目前不随 Git 提交。
 
 ## 当前源码配置
 
-以下按当前的 [config.h](config.h)、[driver_motor.c](driver_motor.c)、[foc_can_feedback.h](foc_can_feedback.h) 核对。编译覆盖和 Flash 参数可能改变实际运行设置，连接后用 `info`、`status detail`、菜单及 CSV 参数头确认。
+以下按当前的 [config.h](../../User/config.h)、[driver_motor.c](../../User/driver_motor.c)、[foc_can_feedback.h](../../User/foc_can_feedback.h) 核对。编译覆盖和 Flash 参数可能改变实际运行设置，连接后用 `info`、`status detail`、菜单及 CSV 参数头确认。
 
 | 项目 | 源码值 | 含义 |
 | --- | --- | --- |
@@ -146,7 +146,7 @@ python tools/build_gcc.py --node 1 --output output/node1
 
 B 中 +0.1 rad/s 对应约 +0.05 N·m、+1562 mA；C 中 +0.5° 偏差对应约 +0.01745 N·m、+545 mA（均忽略限幅及传输量化）。观察实际映射，不仅按“左/右”文字判断。若出现助推或明显振荡，停止并保留记录，检查符号、延迟和电流跟随。
 
-Upright trim 填机械直立时的 IMU 倾角。总倾角参考默认相对 IMU 零点限制为 ±3°；若零偏超出范围，先处理安装/参考限制。上述 C 仅用于方向检查，不能从中推导稳定性或可恢复角度；最新理论和工况边界见 [研究报告](../docs/research/balance_theory_20261031/report.md)。
+Upright trim 填机械直立时的 IMU 倾角。总倾角参考默认相对 IMU 零点限制为 ±3°；若零偏超出范围，先处理安装/参考限制。上述 C 仅用于方向检查，不能从中推导稳定性或可恢复角度；最新理论和工况边界见 [研究报告](../studies/01_calibration_and_id/balance_theory_20261031/report.md)。
 
 ## 运行诊断与兼容处理
 
@@ -157,9 +157,9 @@ Upright trim 填机械直立时的 IMU 倾角。总倾角参考默认相对 IMU 
 
 当前代码保留针对旧 FOC ARM 重置 CAN 的窄兼容窗口：发出 ARM 后 20 ms 内，只允许一次特定接收填充错误，要求 TEC=0、REC≤1、无其他严重错误；丢弃不完整分片并等待错误后的新 ARM 确认。不会重发 ARM、延长期限或直接允许电流。再次出错、超出窗口和运行阶段错误仍停止。
 
-驱动状态编号为 QUERY=0、IDLE=1、SEND=2、WAIT=3、STREAM=4、STOPPING=5、FAULT=6；应用状态见 [固件开发说明](README.md)。不要混用两套编号。
+驱动状态编号为 QUERY=0、IDLE=1、SEND=2、WAIT=3、STREAM=4、STOPPING=5、FAULT=6；应用状态见 [固件开发说明](../architecture.md)。不要混用两套编号。
 
-当前源码配置见 [固件开发说明](README.md)。
+当前源码配置见 [固件开发说明](../architecture.md)。
 
 
 ## Rear motor screen (2026-11-10)

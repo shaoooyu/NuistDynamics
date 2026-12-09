@@ -1,6 +1,6 @@
 # 串口控制台、故障记录与采集协议
 
-适用于正常应用 `APP_FOC_CURRENT_TEST=0`。默认 `APP_DEBUG_UART=1` 使用 USART1（921600、8N1）；设为 `3` 并重新构建可使用 USART3（921600、8N1），以 CubeMX 配置为准。独立标定使用另一套 [单字节命令](FOC_CURRENT_TEST.md)。上位机工具的安装和绘图说明位于本地 `tools/README.md`。
+适用于正常应用 `APP_FOC_CURRENT_TEST=0`。默认 `APP_DEBUG_UART=1` 使用 USART1（921600、8N1）；设为 `3` 并重新构建可使用 USART3（921600、8N1），以 CubeMX 配置为准。独立标定使用另一套 [单字节命令](FOC_CALIBRATION.md)。上位机工具的安装和绘图说明位于本地 `tools/README.md`。
 
 ## 快速操作
 
@@ -122,7 +122,7 @@ flags 的 bit0～7 分别为 IMU 有效、电机有效、IMU 新鲜、电机新�
 
 支持 `capture stream 100/250/500 csv/bin`，例如 `capture stream 500 bin`；不加格式等同 `csv`。只有连续采集新增二进制模式，有限采集仍为 CSV。bin 每帧 100 字节，包含 CRC32、传输序号和完整采样信息；二进制流期间命令回复也封装在帧中，输入命令仍为文本。协议、开始/结束边界、取消语义及电脑保存方式见 [二进制采集协议](DEBUG_BINARY.md)。下述文本结束标记适用于 CSV；bin 由 END 帧表示完成，电脑解码后产生兼容的 CSV 标记。
 
-推荐通过 [电脑采集工具](../tools/README.md) 保存至实验批次 raw/。100/250/500 Hz 分别每 5/2/1 个控制周期取样，控制仍为 500 Hz；共用 512 条缓冲，对应约 5.12/2.048/1.024 s 积压容量，不能与有限采集同时运行。
+推荐通过 [电脑采集工具](../../tools/README.md) 保存至实验批次 raw/。100/250/500 Hz 分别每 5/2/1 个控制周期取样，控制仍为 500 Hz；共用 512 条缓冲，对应约 5.12/2.048/1.024 s 积压容量，不能与有限采集同时运行。
 
 缓冲满时丢新样本并计 dropped，不覆盖待发数据、不等待串口。发走的样本在板上不再保留。MCU 串口 921600 不证明无线有效吞吐相同，先做短记录核对缺失；USART1 当前同为 921600；如自行降为 115200，则不适合完整数据的持续 500 Hz 输出，即使使用 bin。
 
@@ -155,10 +155,10 @@ flags 的 bit0～7 分别为 IMU 有效、电机有效、IMU 新鲜、电机新�
 
 ## 后轮完整诊断（2026-11-12）
 
-新增 `rear trace start`、`rear trace status`、`rear trace fetch`。通过主控 CAN 操作后轮 4 ms / 512 点本地记录器，停车后主控串口导出。两端均需对应固件；具体步骤、字段、错误及校验见 [后轮 CAN 采集说明](../docs/REAR_CAN_TRACE_20261112.md)。旧 `capture rear` 保持为 CAN 缓存的简略记录。
+新增 `rear trace start`、`rear trace status`、`rear trace fetch`。通过主控 CAN 操作后轮 4 ms / 512 点本地记录器，停车后主控串口导出。两端均需对应固件；具体步骤、字段、错误及校验见 [后轮 CAN 采集说明](../archive/engineering_notes/REAR_CAN_TRACE_20261112.md)。旧 `capture rear` 保持为 CAN 缓存的简略记录。
 
 
-后轮后期卡顿改用 `rear trace roll`：持续保留最后512点，STOP/故障后冻结。见 [load18与滚动采集](../docs/REAR_LOAD18_ROLL_20261112.md)。
+后轮后期卡顿改用 `rear trace roll`：持续保留最后512点，STOP/故障后冻结。见 [load18与滚动采集](../archive/engineering_notes/REAR_LOAD18_ROLL_20261112.md)。
 
 ## 后轮连续 CSV（2026-11-13）
 
@@ -210,7 +210,7 @@ stream_end 的 samples 表示提交发送数，不保证电脑无丢失。CSV �
 `filtered_rpm_x10,p_ma` to the original 11 columns: filtered speed in 0.1 rpm,
 and the proportional term before current/slew limiting in mA. Schema 1 keeps
 the legacy fields. `capture rear stream` is unchanged. Main `info` reports
-`rear_trace_fields=2`. See [load22 notes](../docs/REAR_LOAD22_20261113.md).
+`rear_trace_fields=2`. See [load22 notes](../archive/engineering_notes/REAR_LOAD22_20261113.md).
 
 ## 后轮主页启停与转速设置（2026-11-13）
 

@@ -1,8 +1,8 @@
-> 2026-11-05 配置 v5 重构已实施。当前操作、存档、schema 5 和测试入口见 [重构操作说明](../docs/CONTROL_REFACTOR_OPERATIONS_20261105.md)。下文保留历史接口/实验说明，与新版冲突时以上述说明为准。
+> 2026-11-05 配置 v5 重构已实施。当前操作、存档、schema 5 和测试入口见 [重构操作说明](../engineering_notes/CONTROL_REFACTOR_OPERATIONS_20261105.md)。下文保留历史接口/实验说明，与新版冲突时以上述说明为准。
 
 # 固定 K100 动态角速度反馈：2026-11-04
 
-已直接加入当前工程，正常 Debug 固件位于 `build/Debug/NuistDynamics.hex`。动态功能默认 **off**，LP8 默认也为 off；烧录不会自动启动电机。shadow、on 基线和 on p17 已完成实车记录，[分析结果](../experiments/2026-11-4_dynamic/analysis/report_20261104.md)已保存。当前下一步为 [profile 21 同次 6/18 mN·m 幅值对照](AMPLITUDE_BLOCK_IDENTIFICATION.md)。
+已直接加入当前工程，正常 Debug 固件位于 `build/Debug/NuistDynamics.hex`。动态功能默认 **off**，LP8 默认也为 off；烧录不会自动启动电机。shadow、on 基线和 on p17 已完成实车记录，[分析结果](../../studies/01_calibration_and_id/2026-11-4_dynamic/analysis/report_20261104.md)已保存。当前下一步为 [profile 21 同次 6/18 mN·m 幅值对照](../identification/AMPLITUDE_BLOCK_IDENTIFICATION.md)。
 
 ## 这版实际控制什么
 
@@ -52,7 +52,7 @@ balance dynamic off
 
 ## 首轮操作记录与复测
 
-下面保留已经完成的首轮流程，复测时换用新文件名。当前新增的 348 秒幅值对照请使用 [profile 21 操作说明](AMPLITUDE_BLOCK_IDENTIFICATION.md)。保存每次的 CSV、BIN、quality.json；烧录和电脑工具需同步更新。下面 `COM5` 换成实际串口，从工程根目录运行；文件名必须未存在。
+下面保留已经完成的首轮流程，复测时换用新文件名。当前新增的 348 秒幅值对照请使用 [profile 21 操作说明](../identification/AMPLITUDE_BLOCK_IDENTIFICATION.md)。保存每次的 CSV、BIN、quality.json；烧录和电脑工具需同步更新。下面 `COM5` 换成实际串口，从工程根目录运行；文件名必须未存在。
 
 每次先停车并结束、排空上一轮采集。脚本出现 `Recording ready` 后，再用原有按键进入自主平衡。脚本不启动电机。
 

@@ -1,6 +1,6 @@
 # 仅动量轮：平衡参考 v2 与联合反馈试验
 
-当前固件使用 `momentum_equilibrium_v3`、配置 v16（65 个字段）和 Flash v17。下文的静止试验来自 2026-11-29 的 v2 记录，复现时将快补偿和行进交接设为 OFF。原始分析报告位于本地 `experiments/2026-11-29_equilibrium_v2/analysis/REPORT.md`。 [LQR 响应倍率](LQR_RESPONSE.md) · [快速扰动补偿与行进交接](FAST_BALANCE.md)
+当前固件使用 `momentum_equilibrium_v3`、配置 v17（66 个字段）和 Flash v18。下文的静止试验来自 2026-11-29 的 v2 记录，复现时将快补偿和行进交接设为 OFF。分析报告见 [2026-11-29 平衡参考 v2 报告](../studies/04_lqr_and_equilibrium/2026-11-29_equilibrium_v2/analysis/REPORT.md)。 [增量 LQR](LQR.md) · [快速扰动补偿与行进交接](FAST_BALANCE.md)
 
 ## 本版行为
 

@@ -68,7 +68,7 @@ python tools/bike.py --port COM11 show
 
 确认 `Observer algorithm: gyro_hold_v4`。本节记录的是当时验证配置：K112、Rhigh8、Rlow18、W0.0036414、fc2.5、LP8、trim−0.45°、Ki1.1e-6，不应覆盖后续LQR配置。
 
-2026-12-01时间审计确认：`observer.cutoff_hz`决定每次新角度事件的2ms校正系数，不等于全工况固定带宽。运动/静止更新率、弱保持校正和限速会改变有效校正速度。算法暂未更换，量化结果及当前有效路径见[时间特性与联合滤波报告](../experiments/2026-12-01_filter_observer/analysis/REPORT.md)。
+2026-12-01时间审计确认：`observer.cutoff_hz`决定每次新角度事件的2ms校正系数，不等于全工况固定带宽。运动/静止更新率、弱保持校正和限速会改变有效校正速度。算法暂未更换，量化结果及当前有效路径见[时间特性与联合滤波报告](../studies/05_joint_redesign/2026-12-01_filter_observer/analysis/REPORT.md)。
 
 2. 首条做ON无手推基线，记录240 s：
 

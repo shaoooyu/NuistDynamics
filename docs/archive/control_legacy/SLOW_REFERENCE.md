@@ -6,7 +6,7 @@
 
 - `slow=off`：原控制器，输出和采集格式保持原行为。
 - `slow=shadow`：计算并记录慢参考状态，但不把修正量接入实际控制；用于先看状态、冻结原因和是否触顶。
-- `slow=on`：接入慢参考。非 OFF 模式要求 `lqr=on`，或 `dynamic=on`、速率滤波 `on` 且 `dynamic.w>0`。`equilibrium.mode=on` 时，由平衡位置观测器更新同一参考。 [平衡位置参考](EQUILIBRIUM_REFERENCE.md)
+- `slow=on`：接入慢参考。非 OFF 模式要求 `lqr=on`，或 `dynamic=on`、速率滤波 `on` 且 `dynamic.w>0`。`equilibrium.mode=on` 时，由平衡位置观测器更新同一参考。 [平衡位置参考](../../control/EQUILIBRIUM_REFERENCE.md)
 
 出厂默认是 `off`。每次停止、故障或重新应用参数都会清零慢参考状态；它不是永久零点标定。
 
@@ -16,7 +16,7 @@
 
 ## 采集与检查
 
-完整控制采集按配置选择 schema 5～8，均为 164 字节。慢参考启用且 LQR、observer 均关闭时使用 schema 6。LQR 启用时使用 schema 8，可查看 `slow_applied_rad`、`slow_next_rad` 和 `slow_flags`。 [二进制协议](DEBUG_BINARY.md)
+完整控制采集按配置选择 schema 5～8，均为 164 字节。慢参考启用且 LQR、observer 均关闭时使用 schema 6。LQR 启用时使用 schema 8，可查看 `slow_applied_rad`、`slow_next_rad` 和 `slow_flags`。 [二进制协议](../../guides/DEBUG_BINARY.md)
 
 PC 端命令均为停止态参数事务：
 

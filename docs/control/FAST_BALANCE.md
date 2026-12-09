@@ -1,8 +1,8 @@
 # 快扰动补偿与行进参考交接：操作说明
 
-2026-12-02 更新：新增可选`fast.profile=3`，在2档基础上对平衡点估计加4Hz/0.5的有界超前校正，增益0.85、补偿上限0.60Nm不变。元数据为`momentum_fast_v3`，配置/Flash布局不变，旧档保持原行为。新候选T2及其边界见[联合瞬态报告](../experiments/2026-12-02_joint_transient/analysis/REPORT.md)，实际操作以[本轮步骤](../experiments/2026-12-02_joint_transient/analysis/NEXT_TEST.md)为准。`fast=shadow`不施加任何fast输出，并不保留旧2档ON；当前已实测基准仍为J1。
+2026-12-02 更新：新增可选`fast.profile=3`，在2档基础上对平衡点估计加4Hz/0.5的有界超前校正，增益0.85、补偿上限0.60Nm不变。元数据为`momentum_fast_v3`，配置/Flash布局不变，旧档保持原行为。新候选T2及其边界见[联合瞬态报告](../studies/05_joint_redesign/2026-12-02_joint_transient/analysis/REPORT.md)，实际操作以[本轮步骤](../studies/05_joint_redesign/2026-12-02_joint_transient/analysis/NEXT_TEST.md)为准。`fast=shadow`不施加任何fast输出，并不保留旧2档ON；当前已实测基准仍为J1。
 
-2026-12-01 更新：当前配置v17、Flash v18。fast已支持有效范围内的LQR响应倍率，补偿与参考约束使用实际记忆系数；当前联合候选J1仍取response=1。下方旧试验命令保留作历史参考，当前操作见 [JOINT_FEEDBACK.md](JOINT_FEEDBACK.md)。
+2026-12-01 更新：当前配置v17、Flash v18。fast已支持有效范围内的LQR响应倍率，补偿与参考约束使用实际记忆系数；当前联合候选J1仍取response=1。下方旧试验命令保留作历史参考，当前操作见 [JOINT_FEEDBACK.md](LQR.md)。
 
 ## 快补偿参数档
 
