@@ -1,0 +1,51 @@
+{
+  "source": "D:\\shaoy\\Desktop\\NuistDynamics\\NuistDynamics\\experiments\\2026-11-3_joint_gain\\raw\\R85_V35.csv",
+  "candidate": "DYN1_R105_R80_fc15",
+  "coefficient_a": 0.9813258904926883,
+  "coefficient_b": 0.009337054753655835,
+  "warmup_s": 1.0,
+  "state_error_remaining_factor": 8.06544866893844e-05,
+  "windows": [
+    {
+      "window_s": [
+        20,
+        140
+      ],
+      "available_samples": 59973,
+      "used_samples": 49146,
+      "used_fraction": 0.819468760942424,
+      "actual_rms_nm": 0.07570646338591266,
+      "shadow_rms_nm": 0.07805363315572035,
+      "rms_ratio": 1.0310035585448367,
+      "increment_rms_nm": 0.00442822658927225,
+      "increment_peak_nm": 0.019723967104407006,
+      "actual_peak_nm": 0.316707343,
+      "shadow_peak_nm": 0.32660454857155763,
+      "above_08nm_samples": 0,
+      "above_16nm_samples": 0,
+      "high20_30_torque_ratio": 0.972848865133812,
+      "high20_200_torque_ratio": 0.9805897602262623
+    },
+    {
+      "window_s": [
+        20,
+        200
+      ],
+      "available_samples": 89948,
+      "used_samples": 71936,
+      "used_fraction": 0.7997509672255081,
+      "actual_rms_nm": 0.07359346273845417,
+      "shadow_rms_nm": 0.0758646659400044,
+      "rms_ratio": 1.0308614803141134,
+      "increment_rms_nm": 0.004258278004057444,
+      "increment_peak_nm": 0.019723967104407006,
+      "actual_peak_nm": 0.316707343,
+      "shadow_peak_nm": 0.32660454857155763,
+      "above_08nm_samples": 0,
+      "above_16nm_samples": 0,
+      "high20_30_torque_ratio": 0.9739350629109194,
+      "high20_200_torque_ratio": 0.9814815890093705
+    }
+  ],
+  "scope": "Recorded trajectory shadow: not a simulated new vehicle trajectory or predicted actual current."
+}

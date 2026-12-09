@@ -1,0 +1,1305 @@
+{
+  "training_records": [
+    "profile_011",
+    "profile_012"
+  ],
+  "training_frequencies_hz": [
+    0.55,
+    0.7
+  ],
+  "search_bounds": {
+    "G": [
+      25.0,
+      90.0
+    ],
+    "J": [
+      1.5,
+      6.5
+    ],
+    "Jw": [
+      0.008,
+      0.0092
+    ],
+    "Tq": [
+      0.0,
+      0.025
+    ],
+    "Tw": [
+      0.0,
+      0.035
+    ],
+    "alpha": [
+      0.94,
+      1.06
+    ],
+    "Tzero": [
+      0.0,
+      0.025
+    ],
+    "Tpole": [
+      0.0,
+      0.025
+    ]
+  },
+  "constraints": {
+    "Pq_relative_radius": [
+      0.03283081669236486,
+      0.04938541187860167
+    ],
+    "Pw_relative_radius": [
+      0.015602900499508385,
+      0.02710480812623316
+    ],
+    "Hq_record_radii": [
+      [
+        0.14037204022206354,
+        0.18780297710008723
+      ],
+      [
+        0.129871217962163,
+        0.1
+      ]
+    ],
+    "interpretation": "Empirical 95th percentile descriptive envelopes with declared floors, not 95% statistical confidence."
+  },
+  "family_counts": {
+    "M0_ideal": {
+      "sampled": 1000000,
+      "strict_stable": 0,
+      "additional_1_5x_stable": 0,
+      "best_normalized_error": 4.5050133138072725
+    },
+    "M1_lags": {
+      "sampled": 1000000,
+      "strict_stable": 27,
+      "additional_1_5x_stable": 316,
+      "best_normalized_error": 0.6795705226466328
+    },
+    "M2_angle_chain": {
+      "sampled": 1000000,
+      "strict_stable": 10,
+      "additional_1_5x_stable": 171,
+      "best_normalized_error": 0.6216874779726249
+    }
+  },
+  "strict_parameter_ranges": {
+    "G": [
+      44.4044954430268,
+      57.73072692722514
+    ],
+    "J": [
+      3.604132363981383,
+      4.548514823408768
+    ],
+    "Jw": [
+      0.008430464638256033,
+      0.008672517554715514
+    ],
+    "Tq": [
+      0.005424918113986652,
+      0.014201902579230789
+    ],
+    "Tw": [
+      0.016850286036540273,
+      0.02419424609218853
+    ],
+    "alpha": [
+      0.9658789993481666,
+      1.0256808238187114
+    ],
+    "Tzero": [
+      0.0,
+      0.02449318867592241
+    ],
+    "Tpole": [
+      0.0,
+      0.02443325432798393
+    ]
+  },
+  "ideal_wheel_min_relative_errors": [
+    0.07029127448278379,
+    0.0813567576554521
+  ],
+  "ideal_wheel_min_normalized_errors": [
+    4.505013313710391,
+    3.001561836429738
+  ],
+  "relaxed_parameter_ranges": {
+    "G": [
+      38.992850097862544,
+      61.40485161759706
+    ],
+    "J": [
+      3.363567387851294,
+      4.903384065809222
+    ],
+    "Jw": [
+      0.00835102310478274,
+      0.008745940283802718
+    ],
+    "Tq": [
+      0.000349578423296823,
+      0.02194671502579115
+    ],
+    "Tw": [
+      0.013605299676675243,
+      0.027069717862024237
+    ],
+    "alpha": [
+      0.9445414389313618,
+      1.058150772216403
+    ],
+    "Tzero": [
+      0.0,
+      0.024961290113590707
+    ],
+    "Tpole": [
+      0.0,
+      0.02488023028381342
+    ]
+  },
+  "relaxed_total_members": 524,
+  "representatives": [
+    {
+      "id": "C1",
+      "family": "M1_lags",
+      "parameters": {
+        "G": 51.746214441040145,
+        "J": 3.959005124524966,
+        "Jw": 0.008546166396022275,
+        "Tq": 0.012919646173729519,
+        "Tw": 0.022530270515290014,
+        "alpha": 1.0,
+        "Tzero": 0.0,
+        "Tpole": 0.0
+      },
+      "baseline_poles": [
+        [
+          -75.39789314557981,
+          0.0
+        ],
+        [
+          -45.04407003872905,
+          0.0
+        ],
+        [
+          -0.3560313275879947,
+          3.5500687710447614
+        ],
+        [
+          -0.3560313275879947,
+          -3.5500687710447614
+        ],
+        [
+          -0.6322058474939996,
+          0.0
+        ]
+      ]
+    },
+    {
+      "id": "C2",
+      "family": "M1_lags",
+      "parameters": {
+        "G": 57.73072692722514,
+        "J": 3.604132363981383,
+        "Jw": 0.008557926039149247,
+        "Tq": 0.011711091403159943,
+        "Tw": 0.018459482471432757,
+        "alpha": 1.0,
+        "Tzero": 0.0,
+        "Tpole": 0.0
+      },
+      "baseline_poles": [
+        [
+          -83.14537205219946,
+          0.0
+        ],
+        [
+          -54.840604101550454,
+          0.0
+        ],
+        [
+          -0.38414646010727405,
+          3.4761640673438894
+        ],
+        [
+          -0.38414646010727405,
+          -3.4761640673438894
+        ],
+        [
+          -0.807568600494743,
+          0.0
+        ]
+      ]
+    },
+    {
+      "id": "C3",
+      "family": "M1_lags",
+      "parameters": {
+        "G": 44.4044954430268,
+        "J": 4.548514823408768,
+        "Jw": 0.0086361921090508,
+        "Tq": 0.011776028673084277,
+        "Tw": 0.01768308167247581,
+        "alpha": 1.0,
+        "Tzero": 0.0,
+        "Tpole": 0.0
+      },
+      "baseline_poles": [
+        [
+          -83.14872295214356,
+          0.0
+        ],
+        [
+          -57.201915389422965,
+          0.0
+        ],
+        [
+          -0.3280288547283698,
+          3.5666767438563594
+        ],
+        [
+          -0.3280288547283698,
+          -3.5666767438563594
+        ],
+        [
+          -0.4628043830889656,
+          0.0
+        ]
+      ]
+    },
+    {
+      "id": "C4",
+      "family": "M1_lags",
+      "parameters": {
+        "G": 48.66420796429815,
+        "J": 4.209022736320785,
+        "Jw": 0.008608483414483475,
+        "Tq": 0.012783897766917286,
+        "Tw": 0.02419424609218853,
+        "alpha": 1.0,
+        "Tzero": 0.0,
+        "Tpole": 0.0
+      },
+      "baseline_poles": [
+        [
+          -76.34295946929444,
+          0.0
+        ],
+        [
+          -41.97898613820734,
+          0.0
+        ],
+        [
+          -0.3398711884349403,
+          3.551151568558457
+        ],
+        [
+          -0.3398711884349403,
+          -3.551151568558457
+        ],
+        [
+          -0.5538574151423061,
+          0.0
+        ]
+      ]
+    },
+    {
+      "id": "C5",
+      "family": "M2_angle_chain",
+      "parameters": {
+        "G": 51.407675828581944,
+        "J": 4.007117529655824,
+        "Jw": 0.00857064937307877,
+        "Tq": 0.00543470720601329,
+        "Tw": 0.018429934479803962,
+        "alpha": 1.0074526265466566,
+        "Tzero": 0.0174967285083496,
+        "Tpole": 0.022687703975759213
+      },
+      "baseline_poles": [
+        [
+          -181.8273616027469,
+          0.0
+        ],
+        [
+          -54.89811694828936,
+          0.0
+        ],
+        [
+          -44.251645535618245,
+          0.0
+        ],
+        [
+          -0.3749240741526081,
+          3.5408450697874447
+        ],
+        [
+          -0.3749240741526081,
+          -3.5408450697874447
+        ],
+        [
+          -0.6118719774321639,
+          0.0
+        ]
+      ]
+    }
+  ],
+  "held_out_validation": [
+    {
+      "name": "profile_011_B",
+      "frequencies_hz": [
+        0.55,
+        0.7,
+        3.0
+      ],
+      "closed_complex_error_quantiles": [
+        [
+          0.06386566991240203,
+          0.12815204880448078,
+          0.30635987980015844
+        ],
+        [
+          0.13005415406643026,
+          0.18130568091659696,
+          0.43633783934113457
+        ],
+        [
+          0.2574735944201068,
+          0.2790355625321807,
+          0.5512244449635705
+        ]
+      ],
+      "body_complex_error_quantiles": [
+        [
+          0.0026997559369130817,
+          0.03725288966600888,
+          0.27744616450074633
+        ],
+        [
+          0.01662739540160319,
+          0.06265937981014294,
+          0.3974156436165516
+        ],
+        [
+          0.035859655205159845,
+          0.08624977589653376,
+          0.4894290456638501
+        ]
+      ],
+      "best_single_member_low_two_max_error": 0.13792382875086348,
+      "representative_low_two_max_errors": [
+        0.17200419289366287,
+        0.2413548888613467,
+        0.2593322472394747,
+        0.21880161904659046,
+        0.1543144208355327
+      ],
+      "note": "Min is a set compatibility check, not a selected model validation. All members retained."
+    },
+    {
+      "name": "profile_011_A",
+      "frequencies_hz": [
+        0.55,
+        0.7,
+        3.0
+      ],
+      "closed_complex_error_quantiles": [
+        [
+          0.0815232683881146,
+          0.09122304873845688,
+          0.0022958418681645397
+        ],
+        [
+          0.1800697012748047,
+          0.14985247493490264,
+          0.07622276238459616
+        ],
+        [
+          0.33265110164594136,
+          0.24923681230599645,
+          0.17374577103750335
+        ]
+      ],
+      "body_complex_error_quantiles": [
+        [
+          0.008893023540288803,
+          0.016470305692746903,
+          0.0015269783021663575
+        ],
+        [
+          0.020637303948535902,
+          0.03951773716642838,
+          0.07098601021691892
+        ],
+        [
+          0.037386982925582284,
+          0.06681352518817192,
+          0.1602217820527788
+        ]
+      ],
+      "best_single_member_low_two_max_error": 0.12206302587783459,
+      "representative_low_two_max_errors": [
+        0.15771149709141843,
+        0.3210408872119571,
+        0.2303980330960724,
+        0.18688760516296812,
+        0.12206302587783459
+      ],
+      "note": "Min is a set compatibility check, not a selected model validation. All members retained."
+    },
+    {
+      "name": "profile_011_B2",
+      "frequencies_hz": [
+        0.55,
+        0.7,
+        3.0
+      ],
+      "closed_complex_error_quantiles": [
+        [
+          0.11810752502734798,
+          0.08807542258872328,
+          0.005063365350310821
+        ],
+        [
+          0.18864871758096705,
+          0.1436699196128782,
+          0.0909444488707675
+        ],
+        [
+          0.32468398634069123,
+          0.24215724495028856,
+          0.19138288028357647
+        ]
+      ],
+      "body_complex_error_quantiles": [
+        [
+          0.006960066502645252,
+          0.01606858674940688,
+          0.004783248599405858
+        ],
+        [
+          0.020681488033571387,
+          0.03617745563542211,
+          0.09010926952483386
+        ],
+        [
+          0.037352450581242265,
+          0.06352665756543845,
+          0.16866350997895585
+        ]
+      ],
+      "best_single_member_low_two_max_error": 0.13484225796836632,
+      "representative_low_two_max_errors": [
+        0.16559998363100323,
+        0.31044555364407206,
+        0.22299730269740753,
+        0.18063634314378427,
+        0.15936936529745802
+      ],
+      "note": "Min is a set compatibility check, not a selected model validation. All members retained."
+    },
+    {
+      "name": "profile_011_B2-2",
+      "frequencies_hz": [
+        0.55,
+        0.7,
+        3.0
+      ],
+      "closed_complex_error_quantiles": [
+        [
+          0.038769623164720136,
+          0.11732315375247733,
+          0.08478570411044772
+        ],
+        [
+          0.1064136193105927,
+          0.16363045266193788,
+          0.1810398312776126
+        ],
+        [
+          0.22232889774350675,
+          0.2644853247454239,
+          0.2779249348307979
+        ]
+      ],
+      "body_complex_error_quantiles": [
+        [
+          0.06960020051227908,
+          0.11222973944527631,
+          0.0771796207503405
+        ],
+        [
+          0.09471938411338357,
+          0.13959026249989012,
+          0.16573448416258124
+        ],
+        [
+          0.12313860164361538,
+          0.1528068160011796,
+          0.25676841667631084
+        ]
+      ],
+      "best_single_member_low_two_max_error": 0.12785137114183054,
+      "representative_low_two_max_errors": [
+        0.16129670227465684,
+        0.2148785051120558,
+        0.24010953509964775,
+        0.20276466495307938,
+        0.13091328349024853
+      ],
+      "note": "Min is a set compatibility check, not a selected model validation. All members retained."
+    },
+    {
+      "name": "profile_011_B3",
+      "frequencies_hz": [
+        0.55,
+        0.7,
+        3.0
+      ],
+      "closed_complex_error_quantiles": [
+        [
+          0.041104378053885844,
+          0.09689534221297916,
+          0.3320492856604242
+        ],
+        [
+          0.09410483704180667,
+          0.13544380865952846,
+          0.5008108079776645
+        ],
+        [
+          0.20724890948172592,
+          0.17552331870152224,
+          0.6236770181262398
+        ]
+      ],
+      "body_complex_error_quantiles": [
+        [
+          0.03749876198798738,
+          0.06117197595514253,
+          0.3383932087574343
+        ],
+        [
+          0.06367819674668385,
+          0.07824771524221762,
+          0.483783967317713
+        ],
+        [
+          0.08520015146556711,
+          0.1064767055685466,
+          0.5905016600683023
+        ]
+      ],
+      "best_single_member_low_two_max_error": 0.09689534221297916,
+      "representative_low_two_max_errors": [
+        0.09907871201938691,
+        0.1849223746456056,
+        0.16884115837106956,
+        0.1265894120451032,
+        0.15290596342253215
+      ],
+      "note": "Min is a set compatibility check, not a selected model validation. All members retained."
+    },
+    {
+      "name": "profile_011_A2-2",
+      "frequencies_hz": [
+        0.55,
+        0.7,
+        3.0
+      ],
+      "closed_complex_error_quantiles": [
+        [
+          0.09598457967937021,
+          0.14325067892372825,
+          0.038217960609836
+        ],
+        [
+          0.19502700317728205,
+          0.19970363505566763,
+          0.16867781957170658
+        ],
+        [
+          0.3479880408286919,
+          0.2962855971713584,
+          0.2666700454097982
+        ]
+      ],
+      "body_complex_error_quantiles": [
+        [
+          0.008849425793560043,
+          0.02727074622860122,
+          0.03418108570517933
+        ],
+        [
+          0.03376580428682954,
+          0.05315778419032621,
+          0.14167852851808133
+        ],
+        [
+          0.051015585398453404,
+          0.0759582338633569,
+          0.21316207559173508
+        ]
+      ],
+      "best_single_member_low_two_max_error": 0.15071678611390732,
+      "representative_low_two_max_errors": [
+        0.1876007486625535,
+        0.3368430785417306,
+        0.2776698271409472,
+        0.236165300160843,
+        0.17259440053553807
+      ],
+      "note": "Min is a set compatibility check, not a selected model validation. All members retained."
+    }
+  ],
+  "candidate_feedbacks": [
+    {
+      "name": "A",
+      "K": 104.0400036,
+      "R": 9,
+      "W": 0.005202007244316244,
+      "ki": 0,
+      "stable_members": 37,
+      "total_members": 37,
+      "pole_margin_min": 0.3018791684634604,
+      "pole_margin_median": 0.3580142824603526,
+      "relaxed_stable_members": 524,
+      "relaxed_total_members": 524,
+      "relaxed_pole_margin_min": 0.27286792137815896,
+      "injection_gain_ratio_range": [
+        [
+          0.9999999999999999,
+          0.9999999999999999
+        ],
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "steady_rpm_for_0_05deg_sensor_bias": -166.6664403336407,
+      "caveat": "Small-signal finite assumed family only; no saturation, no 23Hz mode, no global stability proof."
+    },
+    {
+      "name": "B",
+      "K": 104.0400036,
+      "R": 9.5,
+      "W": 0.005202007244316244,
+      "ki": 0,
+      "stable_members": 37,
+      "total_members": 37,
+      "pole_margin_min": 0.3591783084479696,
+      "pole_margin_median": 0.4193760308043134,
+      "relaxed_stable_members": 524,
+      "relaxed_total_members": 524,
+      "relaxed_pole_margin_min": 0.3256480870339869,
+      "injection_gain_ratio_range": [
+        [
+          0.8531767012422786,
+          0.9578937550346416
+        ],
+        [
+          0.8759558208038419,
+          0.969928020009335
+        ]
+      ],
+      "steady_rpm_for_0_05deg_sensor_bias": -166.6664403336407,
+      "caveat": "Small-signal finite assumed family only; no saturation, no 23Hz mode, no global stability proof."
+    },
+    {
+      "name": "R10_fixed_KW",
+      "K": 104.0400036,
+      "R": 10,
+      "W": 0.005202007244316244,
+      "ki": 0,
+      "stable_members": 37,
+      "total_members": 37,
+      "pole_margin_min": 0.4163740722779743,
+      "pole_margin_median": 0.48171236551389385,
+      "relaxed_stable_members": 524,
+      "relaxed_total_members": 524,
+      "relaxed_pole_margin_min": 0.3730026842544695,
+      "injection_gain_ratio_range": [
+        [
+          0.7429471375211786,
+          0.9158252164825359
+        ],
+        [
+          0.7772655828275823,
+          0.9383959785745909
+        ]
+      ],
+      "steady_rpm_for_0_05deg_sensor_bias": -166.6664403336407,
+      "caveat": "Small-signal finite assumed family only; no saturation, no 23Hz mode, no global stability proof."
+    },
+    {
+      "name": "R12_fixed_KW",
+      "K": 104.0400036,
+      "R": 12,
+      "W": 0.005202007244316244,
+      "ki": 0,
+      "stable_members": 37,
+      "total_members": 37,
+      "pole_margin_min": 0.47464430643412303,
+      "pole_margin_median": 0.6358750188768488,
+      "relaxed_stable_members": 524,
+      "relaxed_total_members": 524,
+      "relaxed_pole_margin_min": 0.3776158910648944,
+      "injection_gain_ratio_range": [
+        [
+          0.48770156413421345,
+          0.7607823845828854
+        ],
+        [
+          0.5307417113310747,
+          0.8105781635061494
+        ]
+      ],
+      "steady_rpm_for_0_05deg_sensor_bias": -166.6664403336407,
+      "caveat": "Small-signal finite assumed family only; no saturation, no 23Hz mode, no global stability proof."
+    },
+    {
+      "name": "W_up_20pct",
+      "K": 104.0400036,
+      "R": 9,
+      "W": 0.006242408693179493,
+      "ki": 0,
+      "stable_members": 37,
+      "total_members": 37,
+      "pole_margin_min": 0.1891687358260612,
+      "pole_margin_median": 0.23521894437039229,
+      "relaxed_stable_members": 524,
+      "relaxed_total_members": 524,
+      "relaxed_pole_margin_min": 0.16283081641217056,
+      "injection_gain_ratio_range": [
+        [
+          1.3652862409145718,
+          1.040924011607909
+        ],
+        [
+          1.531926055497415,
+          1.061471995969191
+        ]
+      ],
+      "steady_rpm_for_0_05deg_sensor_bias": -138.88870027803395,
+      "caveat": "Small-signal finite assumed family only; no saturation, no 23Hz mode, no global stability proof."
+    },
+    {
+      "name": "slow_reference_ki_1e-6",
+      "K": 104.0400036,
+      "R": 9,
+      "W": 0.005202007244316244,
+      "ki": 1e-06,
+      "stable_members": 37,
+      "total_members": 37,
+      "pole_margin_min": 0.020555455755766998,
+      "pole_margin_median": 0.020733279368321967,
+      "relaxed_stable_members": 524,
+      "relaxed_total_members": 524,
+      "relaxed_pole_margin_min": 0.020498015649832075,
+      "injection_gain_ratio_range": null,
+      "steady_rpm_for_0_05deg_sensor_bias": 0.0,
+      "caveat": "Small-signal finite assumed family only; no saturation, no 23Hz mode, no global stability proof."
+    }
+  ],
+  "joint_held_out_validation": {
+    "best_single_member_worst_low_two_error": 0.15071678611390732,
+    "best_single_member_worst_all_three_error": 0.37837568397852045,
+    "members_with_all_low_two_errors_below_20pct": 7,
+    "members_with_all_low_two_errors_below_30pct": 31,
+    "note": "Retrospective optimistic best member, not prospectively selected validation."
+  },
+  "synthetic_bias_step": {
+    "A": {
+      "peak_abs_rpm_range": [
+        166.9371229384675,
+        174.27929973954554
+      ],
+      "final_300s_rpm_range": [
+        -166.66644033364074,
+        -166.6664403336407
+      ]
+    },
+    "slow_reference": {
+      "peak_abs_rpm_range": [
+        155.902905286786,
+        171.18928798065843
+      ],
+      "final_300s_rpm_range": [
+        -0.36965463662416254,
+        -0.3396901752741833
+      ]
+    }
+  },
+  "experiment_design": [
+    {
+      "frequency_hz": 0.15,
+      "spread_deg_s_at_6mNm": 0.00039215836633012274,
+      "historical_neighbor_deg_s": 0.016382021886740226,
+      "score": 0.023938337345742387,
+      "predicted_peak_deg_s_range": [
+        0.0053857191071007724,
+        0.006092546916374985
+      ],
+      "relaxed_set_score": 0.031070422790335107
+    },
+    {
+      "frequency_hz": 0.2,
+      "spread_deg_s_at_6mNm": 0.0006022680601753774,
+      "historical_neighbor_deg_s": 0.016382021886740226,
+      "score": 0.036763963834211405,
+      "predicted_peak_deg_s_range": [
+        0.007975738933554103,
+        0.009563036382496061
+      ],
+      "relaxed_set_score": 0.04736279218585603
+    },
+    {
+      "frequency_hz": 0.25,
+      "spread_deg_s_at_6mNm": 0.0008589021775703401,
+      "historical_neighbor_deg_s": 0.015285306198459489,
+      "score": 0.056191362241529944,
+      "predicted_peak_deg_s_range": [
+        0.011040683676067748,
+        0.013737902452587273
+      ],
+      "relaxed_set_score": 0.0720150812707044
+    },
+    {
+      "frequency_hz": 0.30000000000000004,
+      "spread_deg_s_at_6mNm": 0.0011943120696607935,
+      "historical_neighbor_deg_s": 0.014188590510178756,
+      "score": 0.08417411643559702,
+      "predicted_peak_deg_s_range": [
+        0.014924223199548961,
+        0.019051224620987347
+      ],
+      "relaxed_set_score": 0.10737989133790221
+    },
+    {
+      "frequency_hz": 0.3500000000000001,
+      "spread_deg_s_at_6mNm": 0.00167009362500038,
+      "historical_neighbor_deg_s": 0.018133127278688668,
+      "score": 0.0921017979597591,
+      "predicted_peak_deg_s_range": [
+        0.02021247119342688,
+        0.026324087604978962
+      ],
+      "relaxed_set_score": 0.11696503395464423
+    },
+    {
+      "frequency_hz": 0.40000000000000013,
+      "spread_deg_s_at_6mNm": 0.0024163106647397507,
+      "historical_neighbor_deg_s": 0.022077664047198582,
+      "score": 0.10944593864523247,
+      "predicted_peak_deg_s_range": [
+        0.028065221150081983,
+        0.03719683838630876
+      ],
+      "relaxed_set_score": 0.13848742241020484
+    },
+    {
+      "frequency_hz": 0.45000000000000007,
+      "spread_deg_s_at_6mNm": 0.0037404242198861085,
+      "historical_neighbor_deg_s": 0.026022200815708493,
+      "score": 0.1437397338670976,
+      "predicted_peak_deg_s_range": [
+        0.04109851905562351,
+        0.055222313454173715
+      ],
+      "relaxed_set_score": 0.18218692201951256
+    },
+    {
+      "frequency_hz": 0.5000000000000001,
+      "spread_deg_s_at_6mNm": 0.0063167742561295965,
+      "historical_neighbor_deg_s": 0.036364168884251966,
+      "score": 0.17370874819760196,
+      "predicted_peak_deg_s_range": [
+        0.06572392206271044,
+        0.08712919212745003
+      ],
+      "relaxed_set_score": 0.22661557520230077
+    },
+    {
+      "frequency_hz": 0.5500000000000002,
+      "spread_deg_s_at_6mNm": 0.008973348140958903,
+      "historical_neighbor_deg_s": 0.04670613695279541,
+      "score": 0.19212353507266114,
+      "predicted_peak_deg_s_range": [
+        0.1061209337191056,
+        0.12347981117300823
+      ],
+      "relaxed_set_score": 0.29237490510096587
+    },
+    {
+      "frequency_hz": 0.6000000000000002,
+      "spread_deg_s_at_6mNm": 0.005615814267068778,
+      "historical_neighbor_deg_s": 0.04147110951548,
+      "score": 0.13541509577824418,
+      "predicted_peak_deg_s_range": [
+        0.09396528041014672,
+        0.10857708171527815
+      ],
+      "relaxed_set_score": 0.25008346136622817
+    },
+    {
+      "frequency_hz": 0.6500000000000002,
+      "spread_deg_s_at_6mNm": 0.0034958090743875494,
+      "historical_neighbor_deg_s": 0.03623608207816459,
+      "score": 0.0964731525568014,
+      "predicted_peak_deg_s_range": [
+        0.06454364175797148,
+        0.07514638952549232
+      ],
+      "relaxed_set_score": 0.167162505080352
+    },
+    {
+      "frequency_hz": 0.7000000000000002,
+      "spread_deg_s_at_6mNm": 0.002636403522849236,
+      "historical_neighbor_deg_s": 0.0310010546408492,
+      "score": 0.08504238173159834,
+      "predicted_peak_deg_s_range": [
+        0.046683361106348256,
+        0.054524023786646385
+      ],
+      "relaxed_set_score": 0.13573120140891853
+    },
+    {
+      "frequency_hz": 0.7500000000000002,
+      "spread_deg_s_at_6mNm": 0.002146993264377188,
+      "historical_neighbor_deg_s": 0.026741317644605304,
+      "score": 0.08028748967836724,
+      "predicted_peak_deg_s_range": [
+        0.036188431810660296,
+        0.04259127242498962
+      ],
+      "relaxed_set_score": 0.12209834270470363
+    },
+    {
+      "frequency_hz": 0.8000000000000003,
+      "spread_deg_s_at_6mNm": 0.0018232389811296695,
+      "historical_neighbor_deg_s": 0.022481580648361407,
+      "score": 0.081099234508787,
+      "predicted_peak_deg_s_range": [
+        0.02963342049121223,
+        0.03526363274401948
+      ],
+      "relaxed_set_score": 0.11988393040504652
+    },
+    {
+      "frequency_hz": 0.8500000000000002,
+      "spread_deg_s_at_6mNm": 0.0015918183004096852,
+      "historical_neighbor_deg_s": 0.01822184365211752,
+      "score": 0.08735769721219748,
+      "predicted_peak_deg_s_range": [
+        0.025199918931440676,
+        0.03035542694383159
+      ],
+      "relaxed_set_score": 0.12685893023161474
+    },
+    {
+      "frequency_hz": 0.9000000000000002,
+      "spread_deg_s_at_6mNm": 0.0014177154069420406,
+      "historical_neighbor_deg_s": 0.01396210665587364,
+      "score": 0.10154022182215817,
+      "predicted_peak_deg_s_range": [
+        0.022001841376937552,
+        0.026733701493205413
+      ],
+      "relaxed_set_score": 0.14572021472056926
+    },
+    {
+      "frequency_hz": 0.9500000000000003,
+      "spread_deg_s_at_6mNm": 0.0012817250359490073,
+      "historical_neighbor_deg_s": 0.012776589761641165,
+      "score": 0.1003182429631652,
+      "predicted_peak_deg_s_range": [
+        0.019582324343051398,
+        0.023947678839459377
+      ],
+      "relaxed_set_score": 0.1427865905168686
+    },
+    {
+      "frequency_hz": 1.0000000000000002,
+      "spread_deg_s_at_6mNm": 0.0011723841954117034,
+      "historical_neighbor_deg_s": 0.011591072867408693,
+      "score": 0.10114544260248468,
+      "predicted_peak_deg_s_range": [
+        0.017684155758778883,
+        0.021733979351873378
+      ],
+      "relaxed_set_score": 0.14311523339838372
+    },
+    {
+      "frequency_hz": 1.0500000000000003,
+      "spread_deg_s_at_6mNm": 0.0010824227201838826,
+      "historical_neighbor_deg_s": 0.010405555973176217,
+      "score": 0.10402353540494975,
+      "predicted_peak_deg_s_range": [
+        0.016152086287784917,
+        0.019929190624957467
+      ],
+      "relaxed_set_score": 0.14654951705248
+    },
+    {
+      "frequency_hz": 1.1000000000000003,
+      "spread_deg_s_at_6mNm": 0.00100700677377039,
+      "historical_neighbor_deg_s": 0.009220039078943743,
+      "score": 0.10921936069339888,
+      "predicted_peak_deg_s_range": [
+        0.014887053304336784,
+        0.018426800624919384
+      ],
+      "relaxed_set_score": 0.15337212499879935
+    },
+    {
+      "frequency_hz": 1.1500000000000004,
+      "spread_deg_s_at_6mNm": 0.0009427970659851613,
+      "historical_neighbor_deg_s": 0.008034522184711268,
+      "score": 0.1173432650144636,
+      "predicted_peak_deg_s_range": [
+        0.013822928840652376,
+        0.01715449488885917
+      ],
+      "relaxed_set_score": 0.16438045493387993
+    },
+    {
+      "frequency_hz": 1.2000000000000002,
+      "spread_deg_s_at_6mNm": 0.0008874122348489989,
+      "historical_neighbor_deg_s": 0.006849005290478802,
+      "score": 0.12956804633844304,
+      "predicted_peak_deg_s_range": [
+        0.01291389530113763,
+        0.016061472167458055
+      ],
+      "relaxed_set_score": 0.18117533025433963
+    },
+    {
+      "frequency_hz": 1.2500000000000002,
+      "spread_deg_s_at_6mNm": 0.0008391077500691907,
+      "historical_neighbor_deg_s": 0.006390577038098453,
+      "score": 0.13130390965740885,
+      "predicted_peak_deg_s_range": [
+        0.012127201324471433,
+        0.015110997905061352
+      ],
+      "relaxed_set_score": 0.18335430481296047
+    },
+    {
+      "frequency_hz": 1.3000000000000003,
+      "spread_deg_s_at_6mNm": 0.0007965757889245519,
+      "historical_neighbor_deg_s": 0.005932148785718105,
+      "score": 0.13428115472126073,
+      "predicted_peak_deg_s_range": [
+        0.011438807046838749,
+        0.014275843792323158
+      ],
+      "relaxed_set_score": 0.1873270021495298
+    },
+    {
+      "frequency_hz": 1.3500000000000003,
+      "spread_deg_s_at_6mNm": 0.0007588161110615837,
+      "historical_neighbor_deg_s": 0.005473720533337757,
+      "score": 0.1386289465163604,
+      "predicted_peak_deg_s_range": [
+        0.010830660740379831,
+        0.01353539126428453
+      ],
+      "relaxed_set_score": 0.19325848592619996
+    },
+    {
+      "frequency_hz": 1.4000000000000004,
+      "spread_deg_s_at_6mNm": 0.0007250502134786977,
+      "historical_neighbor_deg_s": 0.0050152922809574094,
+      "score": 0.14456788814315863,
+      "predicted_peak_deg_s_range": [
+        0.010288936818850769,
+        0.012873732773536473
+      ],
+      "relaxed_set_score": 0.2014462266256764
+    },
+    {
+      "frequency_hz": 1.4500000000000004,
+      "spread_deg_s_at_6mNm": 0.0006946627480976658,
+      "historical_neighbor_deg_s": 0.004556864028577062,
+      "score": 0.15244315909829398,
+      "predicted_peak_deg_s_range": [
+        0.009802861715733803,
+        0.01227839224610866
+      ],
+      "relaxed_set_score": 0.21236486044456251
+    },
+    {
+      "frequency_hz": 1.5000000000000004,
+      "spread_deg_s_at_6mNm": 0.0006671606122033833,
+      "historical_neighbor_deg_s": 0.004098435776196714,
+      "score": 0.16278420564210921,
+      "predicted_peak_deg_s_range": [
+        0.009363911020949618,
+        0.01173944153736706
+      ],
+      "relaxed_set_score": 0.2267486247121228
+    },
+    {
+      "frequency_hz": 1.5500000000000003,
+      "spread_deg_s_at_6mNm": 0.0006421437894270913,
+      "historical_neighbor_deg_s": 0.0036400075238163677,
+      "score": 0.1764127643213867,
+      "predicted_peak_deg_s_range": [
+        0.00896524781739445,
+        0.011248876997129056
+      ],
+      "relaxed_set_score": 0.2457416810660224
+    },
+    {
+      "frequency_hz": 1.6000000000000003,
+      "spread_deg_s_at_6mNm": 0.0006192841819865523,
+      "historical_neighbor_deg_s": 0.003181579271436021,
+      "score": 0.19464678675349661,
+      "predicted_peak_deg_s_range": [
+        0.00860132170359138,
+        0.010800170992569316
+      ],
+      "relaxed_set_score": 0.271182670733333
+    },
+    {
+      "frequency_hz": 1.6500000000000004,
+      "spread_deg_s_at_6mNm": 0.0005983099887333302,
+      "historical_neighbor_deg_s": 0.003082400251657822,
+      "score": 0.19410522316546602,
+      "predicted_peak_deg_s_range": [
+        0.008267577287787571,
+        0.01038794364473841
+      ],
+      "relaxed_set_score": 0.2704952573655326
+    },
+    {
+      "frequency_hz": 1.7000000000000004,
+      "spread_deg_s_at_6mNm": 0.0005789940028250978,
+      "historical_neighbor_deg_s": 0.0029832212318796226,
+      "score": 0.19408349492749288,
+      "predicted_peak_deg_s_range": [
+        0.007960238775213757,
+        0.010007718762650547
+      ],
+      "relaxed_set_score": 0.27055425063113037
+    },
+    {
+      "frequency_hz": 1.7500000000000004,
+      "spread_deg_s_at_6mNm": 0.0005611447259245868,
+      "historical_neighbor_deg_s": 0.0028840422121014235,
+      "score": 0.19456883244289108,
+      "predicted_peak_deg_s_range": [
+        0.007675748438149599,
+        0.009655739781642692
+      ],
+      "relaxed_set_score": 0.27133929449996075
+    },
+    {
+      "frequency_hz": 1.8000000000000005,
+      "spread_deg_s_at_6mNm": 0.0005445995370197726,
+      "historical_neighbor_deg_s": 0.0027848631923232245,
+      "score": 0.1955570164168279,
+      "predicted_peak_deg_s_range": [
+        0.007411692426980621,
+        0.009328829144610539
+      ],
+      "relaxed_set_score": 0.2728427290072204
+    },
+    {
+      "frequency_hz": 1.8500000000000005,
+      "spread_deg_s_at_6mNm": 0.0005292193808797819,
+      "historical_neighbor_deg_s": 0.002685684172545025,
+      "score": 0.19705197889232062,
+      "predicted_peak_deg_s_range": [
+        0.007165988367235303,
+        0.009024279592295355
+      ],
+      "relaxed_set_score": 0.27506888462688794
+    },
+    {
+      "frequency_hz": 1.9000000000000006,
+      "spread_deg_s_at_6mNm": 0.0005148845947847958,
+      "historical_neighbor_deg_s": 0.002586505152766826,
+      "score": 0.1990657525789251,
+      "predicted_peak_deg_s_range": [
+        0.006936698069123111,
+        0.008739769202652913
+      ],
+      "relaxed_set_score": 0.2780339101828614
+    },
+    {
+      "frequency_hz": 1.9500000000000006,
+      "spread_deg_s_at_6mNm": 0.0005014915978793892,
+      "historical_neighbor_deg_s": 0.002487326132988627,
+      "score": 0.20161875486622494,
+      "predicted_peak_deg_s_range": [
+        0.0067221533761085235,
+        0.008473294322193346
+      ],
+      "relaxed_set_score": 0.28176610352782944
+    },
+    {
+      "frequency_hz": 2.0000000000000004,
+      "spread_deg_s_at_6mNm": 0.000488950241339866,
+      "historical_neighbor_deg_s": 0.0023881471132104278,
+      "score": 0.20474041931301362,
+      "predicted_peak_deg_s_range": [
+        0.006520910125892505,
+        0.0082231161287491
+      ],
+      "relaxed_set_score": 0.28630675540627865
+    },
+    {
+      "frequency_hz": 2.0500000000000007,
+      "spread_deg_s_at_6mNm": 0.00047718166984531655,
+      "historical_neighbor_deg_s": 0.0022889680934322283,
+      "score": 0.2084702146851681,
+      "predicted_peak_deg_s_range": [
+        0.006331711284201982,
+        0.007987717688087618
+      ],
+      "relaxed_set_score": 0.2917115581187067
+    },
+    {
+      "frequency_hz": 2.1000000000000005,
+      "spread_deg_s_at_6mNm": 0.00046611658236260604,
+      "historical_neighbor_deg_s": 0.002189789073654029,
+      "score": 0.21285912326926199,
+      "predicted_peak_deg_s_range": [
+        0.0061534571801028365,
+        0.007765769167230746
+      ],
+      "relaxed_set_score": 0.2980526772265785
+    },
+    {
+      "frequency_hz": 2.150000000000001,
+      "spread_deg_s_at_6mNm": 0.0004556938074967328,
+      "historical_neighbor_deg_s": 0.0020906100538758297,
+      "score": 0.21797169044122391,
+      "predicted_peak_deg_s_range": [
+        0.00598518129034035,
+        0.00755609944500572
+      ],
+      "relaxed_set_score": 0.3054216428688926
+    },
+    {
+      "frequency_hz": 2.2000000000000006,
+      "spread_deg_s_at_6mNm": 0.00044585912865717546,
+      "historical_neighbor_deg_s": 0.0019914310340976315,
+      "score": 0.2238888121271072,
+      "predicted_peak_deg_s_range": [
+        0.00582603039713254,
+        0.0073576727820685904
+      ],
+      "relaxed_set_score": 0.3139332957344679
+    }
+  ],
+  "checks": "Ideal cubic, two input channels and augmented bias transfer checked against direct state-space solve; residue step solver checked on known first-order response",
+  "warnings": [
+    "Finite randomized search can miss feasible members; count is not probability.",
+    "Model structures and search bounds are assumptions; surviving ranges are not proven physical limits.",
+    "No high-frequency vibration diagnosis; omitted dynamics prevent a hardware stability certificate.",
+    "Do not treat the best fitting member per validation record as one globally validated model."
+  ]
+}

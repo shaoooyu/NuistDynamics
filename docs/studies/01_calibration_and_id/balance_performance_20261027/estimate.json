@@ -1,0 +1,196 @@
+{
+  "assumptions": {
+    "mass_kg": 10.0,
+    "height_m": 0.3,
+    "kt_nm_per_a": 0.032,
+    "wheel_j": 0.006632096,
+    "body_j_assumed": [
+      1.0,
+      1.5
+    ],
+    "recovery_s": 0.5
+  },
+  "lean_requirements": [
+    {
+      "lean_deg": 0.5,
+      "gravity_nm": 0.2568219397171449,
+      "gravity_iq_a": 8.025685616160779,
+      "recovery": [
+        {
+          "body_j": 1.0,
+          "peak_torque_nm": 0.46626144995646446,
+          "peak_added_momentum_nms": 0.08351692570815804,
+          "final_added_momentum_nms": 0.0642057992584124
+        },
+        {
+          "body_j": 1.5,
+          "peak_torque_nm": 0.5709812050761243,
+          "peak_added_momentum_nms": 0.09552115861046664,
+          "final_added_momentum_nms": 0.06420579925841197
+        }
+      ]
+    },
+    {
+      "lean_deg": 1,
+      "gravity_nm": 0.5136243214492537,
+      "gravity_iq_a": 16.05076004528918,
+      "recovery": [
+        {
+          "body_j": 1.0,
+          "peak_torque_nm": 0.9325033419278929,
+          "peak_added_momentum_nms": 0.16703085764859688,
+          "final_added_momentum_nms": 0.12840859495648324
+        },
+        {
+          "body_j": 1.5,
+          "peak_torque_nm": 1.1419428521672124,
+          "peak_added_momentum_nms": 0.19103933163713682,
+          "final_added_momentum_nms": 0.128408594956484
+        }
+      ]
+    },
+    {
+      "lean_deg": 3,
+      "gravity_nm": 1.540247192229837,
+      "gravity_iq_a": 48.13272475718241,
+      "recovery": [
+        {
+          "body_j": 1.0,
+          "peak_torque_nm": 2.7968842536657545,
+          "peak_added_momentum_nms": 0.500996782354559,
+          "final_added_momentum_nms": 0.3851296809162345
+        },
+        {
+          "body_j": 1.5,
+          "peak_torque_nm": 3.425202784383713,
+          "peak_added_momentum_nms": 0.5730224667727711,
+          "final_added_momentum_nms": 0.3851296809162355
+        }
+      ]
+    },
+    {
+      "lean_deg": 5,
+      "gravity_nm": 2.5649935090635796,
+      "gravity_iq_a": 80.15604715823686,
+      "recovery": [
+        {
+          "body_j": 1.0,
+          "peak_torque_nm": 4.659388611456775,
+          "peak_added_momentum_nms": 0.834675426480145,
+          "final_added_momentum_nms": 0.6415625462269663
+        },
+        {
+          "body_j": 1.5,
+          "peak_torque_nm": 5.706586162653373,
+          "peak_added_momentum_nms": 0.9547191099432206,
+          "final_added_momentum_nms": 0.6415625462269633
+        }
+      ]
+    },
+    {
+      "lean_deg": 10,
+      "gravity_nm": 5.1104658687377595,
+      "gravity_iq_a": 159.702058398055,
+      "recovery": [
+        {
+          "body_j": 1.0,
+          "peak_torque_nm": 9.29925607352415,
+          "peak_added_momentum_nms": 1.6663614915919853,
+          "final_added_momentum_nms": 1.2801259393011384
+        },
+        {
+          "body_j": 1.5,
+          "peak_torque_nm": 11.393651175917345,
+          "peak_added_momentum_nms": 1.9064570709866855,
+          "final_added_momentum_nms": 1.280125939301137
+        }
+      ]
+    }
+  ],
+  "wheel_capacity": [
+    {
+      "rpm": 600,
+      "momentum_nms": 0.41670688143004503,
+      "energy_j": 13.091232774009425,
+      "seconds_from_rest_at_0_384_nm": 1.0851741703907423,
+      "seconds_from_rest_at_3_nm": 0.138902293810015,
+      "seconds_from_rest_at_5_nm": 0.083341376286009
+    },
+    {
+      "rpm": 1500,
+      "momentum_nms": 1.0417672035751127,
+      "energy_j": 81.8202048375589,
+      "seconds_from_rest_at_0_384_nm": 2.712935425976856,
+      "seconds_from_rest_at_3_nm": 0.34725573452503755,
+      "seconds_from_rest_at_5_nm": 0.20835344071502254
+    },
+    {
+      "rpm": 3000,
+      "momentum_nms": 2.0835344071502253,
+      "energy_j": 327.2808193502356,
+      "seconds_from_rest_at_0_384_nm": 5.425870851953712,
+      "seconds_from_rest_at_3_nm": 0.6945114690500751,
+      "seconds_from_rest_at_5_nm": 0.4167068814300451
+    },
+    {
+      "rpm": 6000,
+      "momentum_nms": 4.167068814300451,
+      "energy_j": 1309.1232774009425,
+      "seconds_from_rest_at_0_384_nm": 10.851741703907424,
+      "seconds_from_rest_at_3_nm": 1.3890229381001502,
+      "seconds_from_rest_at_5_nm": 0.8334137628600902
+    }
+  ],
+  "existing_capture_observations": [
+    {
+      "file": "1.csv",
+      "target_ma": 3000,
+      "first_observed_95_percent_after_first_drive_feedback_ms": 6
+    },
+    {
+      "file": "2.csv",
+      "target_ma": 4000,
+      "first_observed_95_percent_after_first_drive_feedback_ms": 6
+    },
+    {
+      "file": "3-2.csv",
+      "target_ma": 4000,
+      "first_observed_95_percent_after_first_drive_feedback_ms": 6
+    },
+    {
+      "file": "3-3.csv",
+      "target_ma": 4000,
+      "first_observed_95_percent_after_first_drive_feedback_ms": 6
+    },
+    {
+      "file": "3.csv",
+      "target_ma": 4000,
+      "first_observed_95_percent_after_first_drive_feedback_ms": 6
+    },
+    {
+      "file": "4.csv",
+      "target_ma": -3000,
+      "first_observed_95_percent_after_first_drive_feedback_ms": 6
+    },
+    {
+      "file": "5.csv",
+      "target_ma": -4000,
+      "first_observed_95_percent_after_first_drive_feedback_ms": 6
+    },
+    {
+      "file": "6-2.csv",
+      "target_ma": -4000,
+      "first_observed_95_percent_after_first_drive_feedback_ms": 6
+    },
+    {
+      "file": "6-3.csv",
+      "target_ma": -4000,
+      "first_observed_95_percent_after_first_drive_feedback_ms": 6
+    },
+    {
+      "file": "6.csv",
+      "target_ma": -4000,
+      "first_observed_95_percent_after_first_drive_feedback_ms": 6
+    }
+  ]
+}

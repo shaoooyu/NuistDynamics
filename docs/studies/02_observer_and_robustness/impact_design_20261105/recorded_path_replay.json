@@ -1,0 +1,146 @@
+{
+  "source_sha256": "c9bd03e3f437723c7c30e6a89187e190a1a3dd82b768974be0bc7b35463c340e",
+  "rows": [
+    {
+      "rate_low": 10.5,
+      "events": [
+        {
+          "number": 1,
+          "raw_peak_nm": 1.37011550045,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 2,
+          "raw_peak_nm": 1.3064972757,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 3,
+          "raw_peak_nm": 1.13368481275,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 4,
+          "raw_peak_nm": 1.0031865528,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 5,
+          "raw_peak_nm": 1.7465243445,
+          "observed_over_limit_s": 0.248
+        },
+        {
+          "number": 6,
+          "raw_peak_nm": 1.2233801273,
+          "observed_over_limit_s": 0.0
+        }
+      ]
+    },
+    {
+      "rate_low": 11.5,
+      "events": [
+        {
+          "number": 1,
+          "raw_peak_nm": 1.39870422575,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 2,
+          "raw_peak_nm": 1.33544910225,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 3,
+          "raw_peak_nm": 1.16120249465,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 4,
+          "raw_peak_nm": 1.026646703,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 5,
+          "raw_peak_nm": 1.7806753063,
+          "observed_over_limit_s": 0.266
+        },
+        {
+          "number": 6,
+          "raw_peak_nm": 1.2456850515,
+          "observed_over_limit_s": 0.0
+        }
+      ]
+    },
+    {
+      "rate_low": 12.5,
+      "events": [
+        {
+          "number": 1,
+          "raw_peak_nm": 1.42729295105,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 2,
+          "raw_peak_nm": 1.3661813353499999,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 3,
+          "raw_peak_nm": 1.1888052490499998,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 4,
+          "raw_peak_nm": 1.0501792426,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 5,
+          "raw_peak_nm": 1.8148262681,
+          "observed_over_limit_s": 0.28
+        },
+        {
+          "number": 6,
+          "raw_peak_nm": 1.2679899757,
+          "observed_over_limit_s": 0.0
+        }
+      ]
+    },
+    {
+      "rate_low": 14.0,
+      "events": [
+        {
+          "number": 1,
+          "raw_peak_nm": 1.470176039,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 2,
+          "raw_peak_nm": 1.412279685,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 3,
+          "raw_peak_nm": 1.2302248398,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 4,
+          "raw_peak_nm": 1.085478052,
+          "observed_over_limit_s": 0.0
+        },
+        {
+          "number": 5,
+          "raw_peak_nm": 1.874099864,
+          "observed_over_limit_s": 0.294
+        },
+        {
+          "number": 6,
+          "raw_peak_nm": 1.3062851163999998,
+          "observed_over_limit_s": 0.0
+        }
+      ]
+    }
+  ],
+  "interpretation": "Recorded current-controller trajectory only. Candidate current/motion/saturation time are not observed or predicted by this replay."
+}

@@ -1,0 +1,216 @@
+{
+  "audits": [
+    {
+      "allocation": "sensor",
+      "name": "D0_current",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994412307170266,
+      "independent_recurrence_max_difference": 4.298783551348606e-13
+    },
+    {
+      "allocation": "sensor",
+      "name": "S0_static",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994684665846676,
+      "independent_recurrence_max_difference": 3.3506530883187224e-13
+    },
+    {
+      "allocation": "sensor",
+      "name": "K100_L11.5_F1.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994383754835213,
+      "independent_recurrence_max_difference": 1.9895196601282805e-13
+    },
+    {
+      "allocation": "sensor",
+      "name": "K100_L12.5_F1.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994354590740953,
+      "independent_recurrence_max_difference": 5.382361223382759e-13
+    },
+    {
+      "allocation": "sensor",
+      "name": "K100_L14_F1.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994309641657906,
+      "independent_recurrence_max_difference": 4.849454171562684e-13
+    },
+    {
+      "allocation": "sensor",
+      "name": "K108_L12.5_F1.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.999505710695553,
+      "independent_recurrence_max_difference": 2.5579538487363607e-13
+    },
+    {
+      "allocation": "sensor",
+      "name": "K116_L12.5_F1.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9995600938685475,
+      "independent_recurrence_max_difference": 3.2152058793144533e-13
+    },
+    {
+      "allocation": "sensor",
+      "name": "K100_L12.5_F2.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994356208095925,
+      "independent_recurrence_max_difference": 3.304023721284466e-13
+    },
+    {
+      "allocation": "actuator",
+      "name": "D0_current",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994412307174386,
+      "independent_recurrence_max_difference": 4.4231285301066237e-13
+    },
+    {
+      "allocation": "actuator",
+      "name": "S0_static",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994684665847489,
+      "independent_recurrence_max_difference": 4.731770530952417e-13
+    },
+    {
+      "allocation": "actuator",
+      "name": "K100_L11.5_F1.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994383754834416,
+      "independent_recurrence_max_difference": 2.8066438062523957e-13
+    },
+    {
+      "allocation": "actuator",
+      "name": "K100_L12.5_F1.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994354590742739,
+      "independent_recurrence_max_difference": 3.375077994860476e-13
+    },
+    {
+      "allocation": "actuator",
+      "name": "K100_L14_F1.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994309641656528,
+      "independent_recurrence_max_difference": 2.3447910280083306e-13
+    },
+    {
+      "allocation": "actuator",
+      "name": "K108_L12.5_F1.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9995057106954621,
+      "independent_recurrence_max_difference": 3.268496584496461e-13
+    },
+    {
+      "allocation": "actuator",
+      "name": "K116_L12.5_F1.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9995600938684166,
+      "independent_recurrence_max_difference": 3.481659405224491e-13
+    },
+    {
+      "allocation": "actuator",
+      "name": "K100_L12.5_F2.5",
+      "stable_count": 524,
+      "largest_pole_magnitude": 0.9994356208098308,
+      "independent_recurrence_max_difference": 5.027089855502709e-13
+    }
+  ],
+  "ideal_braking": {
+    "assumptions": "Ideal instantaneous max torque 1.6 command-equivalent Nm, linear body, no wheel-speed limit, exact state, no external force after release. Optimistic brake boundary, not a controller guarantee or calibrated physical tilt limit.",
+    "equation": "J*theta_ddot=G*theta-u; q_out < (u_max-G*abs(theta))/sqrt(G*J)",
+    "zero_outward_rate_angle_limit_deg": [
+      1.4929316626613347,
+      1.8492968997928778,
+      2.3510270983232626
+    ],
+    "boundary": [
+      {
+        "angle_deg": 0,
+        "outward_rate_upper_bound_deg_s": [
+          6.1086836429854605,
+          6.4018995749946495,
+          6.7829521547843274
+        ],
+        "screen_outward_rate_upper_bound_deg_s": [
+          6.11921770857018,
+          6.361098885016632,
+          6.743665922551181
+        ],
+        "models_with_positive_braking_margin": 524
+      },
+      {
+        "angle_deg": 0.5,
+        "outward_rate_upper_bound_deg_s": [
+          4.182681796025661,
+          4.666901713327019,
+          5.317131939761594
+        ],
+        "screen_outward_rate_upper_bound_deg_s": [
+          4.182681796025661,
+          4.578506590151585,
+          5.15046125687834
+        ],
+        "models_with_positive_braking_margin": 524
+      },
+      {
+        "angle_deg": 0.8,
+        "outward_rate_upper_bound_deg_s": [
+          2.9189447373800834,
+          3.6280430053147317,
+          4.451515310142334
+        ],
+        "screen_outward_rate_upper_bound_deg_s": [
+          2.9189447373800834,
+          3.5060738158882327,
+          4.224941124389066
+        ],
+        "models_with_positive_braking_margin": 524
+      },
+      {
+        "angle_deg": 1.0,
+        "outward_rate_upper_bound_deg_s": [
+          2.076453364949698,
+          2.9385092110749538,
+          3.877506601338387
+        ],
+        "screen_outward_rate_upper_bound_deg_s": [
+          2.076453364949698,
+          2.793237034211507,
+          3.6079277027295507
+        ],
+        "models_with_positive_braking_margin": 524
+      },
+      {
+        "angle_deg": 1.5,
+        "outward_rate_upper_bound_deg_s": [
+          -0.02977506612626616,
+          1.2121250481980117,
+          2.442484829328523
+        ],
+        "screen_outward_rate_upper_bound_deg_s": [
+          -0.02977506612626616,
+          0.9967368519375754,
+          2.101711547381137
+        ],
+        "models_with_positive_braking_margin": 523
+      },
+      {
+        "angle_deg": 2.0,
+        "outward_rate_upper_bound_deg_s": [
+          -2.1360034972022297,
+          -0.5214892186193709,
+          1.0074630573186583
+        ],
+        "screen_outward_rate_upper_bound_deg_s": [
+          -2.1360034972022297,
+          -0.7821387640916877,
+          0.6115956551407152
+        ],
+        "models_with_positive_braking_margin": 116
+      }
+    ],
+    "constant_max_torque_time_to_1700rpm_change_s": [
+      0.9291744129396862,
+      0.9511985818677047,
+      0.973114770111675
+    ]
+  }
+}

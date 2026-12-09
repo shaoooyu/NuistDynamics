@@ -1,0 +1,1391 @@
+{
+  "status": "OFFLINE PROTOTYPE ONLY",
+  "bias_estimation": "None; gyro bias is assumed zero in this prototype.",
+  "assumptions": [
+    "Exact repeated Euler values are not reused as independent correction observations in the gated alternative.",
+    "Identical values may also be valid static output; the bias stress case exposes resulting drift.",
+    "Initial angle is anchored to the first received Euler. Gaps <=20ms use explicit trapezoidal approximation; larger gaps reset.",
+    "All alternative commands use the recorded old-loop trajectory. They cannot establish improved closed-loop stability or RMS.",
+    "The manual-motion comparison is not independent ground truth; both signals originate in the same IMU."
+  ],
+  "synthetic_checks": {
+    "held_angle_raw_rms_error_deg": 0.03790864782215527,
+    "hold_aware_rms_error_deg": 4.0110468546524133e-07,
+    "constant_angle_gyro_bias_0_02deg_s_drift_after_20s_deg": 0.3999599999999903
+  },
+  "records": [
+    {
+      "source": "experiments\\2026-11-1_identification_next\\raw\\profile_003-2.csv",
+      "samples": 25224,
+      "duration_s": 50.478,
+      "balance_record": true,
+      "angle_gain_nm_per_rad": 104.0400036,
+      "large_angle_updates_count": 3,
+      "raw_max_angle_increment_deg": 0.14784388258269926,
+      "alternatives": {
+        "angle_lowpass_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 13
+          },
+          "angle_disagreement_rms_deg": 0.011958621467783346,
+          "angle_disagreement_mean_deg": -9.1659256182096e-06,
+          "angle_disagreement_max_deg": 0.1449449829108492,
+          "max_angle_increment_deg": 0.0028988996582179527,
+          "shadow_peak_abs_nm": 0.3629004256799365,
+          "raw_peak_abs_nm": 0.437947124,
+          "shadow_raw_difference_rms_nm": 0.021714950579826472,
+          "shadow_raw_difference_mean_nm": -1.664386002634129e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.2734273818,
+          "shadow_max_contiguous_torque_increment_nm": 0.06399355379129991,
+          "raw_release_torque_increment_median_nm": 0.1952003096,
+          "shadow_release_torque_increment_median_nm": 0.01089704136670215,
+          "raw_release_angle_increment_median_deg": 0.09605901322539954,
+          "observer_release_angle_increment_median_deg": 0.001883509299009362
+        },
+        "ordinary_complementary_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 13
+          },
+          "angle_disagreement_rms_deg": 0.005541367839448763,
+          "angle_disagreement_mean_deg": 3.332656900146919e-05,
+          "angle_disagreement_max_deg": 0.11646390566434715,
+          "max_angle_increment_deg": 0.00331830723990484,
+          "shadow_peak_abs_nm": 0.38236753674075347,
+          "raw_peak_abs_nm": 0.437947124,
+          "shadow_raw_difference_rms_nm": 0.010062240794429475,
+          "shadow_raw_difference_mean_nm": 6.051573760501519e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.2734273818,
+          "shadow_max_contiguous_torque_increment_nm": 0.06433063538075269,
+          "raw_release_torque_increment_median_nm": 0.1952003096,
+          "shadow_release_torque_increment_median_nm": 0.011608511601990473,
+          "raw_release_angle_increment_median_deg": 0.09605901322539954,
+          "observer_release_angle_increment_median_deg": 0.002258337311331505
+        },
+        "hold_aware_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 13
+          },
+          "angle_disagreement_rms_deg": 0.011947888030052064,
+          "angle_disagreement_mean_deg": 0.001017606837249306,
+          "angle_disagreement_max_deg": 0.14734137089489854,
+          "max_angle_increment_deg": 0.0017129136493696778,
+          "shadow_peak_abs_nm": 0.4375160847658794,
+          "raw_peak_abs_nm": 0.437947124,
+          "shadow_raw_difference_rms_nm": 0.02169546036763819,
+          "shadow_raw_difference_mean_nm": 0.001847811826814028,
+          "raw_max_contiguous_torque_increment_nm": 0.2734273818,
+          "shadow_max_contiguous_torque_increment_nm": 0.06433063538075269,
+          "raw_release_torque_increment_median_nm": 0.1952003096,
+          "shadow_release_torque_increment_median_nm": 0.009221239301264422,
+          "raw_release_angle_increment_median_deg": 0.09605901322539954,
+          "observer_release_angle_increment_median_deg": 0.0007916026914231309
+        },
+        "angle_lowpass_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 13
+          },
+          "angle_disagreement_rms_deg": 0.023497277949194987,
+          "angle_disagreement_mean_deg": -2.0807016351815687e-05,
+          "angle_disagreement_max_deg": 0.14718291199720712,
+          "max_angle_increment_deg": 0.0009812194133150402,
+          "shadow_peak_abs_nm": 0.2677437496989987,
+          "raw_peak_abs_nm": 0.437947124,
+          "shadow_raw_difference_rms_nm": 0.0426673116798465,
+          "shadow_raw_difference_mean_nm": -3.77822254020283e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.2734273818,
+          "shadow_max_contiguous_torque_increment_nm": 0.06391712605977355,
+          "raw_release_torque_increment_median_nm": 0.1952003096,
+          "shadow_release_torque_increment_median_nm": 0.008652407331578061,
+          "raw_release_angle_increment_median_deg": 0.09605901322539954,
+          "observer_release_angle_increment_median_deg": 0.000635502179792257
+        },
+        "ordinary_complementary_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 13
+          },
+          "angle_disagreement_rms_deg": 0.008089442501767215,
+          "angle_disagreement_mean_deg": 0.00013908689318188456,
+          "angle_disagreement_max_deg": 0.08611695571582355,
+          "max_angle_increment_deg": 0.0017200079564745501,
+          "shadow_peak_abs_nm": 0.33812400464729564,
+          "raw_peak_abs_nm": 0.437947124,
+          "shadow_raw_difference_rms_nm": 0.014689138260413858,
+          "shadow_raw_difference_mean_nm": 0.0002525596298773109,
+          "raw_max_contiguous_torque_increment_nm": 0.2734273818,
+          "shadow_max_contiguous_torque_increment_nm": 0.06430373443635484,
+          "raw_release_torque_increment_median_nm": 0.1952003096,
+          "shadow_release_torque_increment_median_nm": 0.00969609938978297,
+          "raw_release_angle_increment_median_deg": 0.09605901322539954,
+          "observer_release_angle_increment_median_deg": 0.001205154452264719
+        },
+        "hold_aware_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 13
+          },
+          "angle_disagreement_rms_deg": 0.011966001823324388,
+          "angle_disagreement_mean_deg": 0.0011772680678483584,
+          "angle_disagreement_max_deg": 0.14764800094732006,
+          "max_angle_increment_deg": 0.0017127998799173056,
+          "shadow_peak_abs_nm": 0.4383412648802868,
+          "raw_peak_abs_nm": 0.437947124,
+          "shadow_raw_difference_rms_nm": 0.021728352129182893,
+          "shadow_raw_difference_mean_nm": 0.002137731174233204,
+          "raw_max_contiguous_torque_increment_nm": 0.2734273818,
+          "shadow_max_contiguous_torque_increment_nm": 0.06430373641317695,
+          "raw_release_torque_increment_median_nm": 0.1952003096,
+          "shadow_release_torque_increment_median_nm": 0.009197502937991597,
+          "raw_release_angle_increment_median_deg": 0.09605901322539954,
+          "observer_release_angle_increment_median_deg": 0.000793401048739846
+        },
+        "angle_lowpass_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 13
+          },
+          "angle_disagreement_rms_deg": 0.031481654102766134,
+          "angle_disagreement_mean_deg": 3.7859512155474834e-05,
+          "angle_disagreement_max_deg": 0.17241344245162596,
+          "max_angle_increment_deg": 0.00034482688490306213,
+          "shadow_peak_abs_nm": 0.15795488856773274,
+          "raw_peak_abs_nm": 0.437947124,
+          "shadow_raw_difference_rms_nm": 0.0571656661977674,
+          "shadow_raw_difference_mean_nm": 6.874683989682828e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.2734273818,
+          "shadow_max_contiguous_torque_increment_nm": 0.06386397173068309,
+          "raw_release_torque_increment_median_nm": 0.1952003096,
+          "shadow_release_torque_increment_median_nm": 0.007848930562283796,
+          "raw_release_angle_increment_median_deg": 0.09605901322539954,
+          "observer_release_angle_increment_median_deg": 0.0001879017206064933
+        },
+        "ordinary_complementary_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 13
+          },
+          "angle_disagreement_rms_deg": 0.010372560339082165,
+          "angle_disagreement_mean_deg": 0.0005691328715294014,
+          "angle_disagreement_max_deg": 0.10287138665020938,
+          "max_angle_increment_deg": 0.0016631472012774773,
+          "shadow_peak_abs_nm": 0.36791962214865903,
+          "raw_peak_abs_nm": 0.437947124,
+          "shadow_raw_difference_rms_nm": 0.01883491636190971,
+          "shadow_raw_difference_mean_nm": 0.0010334545843691206,
+          "raw_max_contiguous_torque_increment_nm": 0.2734273818,
+          "shadow_max_contiguous_torque_increment_nm": 0.06429233210602858,
+          "raw_release_torque_increment_median_nm": 0.1952003096,
+          "shadow_release_torque_increment_median_nm": 0.009247307152294354,
+          "raw_release_angle_increment_median_deg": 0.09605901322539954,
+          "observer_release_angle_increment_median_deg": 0.0008855583865874126
+        },
+        "hold_aware_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 13
+          },
+          "angle_disagreement_rms_deg": 0.012037242853708122,
+          "angle_disagreement_mean_deg": 0.0017026652506704168,
+          "angle_disagreement_max_deg": 0.14861188127521624,
+          "max_angle_increment_deg": 0.0017186611602042334,
+          "shadow_peak_abs_nm": 0.44028082827440884,
+          "raw_peak_abs_nm": 0.437947124,
+          "shadow_raw_difference_rms_nm": 0.021857714485722594,
+          "shadow_raw_difference_mean_nm": 0.0030917687186522618,
+          "raw_max_contiguous_torque_increment_nm": 0.2734273818,
+          "shadow_max_contiguous_torque_increment_nm": 0.06429547978174317,
+          "raw_release_torque_increment_median_nm": 0.1952003096,
+          "shadow_release_torque_increment_median_nm": 0.009189309365214282,
+          "raw_release_angle_increment_median_deg": 0.09605901322539954,
+          "observer_release_angle_increment_median_deg": 0.0007942599941223162
+        }
+      }
+    },
+    {
+      "source": "experiments\\2026-11-1_identification_next\\raw\\profile_003-3.csv",
+      "samples": 25217,
+      "duration_s": 50.478,
+      "balance_record": true,
+      "angle_gain_nm_per_rad": 104.0400036,
+      "large_angle_updates_count": 4,
+      "raw_max_angle_increment_deg": 0.13992063979386818,
+      "alternatives": {
+        "angle_lowpass_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 20
+          },
+          "angle_disagreement_rms_deg": 0.01669903418597125,
+          "angle_disagreement_mean_deg": 5.397529730221577e-05,
+          "angle_disagreement_max_deg": 0.1371770979581978,
+          "max_angle_increment_deg": 0.002743541959167301,
+          "shadow_peak_abs_nm": 0.3509964772986508,
+          "raw_peak_abs_nm": 0.421741605,
+          "shadow_raw_difference_rms_nm": 0.030322784532991295,
+          "shadow_raw_difference_mean_nm": 9.801053713478825e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.261673897,
+          "shadow_max_contiguous_torque_increment_nm": 0.05905397262045464,
+          "raw_release_torque_increment_median_nm": 0.2182252109,
+          "shadow_release_torque_increment_median_nm": 0.009987080260602889,
+          "raw_release_angle_increment_median_deg": 0.12160804221179097,
+          "observer_release_angle_increment_median_deg": 0.0023844715421839227
+        },
+        "ordinary_complementary_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 20
+          },
+          "angle_disagreement_rms_deg": 0.006714516703293304,
+          "angle_disagreement_mean_deg": -1.809683066176452e-05,
+          "angle_disagreement_max_deg": 0.10737014122857541,
+          "max_angle_increment_deg": 0.0033405843126073716,
+          "shadow_peak_abs_nm": 0.36681339397642565,
+          "raw_peak_abs_nm": 0.421741605,
+          "shadow_raw_difference_rms_nm": 0.012192492150724462,
+          "shadow_raw_difference_mean_nm": -3.286096014748647e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.261673897,
+          "shadow_max_contiguous_torque_increment_nm": 0.05857922283138625,
+          "raw_release_torque_increment_median_nm": 0.2182252109,
+          "shadow_release_torque_increment_median_nm": 0.010936827752945952,
+          "raw_release_angle_increment_median_deg": 0.12160804221179097,
+          "observer_release_angle_increment_median_deg": 0.002690368235959087
+        },
+        "hold_aware_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 20
+          },
+          "angle_disagreement_rms_deg": 0.01402726988348056,
+          "angle_disagreement_mean_deg": 0.0018238323411492016,
+          "angle_disagreement_max_deg": 0.13555950785124568,
+          "max_angle_increment_deg": 0.0017100341066846204,
+          "shadow_peak_abs_nm": 0.42012262233767933,
+          "raw_peak_abs_nm": 0.421741605,
+          "shadow_raw_difference_rms_nm": 0.025471286394528683,
+          "shadow_raw_difference_mean_nm": 0.003311788842939705,
+          "raw_max_contiguous_torque_increment_nm": 0.261673897,
+          "shadow_max_contiguous_torque_increment_nm": 0.05817992658509705,
+          "raw_release_torque_increment_median_nm": 0.2182252109,
+          "shadow_release_torque_increment_median_nm": 0.00864509345523004,
+          "raw_release_angle_increment_median_deg": 0.12160804221179097,
+          "observer_release_angle_increment_median_deg": 0.0009607716781175926
+        },
+        "angle_lowpass_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 20
+          },
+          "angle_disagreement_rms_deg": 0.03362201250003784,
+          "angle_disagreement_mean_deg": 0.00014670731374756102,
+          "angle_disagreement_max_deg": 0.1390846040485072,
+          "max_angle_increment_deg": 0.0009272306936578427,
+          "shadow_peak_abs_nm": 0.2629136511559135,
+          "raw_peak_abs_nm": 0.421741605,
+          "shadow_raw_difference_rms_nm": 0.061052215909628685,
+          "shadow_raw_difference_mean_nm": 0.00026639709905609176,
+          "raw_max_contiguous_torque_increment_nm": 0.261673897,
+          "shadow_max_contiguous_torque_increment_nm": 0.05915662942615335,
+          "raw_release_torque_increment_median_nm": 0.2182252109,
+          "shadow_release_torque_increment_median_nm": 0.008185166536587414,
+          "raw_release_angle_increment_median_deg": 0.12160804221179097,
+          "observer_release_angle_increment_median_deg": 0.000805515175241039
+        },
+        "ordinary_complementary_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 20
+          },
+          "angle_disagreement_rms_deg": 0.009746087034732403,
+          "angle_disagreement_mean_deg": -5.260031233683e-05,
+          "angle_disagreement_max_deg": 0.07692780755327219,
+          "max_angle_increment_deg": 0.0017066372534714042,
+          "shadow_peak_abs_nm": 0.3311825917817161,
+          "raw_peak_abs_nm": 0.421741605,
+          "shadow_raw_difference_rms_nm": 0.017697340690651573,
+          "shadow_raw_difference_mean_nm": -9.551378358741685e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.261673897,
+          "shadow_max_contiguous_torque_increment_nm": 0.05849007678541429,
+          "raw_release_torque_increment_median_nm": 0.2182252109,
+          "shadow_release_torque_increment_median_nm": 0.008669066166127087,
+          "raw_release_angle_increment_median_deg": 0.12160804221179097,
+          "observer_release_angle_increment_median_deg": 0.0013582500943384232
+        },
+        "hold_aware_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 20
+          },
+          "angle_disagreement_rms_deg": 0.014031911430857543,
+          "angle_disagreement_mean_deg": 0.0017962431725610064,
+          "angle_disagreement_max_deg": 0.1353718786711403,
+          "max_angle_increment_deg": 0.0017102072457705932,
+          "shadow_peak_abs_nm": 0.4185277316694362,
+          "raw_peak_abs_nm": 0.421741605,
+          "shadow_raw_difference_rms_nm": 0.025479714704779714,
+          "shadow_raw_difference_mean_nm": 0.003261691310038848,
+          "raw_max_contiguous_torque_increment_nm": 0.261673897,
+          "shadow_max_contiguous_torque_increment_nm": 0.05815731647765271,
+          "raw_release_torque_increment_median_nm": 0.2182252109,
+          "shadow_release_torque_increment_median_nm": 0.00859095148114844,
+          "raw_release_angle_increment_median_deg": 0.12160804221179097,
+          "observer_release_angle_increment_median_deg": 0.000962847861563793
+        },
+        "angle_lowpass_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 20
+          },
+          "angle_disagreement_rms_deg": 0.04445720600488287,
+          "angle_disagreement_mean_deg": 0.0003461982855070923,
+          "angle_disagreement_max_deg": 0.18251668579887523,
+          "max_angle_increment_deg": 0.00036503337159691097,
+          "shadow_peak_abs_nm": 0.16022576014753065,
+          "raw_peak_abs_nm": 0.421741605,
+          "shadow_raw_difference_rms_nm": 0.08072720036451998,
+          "shadow_raw_difference_mean_nm": 0.0006286409082233983,
+          "raw_max_contiguous_torque_increment_nm": 0.261673897,
+          "shadow_max_contiguous_torque_increment_nm": 0.05870178866147388,
+          "raw_release_torque_increment_median_nm": 0.2182252109,
+          "shadow_release_torque_increment_median_nm": 0.008091695999747513,
+          "raw_release_angle_increment_median_deg": 0.12160804221179097,
+          "observer_release_angle_increment_median_deg": 0.0002430381745161577
+        },
+        "ordinary_complementary_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 20
+          },
+          "angle_disagreement_rms_deg": 0.012335354176432495,
+          "angle_disagreement_mean_deg": -0.00013975763857848836,
+          "angle_disagreement_max_deg": 0.09967806924274362,
+          "max_angle_increment_deg": 0.0016807062892113989,
+          "shadow_peak_abs_nm": 0.3606674927607351,
+          "raw_peak_abs_nm": 0.421741605,
+          "shadow_raw_difference_rms_nm": 0.02239903713379587,
+          "shadow_raw_difference_mean_nm": -0.00025377759661186593,
+          "raw_max_contiguous_torque_increment_nm": 0.261673897,
+          "shadow_max_contiguous_torque_increment_nm": 0.05822332675149686,
+          "raw_release_torque_increment_median_nm": 0.2182252109,
+          "shadow_release_torque_increment_median_nm": 0.00858348432607435,
+          "raw_release_angle_increment_median_deg": 0.12160804221179097,
+          "observer_release_angle_increment_median_deg": 0.0010188593496937585
+        },
+        "hold_aware_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 20
+          },
+          "angle_disagreement_rms_deg": 0.014004940624375805,
+          "angle_disagreement_mean_deg": 0.0017194566635346533,
+          "angle_disagreement_max_deg": 0.1347871285302472,
+          "max_angle_increment_deg": 0.0017151689039351572,
+          "shadow_peak_abs_nm": 0.4166555012450763,
+          "raw_peak_abs_nm": 0.421741605,
+          "shadow_raw_difference_rms_nm": 0.025430740018907532,
+          "shadow_raw_difference_mean_nm": 0.0031222592481413547,
+          "raw_max_contiguous_torque_increment_nm": 0.261673897,
+          "shadow_max_contiguous_torque_increment_nm": 0.05815355359878177,
+          "raw_release_torque_increment_median_nm": 0.2182252109,
+          "shadow_release_torque_increment_median_nm": 0.008571317592639266,
+          "raw_release_angle_increment_median_deg": 0.12160804221179097,
+          "observer_release_angle_increment_median_deg": 0.0009645669461996585
+        }
+      }
+    },
+    {
+      "source": "experiments\\2026-11-1_multisine\\raw\\profile_007.csv",
+      "samples": 55949,
+      "duration_s": 111.998,
+      "balance_record": true,
+      "angle_gain_nm_per_rad": 104.0400036,
+      "large_angle_updates_count": 8,
+      "raw_max_angle_increment_deg": 0.1442689233061786,
+      "alternatives": {
+        "angle_lowpass_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.01557873077164403,
+          "angle_disagreement_mean_deg": -2.5342222333516287e-06,
+          "angle_disagreement_max_deg": 0.14144015207937874,
+          "max_angle_increment_deg": 0.002828803041580979,
+          "shadow_peak_abs_nm": 0.36108250351697235,
+          "raw_peak_abs_nm": 0.437958062,
+          "shadow_raw_difference_rms_nm": 0.028288492090332705,
+          "shadow_raw_difference_mean_nm": -4.601743662827441e-06,
+          "raw_max_contiguous_torque_increment_nm": 0.2706529494,
+          "shadow_max_contiguous_torque_increment_nm": 0.05422594366967309,
+          "raw_release_torque_increment_median_nm": 0.200304819,
+          "shadow_release_torque_increment_median_nm": 0.002774693862617435,
+          "raw_release_angle_increment_median_deg": 0.11098779936717026,
+          "observer_release_angle_increment_median_deg": 0.0021762420170658614
+        },
+        "ordinary_complementary_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.006079729978450135,
+          "angle_disagreement_mean_deg": 1.7489644504018224e-05,
+          "angle_disagreement_max_deg": 0.11098833490256628,
+          "max_angle_increment_deg": 0.003062446409504277,
+          "shadow_peak_abs_nm": 0.3688269661144036,
+          "raw_peak_abs_nm": 0.437958062,
+          "shadow_raw_difference_rms_nm": 0.011039820632871459,
+          "shadow_raw_difference_mean_nm": 3.1758406860409346e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.2706529494,
+          "shadow_max_contiguous_torque_increment_nm": 0.05395860545778414,
+          "raw_release_torque_increment_median_nm": 0.200304819,
+          "shadow_release_torque_increment_median_nm": 0.002850037990234991,
+          "raw_release_angle_increment_median_deg": 0.11098779936717026,
+          "observer_release_angle_increment_median_deg": 0.002247649376061939
+        },
+        "hold_aware_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.012371227657759921,
+          "angle_disagreement_mean_deg": 0.0009004497858159343,
+          "angle_disagreement_max_deg": 0.14243345915800507,
+          "max_angle_increment_deg": 0.0018684813210683314,
+          "shadow_peak_abs_nm": 0.4349971609543305,
+          "raw_peak_abs_nm": 0.437958062,
+          "shadow_raw_difference_rms_nm": 0.0224641776582493,
+          "shadow_raw_difference_mean_nm": 0.0016350732942994252,
+          "raw_max_contiguous_torque_increment_nm": 0.2706529494,
+          "shadow_max_contiguous_torque_increment_nm": 0.05395860545778414,
+          "raw_release_torque_increment_median_nm": 0.200304819,
+          "shadow_release_torque_increment_median_nm": 0.0019543415898506528,
+          "raw_release_angle_increment_median_deg": 0.11098779936717026,
+          "observer_release_angle_increment_median_deg": 0.0006368043576969669
+        },
+        "angle_lowpass_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.0316810157770892,
+          "angle_disagreement_mean_deg": -1.6733505460375443e-05,
+          "angle_disagreement_max_deg": 0.14343248136953393,
+          "max_angle_increment_deg": 0.0009562165424613254,
+          "shadow_peak_abs_nm": 0.263213969086113,
+          "raw_peak_abs_nm": 0.437958062,
+          "shadow_raw_difference_rms_nm": 0.05752767522339793,
+          "shadow_raw_difference_mean_nm": -3.0385378873160548e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.2706529494,
+          "shadow_max_contiguous_torque_increment_nm": 0.05407685074696363,
+          "raw_release_torque_increment_median_nm": 0.200304819,
+          "shadow_release_torque_increment_median_nm": 0.0018518252110250827,
+          "raw_release_angle_increment_median_deg": 0.11098779936717026,
+          "observer_release_angle_increment_median_deg": 0.0007355960722695555
+        },
+        "ordinary_complementary_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.008791393107982548,
+          "angle_disagreement_mean_deg": 5.290007202132516e-05,
+          "angle_disagreement_max_deg": 0.0782749012523022,
+          "max_angle_increment_deg": 0.0017877089122219165,
+          "shadow_peak_abs_nm": 0.37005761268403436,
+          "raw_peak_abs_nm": 0.437958062,
+          "shadow_raw_difference_rms_nm": 0.015963768682031396,
+          "shadow_raw_difference_mean_nm": 9.605809939774474e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.2706529494,
+          "shadow_max_contiguous_torque_increment_nm": 0.05393815456821593,
+          "raw_release_torque_increment_median_nm": 0.200304819,
+          "shadow_release_torque_increment_median_nm": 0.0017485874247827674,
+          "raw_release_angle_increment_median_deg": 0.11098779936717026,
+          "observer_release_angle_increment_median_deg": 0.0009932274540215287
+        },
+        "hold_aware_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.012381497208361967,
+          "angle_disagreement_mean_deg": 0.0009426471166358648,
+          "angle_disagreement_max_deg": 0.14240831983850125,
+          "max_angle_increment_deg": 0.001863017897563502,
+          "shadow_peak_abs_nm": 0.43448175761835395,
+          "raw_peak_abs_nm": 0.437958062,
+          "shadow_raw_difference_rms_nm": 0.02248282552534679,
+          "shadow_raw_difference_mean_nm": 0.001711696921514647,
+          "raw_max_contiguous_torque_increment_nm": 0.2706529494,
+          "shadow_max_contiguous_torque_increment_nm": 0.053938155067820216,
+          "raw_release_torque_increment_median_nm": 0.200304819,
+          "shadow_release_torque_increment_median_nm": 0.0019606094277160035,
+          "raw_release_angle_increment_median_deg": 0.11098779936717026,
+          "observer_release_angle_increment_median_deg": 0.0006443789941382276
+        },
+        "angle_lowpass_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.04221152874979753,
+          "angle_disagreement_mean_deg": -7.518384618063465e-05,
+          "angle_disagreement_max_deg": 0.19523599754886278,
+          "max_angle_increment_deg": 0.00039047199509681185,
+          "shadow_peak_abs_nm": 0.15905149462174356,
+          "raw_peak_abs_nm": 0.437958062,
+          "shadow_raw_difference_rms_nm": 0.07664940839294605,
+          "shadow_raw_difference_mean_nm": -0.00013652188160751124,
+          "raw_max_contiguous_torque_increment_nm": 0.2706529494,
+          "shadow_max_contiguous_torque_increment_nm": 0.053903711420148256,
+          "raw_release_torque_increment_median_nm": 0.200304819,
+          "shadow_release_torque_increment_median_nm": 0.0026599512779459707,
+          "raw_release_angle_increment_median_deg": 0.11098779936717026,
+          "observer_release_angle_increment_median_deg": 0.00021932344897984194
+        },
+        "ordinary_complementary_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.010984023588292476,
+          "angle_disagreement_mean_deg": 0.00017617659327580031,
+          "angle_disagreement_max_deg": 0.10587723283254832,
+          "max_angle_increment_deg": 0.001824763649626805,
+          "shadow_peak_abs_nm": 0.3914783627836996,
+          "raw_peak_abs_nm": 0.437958062,
+          "shadow_raw_difference_rms_nm": 0.019945236165388135,
+          "shadow_raw_difference_mean_nm": 0.0003199086137656064,
+          "raw_max_contiguous_torque_increment_nm": 0.2706529494,
+          "shadow_max_contiguous_torque_increment_nm": 0.05392910354543175,
+          "raw_release_torque_increment_median_nm": 0.200304819,
+          "shadow_release_torque_increment_median_nm": 0.0018868044876725193,
+          "raw_release_angle_increment_median_deg": 0.11098779936717026,
+          "observer_release_angle_increment_median_deg": 0.0006949231935851776
+        },
+        "hold_aware_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.012383401165616134,
+          "angle_disagreement_mean_deg": 0.0010608575963194508,
+          "angle_disagreement_max_deg": 0.14207922587767555,
+          "max_angle_increment_deg": 0.0018653260112171182,
+          "shadow_peak_abs_nm": 0.4337041311277556,
+          "raw_peak_abs_nm": 0.437958062,
+          "shadow_raw_difference_rms_nm": 0.02248628280826119,
+          "shadow_raw_difference_mean_nm": 0.0019263483118326697,
+          "raw_max_contiguous_torque_increment_nm": 0.2706529494,
+          "shadow_max_contiguous_torque_increment_nm": 0.05393083252809819,
+          "raw_release_torque_increment_median_nm": 0.200304819,
+          "shadow_release_torque_increment_median_nm": 0.001963874211697747,
+          "raw_release_angle_increment_median_deg": 0.11098779936717026,
+          "observer_release_angle_increment_median_deg": 0.0006463761773229674
+        }
+      }
+    },
+    {
+      "source": "experiments\\2026-11-1_multisine\\raw\\profile_008.csv",
+      "samples": 55930,
+      "duration_s": 111.998,
+      "balance_record": true,
+      "angle_gain_nm_per_rad": 104.0400036,
+      "large_angle_updates_count": 8,
+      "raw_max_angle_increment_deg": 0.14046788290510848,
+      "alternatives": {
+        "angle_lowpass_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 52
+          },
+          "angle_disagreement_rms_deg": 0.014307071828728979,
+          "angle_disagreement_mean_deg": 8.691237593510489e-05,
+          "angle_disagreement_max_deg": 0.13771361418899059,
+          "max_angle_increment_deg": 0.0027542722837782902,
+          "shadow_peak_abs_nm": 0.35285040540169993,
+          "raw_peak_abs_nm": 0.412937552,
+          "shadow_raw_difference_rms_nm": 0.025979362131316342,
+          "shadow_raw_difference_mean_nm": 0.00015781902230875897,
+          "raw_max_contiguous_torque_increment_nm": 0.253360912,
+          "shadow_max_contiguous_torque_increment_nm": 0.068335710997793,
+          "raw_release_torque_increment_median_nm": 0.19123157405,
+          "shadow_release_torque_increment_median_nm": 0.00819094587863794,
+          "raw_release_angle_increment_median_deg": 0.10516630675287413,
+          "observer_release_angle_increment_median_deg": 0.0020621077478304916
+        },
+        "ordinary_complementary_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 52
+          },
+          "angle_disagreement_rms_deg": 0.005722719289905892,
+          "angle_disagreement_mean_deg": 5.2698177753026446e-05,
+          "angle_disagreement_max_deg": 0.10784809192099429,
+          "max_angle_increment_deg": 0.003146507212178725,
+          "shadow_peak_abs_nm": 0.3728305841339434,
+          "raw_peak_abs_nm": 0.412937552,
+          "shadow_raw_difference_rms_nm": 0.010391546124050077,
+          "shadow_raw_difference_mean_nm": 9.569149158510795e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.253360912,
+          "shadow_max_contiguous_torque_increment_nm": 0.0683148508223828,
+          "raw_release_torque_increment_median_nm": 0.19123157405,
+          "shadow_release_torque_increment_median_nm": 0.008354265526871664,
+          "raw_release_angle_increment_median_deg": 0.10516630675287413,
+          "observer_release_angle_increment_median_deg": 0.0022017274750182115
+        },
+        "hold_aware_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 52
+          },
+          "angle_disagreement_rms_deg": 0.012143514446732015,
+          "angle_disagreement_mean_deg": -0.0005630380427654679,
+          "angle_disagreement_max_deg": 0.14206497962090034,
+          "max_angle_increment_deg": 0.0018518598367984257,
+          "shadow_peak_abs_nm": 0.41459232688547343,
+          "raw_peak_abs_nm": 0.412937552,
+          "shadow_raw_difference_rms_nm": 0.022050686760726884,
+          "shadow_raw_difference_mean_nm": -0.0010223873467483065,
+          "raw_max_contiguous_torque_increment_nm": 0.253360912,
+          "shadow_max_contiguous_torque_increment_nm": 0.06830731195671985,
+          "raw_release_torque_increment_median_nm": 0.19123157405,
+          "shadow_release_torque_increment_median_nm": 0.005401867343007571,
+          "raw_release_angle_increment_median_deg": 0.10516630675287413,
+          "observer_release_angle_increment_median_deg": 0.0006733683927566223
+        },
+        "angle_lowpass_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 52
+          },
+          "angle_disagreement_rms_deg": 0.028992638861598703,
+          "angle_disagreement_mean_deg": 0.00022121972449986612,
+          "angle_disagreement_max_deg": 0.14013305857833913,
+          "max_angle_increment_deg": 0.0009342203905217438,
+          "shadow_peak_abs_nm": 0.258910826194339,
+          "raw_peak_abs_nm": 0.412937552,
+          "shadow_raw_difference_rms_nm": 0.052646011227502315,
+          "shadow_raw_difference_mean_nm": 0.00040169976094141333,
+          "raw_max_contiguous_torque_increment_nm": 0.253360912,
+          "shadow_max_contiguous_torque_increment_nm": 0.0683543860465616,
+          "raw_release_torque_increment_median_nm": 0.19123157405,
+          "shadow_release_torque_increment_median_nm": 0.005635210497050569,
+          "raw_release_angle_increment_median_deg": 0.10516630675287413,
+          "observer_release_angle_increment_median_deg": 0.0006979177207388542
+        },
+        "ordinary_complementary_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 52
+          },
+          "angle_disagreement_rms_deg": 0.00832583667416123,
+          "angle_disagreement_mean_deg": 0.0001240788927886846,
+          "angle_disagreement_max_deg": 0.07813884443154875,
+          "max_angle_increment_deg": 0.0017757995157110698,
+          "shadow_peak_abs_nm": 0.35595416293837867,
+          "raw_peak_abs_nm": 0.412937552,
+          "shadow_raw_difference_rms_nm": 0.01511839240017605,
+          "shadow_raw_difference_mean_nm": 0.00022530749318928846,
+          "raw_max_contiguous_torque_increment_nm": 0.253360912,
+          "shadow_max_contiguous_torque_increment_nm": 0.06829186951558784,
+          "raw_release_torque_increment_median_nm": 0.19123157405,
+          "shadow_release_torque_increment_median_nm": 0.006082589786744232,
+          "raw_release_angle_increment_median_deg": 0.10516630675287413,
+          "observer_release_angle_increment_median_deg": 0.0009714143048095843
+        },
+        "hold_aware_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 52
+          },
+          "angle_disagreement_rms_deg": 0.012159421395810785,
+          "angle_disagreement_mean_deg": -0.00044613981173009527,
+          "angle_disagreement_max_deg": 0.14241213757734858,
+          "max_angle_increment_deg": 0.0018451453489542957,
+          "shadow_peak_abs_nm": 0.4172339860127025,
+          "raw_peak_abs_nm": 0.412937552,
+          "shadow_raw_difference_rms_nm": 0.022079571244950406,
+          "shadow_raw_difference_mean_nm": -0.0008101187908247972,
+          "raw_max_contiguous_torque_increment_nm": 0.253360912,
+          "shadow_max_contiguous_torque_increment_nm": 0.06828913703307354,
+          "raw_release_torque_increment_median_nm": 0.19123157405,
+          "shadow_release_torque_increment_median_nm": 0.005408989408245593,
+          "raw_release_angle_increment_median_deg": 0.10516630675287413,
+          "observer_release_angle_increment_median_deg": 0.0006767038272082
+        },
+        "angle_lowpass_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 52
+          },
+          "angle_disagreement_rms_deg": 0.038749932272033744,
+          "angle_disagreement_mean_deg": 0.00032975749507620157,
+          "angle_disagreement_max_deg": 0.1973461344037214,
+          "max_angle_increment_deg": 0.0003946922688072258,
+          "shadow_peak_abs_nm": 0.15893752622811372,
+          "raw_peak_abs_nm": 0.412937552,
+          "shadow_raw_difference_rms_nm": 0.07036370091031968,
+          "shadow_raw_difference_mean_nm": 0.0005987870531898688,
+          "raw_max_contiguous_torque_increment_nm": 0.253360912,
+          "shadow_max_contiguous_torque_increment_nm": 0.0683036686852575,
+          "raw_release_torque_increment_median_nm": 0.19123157405,
+          "shadow_release_torque_increment_median_nm": 0.004726023618349462,
+          "raw_release_angle_increment_median_deg": 0.10516630675287413,
+          "observer_release_angle_increment_median_deg": 0.00021182913943349504
+        },
+        "ordinary_complementary_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 52
+          },
+          "angle_disagreement_rms_deg": 0.010523963255879103,
+          "angle_disagreement_mean_deg": 0.00038127985296483786,
+          "angle_disagreement_max_deg": 0.10165240905142646,
+          "max_angle_increment_deg": 0.001801983581086776,
+          "shadow_peak_abs_nm": 0.37691197714700064,
+          "raw_peak_abs_nm": 0.412937552,
+          "shadow_raw_difference_rms_nm": 0.01910983992770233,
+          "shadow_raw_difference_mean_nm": 0.0006923434433074035,
+          "raw_max_contiguous_torque_increment_nm": 0.253360912,
+          "shadow_max_contiguous_torque_increment_nm": 0.06828962786233854,
+          "raw_release_torque_increment_median_nm": 0.19123157405,
+          "shadow_release_torque_increment_median_nm": 0.005504160577461378,
+          "raw_release_angle_increment_median_deg": 0.10516630675287413,
+          "observer_release_angle_increment_median_deg": 0.0007265854498172641
+        },
+        "hold_aware_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 52
+          },
+          "angle_disagreement_rms_deg": 0.012227506290489295,
+          "angle_disagreement_mean_deg": -3.010216904736714e-05,
+          "angle_disagreement_max_deg": 0.14370627947890688,
+          "max_angle_increment_deg": 0.0018472570762188799,
+          "shadow_peak_abs_nm": 0.4209520367904553,
+          "raw_peak_abs_nm": 0.412937552,
+          "shadow_raw_difference_rms_nm": 0.022203202562085037,
+          "shadow_raw_difference_mean_nm": -5.466074120417173e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.253360912,
+          "shadow_max_contiguous_torque_increment_nm": 0.0682897769652378,
+          "raw_release_torque_increment_median_nm": 0.19123157405,
+          "shadow_release_torque_increment_median_nm": 0.005410876451466096,
+          "raw_release_angle_increment_median_deg": 0.10516630675287413,
+          "observer_release_angle_increment_median_deg": 0.0006787713246321986
+        }
+      }
+    },
+    {
+      "source": "experiments\\2026-11-1_multisine\\raw\\profile_009.csv",
+      "samples": 55953,
+      "duration_s": 111.998,
+      "balance_record": true,
+      "angle_gain_nm_per_rad": 104.0400036,
+      "large_angle_updates_count": 6,
+      "raw_max_angle_increment_deg": 0.10683797008325499,
+      "alternatives": {
+        "angle_lowpass_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 39
+          },
+          "angle_disagreement_rms_deg": 0.011508740476197167,
+          "angle_disagreement_mean_deg": -0.00010118241726692912,
+          "angle_disagreement_max_deg": 0.10474310875496587,
+          "max_angle_increment_deg": 0.0020948621750944293,
+          "shadow_peak_abs_nm": 0.2665586954817872,
+          "raw_peak_abs_nm": 0.32800594,
+          "shadow_raw_difference_rms_nm": 0.020898038402664968,
+          "shadow_raw_difference_mean_nm": -0.00018373114295974234,
+          "raw_max_contiguous_torque_increment_nm": 0.1830954328,
+          "shadow_max_contiguous_torque_increment_nm": 0.08121300496188517,
+          "raw_release_torque_increment_median_nm": 0.16570841680499998,
+          "shadow_release_torque_increment_median_nm": 0.006071486441087183,
+          "raw_release_angle_increment_median_deg": 0.09506491303025447,
+          "observer_release_angle_increment_median_deg": 0.001864034276990075
+        },
+        "ordinary_complementary_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 39
+          },
+          "angle_disagreement_rms_deg": 0.004315977950037714,
+          "angle_disagreement_mean_deg": 2.0709531710005544e-05,
+          "angle_disagreement_max_deg": 0.08128726961877453,
+          "max_angle_increment_deg": 0.002282203622428834,
+          "shadow_peak_abs_nm": 0.2873808222421902,
+          "raw_peak_abs_nm": 0.32800594,
+          "shadow_raw_difference_rms_nm": 0.007837128062057634,
+          "shadow_raw_difference_mean_nm": 3.760520882993356e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.1830954328,
+          "shadow_max_contiguous_torque_increment_nm": 0.0812335796629764,
+          "raw_release_torque_increment_median_nm": 0.16570841680499998,
+          "shadow_release_torque_increment_median_nm": 0.006342775001977739,
+          "raw_release_angle_increment_median_deg": 0.09506491303025447,
+          "observer_release_angle_increment_median_deg": 0.002114737682652505
+        },
+        "hold_aware_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 39
+          },
+          "angle_disagreement_rms_deg": 0.008369209603165452,
+          "angle_disagreement_mean_deg": -0.001018761123881868,
+          "angle_disagreement_max_deg": 0.10342557348296498,
+          "max_angle_increment_deg": 0.0015762149901255246,
+          "shadow_peak_abs_nm": 0.3250267287733258,
+          "raw_peak_abs_nm": 0.32800594,
+          "shadow_raw_difference_rms_nm": 0.01519715072632312,
+          "shadow_raw_difference_mean_nm": -0.00184990782736464,
+          "raw_max_contiguous_torque_increment_nm": 0.1830954328,
+          "shadow_max_contiguous_torque_increment_nm": 0.0811455200727725,
+          "raw_release_torque_increment_median_nm": 0.16570841680499998,
+          "shadow_release_torque_increment_median_nm": 0.007018563927379887,
+          "raw_release_angle_increment_median_deg": 0.09506491303025447,
+          "observer_release_angle_increment_median_deg": 0.0007170456182815237
+        },
+        "angle_lowpass_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 39
+          },
+          "angle_disagreement_rms_deg": 0.023511327359064665,
+          "angle_disagreement_mean_deg": -0.00026915384491004276,
+          "angle_disagreement_max_deg": 0.10627107816997027,
+          "max_angle_increment_deg": 0.0007084738544648178,
+          "shadow_peak_abs_nm": 0.2089015356319598,
+          "raw_peak_abs_nm": 0.32800594,
+          "shadow_raw_difference_rms_nm": 0.04269282316892722,
+          "shadow_raw_difference_mean_nm": -0.0004887404837035308,
+          "raw_max_contiguous_torque_increment_nm": 0.1830954328,
+          "shadow_max_contiguous_torque_increment_nm": 0.08121335261949507,
+          "raw_release_torque_increment_median_nm": 0.16570841680499998,
+          "shadow_release_torque_increment_median_nm": 0.006944194550728731,
+          "raw_release_angle_increment_median_deg": 0.09506491303025447,
+          "observer_release_angle_increment_median_deg": 0.0006316097389115107
+        },
+        "ordinary_complementary_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 39
+          },
+          "angle_disagreement_rms_deg": 0.006188372251164582,
+          "angle_disagreement_mean_deg": 6.835951239484194e-05,
+          "angle_disagreement_max_deg": 0.05719418632025345,
+          "max_angle_increment_deg": 0.001504851065571209,
+          "shadow_peak_abs_nm": 0.28016943959936325,
+          "raw_peak_abs_nm": 0.32800594,
+          "shadow_raw_difference_rms_nm": 0.011237097684346819,
+          "shadow_raw_difference_mean_nm": 0.00012412997913798676,
+          "raw_max_contiguous_torque_increment_nm": 0.1830954328,
+          "shadow_max_contiguous_torque_increment_nm": 0.08117730164517749,
+          "raw_release_torque_increment_median_nm": 0.16570841680499998,
+          "shadow_release_torque_increment_median_nm": 0.006991652514474464,
+          "raw_release_angle_increment_median_deg": 0.09506491303025447,
+          "observer_release_angle_increment_median_deg": 0.0010142211934891922
+        },
+        "hold_aware_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 39
+          },
+          "angle_disagreement_rms_deg": 0.00836123411771481,
+          "angle_disagreement_mean_deg": -0.0009597009761886336,
+          "angle_disagreement_max_deg": 0.10313676138593456,
+          "max_angle_increment_deg": 0.001563929217883972,
+          "shadow_peak_abs_nm": 0.3227289623984087,
+          "raw_peak_abs_nm": 0.32800594,
+          "shadow_raw_difference_rms_nm": 0.015182668515904685,
+          "shadow_raw_difference_mean_nm": -0.0017426640123604717,
+          "raw_max_contiguous_torque_increment_nm": 0.1830954328,
+          "shadow_max_contiguous_torque_increment_nm": 0.08114552007277251,
+          "raw_release_torque_increment_median_nm": 0.16570841680499998,
+          "shadow_release_torque_increment_median_nm": 0.00706205726584043,
+          "raw_release_angle_increment_median_deg": 0.09506491303025447,
+          "observer_release_angle_increment_median_deg": 0.0007021943491254166
+        },
+        "angle_lowpass_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 39
+          },
+          "angle_disagreement_rms_deg": 0.031470636444745036,
+          "angle_disagreement_mean_deg": -0.00045877706872734516,
+          "angle_disagreement_max_deg": 0.140765156946477,
+          "max_angle_increment_deg": 0.0002815303138922943,
+          "shadow_peak_abs_nm": 0.13765058926997115,
+          "raw_peak_abs_nm": 0.32800594,
+          "shadow_raw_difference_rms_nm": 0.057145659886832796,
+          "shadow_raw_difference_mean_nm": -0.0008330660353629014,
+          "raw_max_contiguous_torque_increment_nm": 0.1830954328,
+          "shadow_max_contiguous_torque_increment_nm": 0.08121565944472749,
+          "raw_release_torque_increment_median_nm": 0.16570841680499998,
+          "shadow_release_torque_increment_median_nm": 0.007014143588806646,
+          "raw_release_angle_increment_median_deg": 0.09506491303025447,
+          "observer_release_angle_increment_median_deg": 0.00019071306937446753
+        },
+        "ordinary_complementary_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 39
+          },
+          "angle_disagreement_rms_deg": 0.007664418544046802,
+          "angle_disagreement_mean_deg": 0.00019465278804987714,
+          "angle_disagreement_max_deg": 0.07776346158120932,
+          "max_angle_increment_deg": 0.0015377119769022503,
+          "shadow_peak_abs_nm": 0.2973809866515302,
+          "raw_peak_abs_nm": 0.32800594,
+          "shadow_raw_difference_rms_nm": 0.01391736249495418,
+          "shadow_raw_difference_mean_nm": 0.0003534584386767125,
+          "raw_max_contiguous_torque_increment_nm": 0.1830954328,
+          "shadow_max_contiguous_torque_increment_nm": 0.0811537659509379,
+          "raw_release_torque_increment_median_nm": 0.16570841680499998,
+          "shadow_release_torque_increment_median_nm": 0.007067081650960191,
+          "raw_release_angle_increment_median_deg": 0.09506491303025447,
+          "observer_release_angle_increment_median_deg": 0.000735892560148836
+        },
+        "hold_aware_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 39
+          },
+          "angle_disagreement_rms_deg": 0.008351163669332251,
+          "angle_disagreement_mean_deg": -0.0007590639333473602,
+          "angle_disagreement_max_deg": 0.10244645687081053,
+          "max_angle_increment_deg": 0.0015661376014361288,
+          "shadow_peak_abs_nm": 0.3190627096154851,
+          "raw_peak_abs_nm": 0.32800594,
+          "shadow_raw_difference_rms_nm": 0.015164382186704193,
+          "shadow_raw_difference_mean_nm": -0.001378339120773418,
+          "raw_max_contiguous_torque_increment_nm": 0.1830954328,
+          "shadow_max_contiguous_torque_increment_nm": 0.0811455200727725,
+          "raw_release_torque_increment_median_nm": 0.16570841680499998,
+          "shadow_release_torque_increment_median_nm": 0.007077252123913649,
+          "raw_release_angle_increment_median_deg": 0.09506491303025447,
+          "observer_release_angle_increment_median_deg": 0.0006898374986988117
+        }
+      }
+    },
+    {
+      "source": "experiments\\2026-11-1_multisine\\raw\\profile_010.csv",
+      "samples": 55956,
+      "duration_s": 111.998,
+      "balance_record": true,
+      "angle_gain_nm_per_rad": 104.0400036,
+      "large_angle_updates_count": 6,
+      "raw_max_angle_increment_deg": 0.1356045014025634,
+      "alternatives": {
+        "angle_lowpass_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.013685219564416583,
+          "angle_disagreement_mean_deg": 3.9613891048388966e-07,
+          "angle_disagreement_max_deg": 0.13294559481980384,
+          "max_angle_increment_deg": 0.002658911896395789,
+          "shadow_peak_abs_nm": 0.35421529061135404,
+          "raw_peak_abs_nm": 0.389195621,
+          "shadow_raw_difference_rms_nm": 0.024850177532249017,
+          "shadow_raw_difference_mean_nm": 7.193251234753889e-07,
+          "raw_max_contiguous_torque_increment_nm": 0.2327736581,
+          "shadow_max_contiguous_torque_increment_nm": 0.05516447870520545,
+          "raw_release_torque_increment_median_nm": 0.18804419980000003,
+          "shadow_release_torque_increment_median_nm": 0.007616442930912397,
+          "raw_release_angle_increment_median_deg": 0.10520251493532898,
+          "observer_release_angle_increment_median_deg": 0.002062796200915797
+        },
+        "ordinary_complementary_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.00495683237577529,
+          "angle_disagreement_mean_deg": -8.301546144386816e-05,
+          "angle_disagreement_max_deg": 0.10462601904917665,
+          "max_angle_increment_deg": 0.002880127659603006,
+          "shadow_peak_abs_nm": 0.3879895805156226,
+          "raw_peak_abs_nm": 0.389195621,
+          "shadow_raw_difference_rms_nm": 0.009000817557644123,
+          "shadow_raw_difference_mean_nm": -0.00015074284669612772,
+          "raw_max_contiguous_torque_increment_nm": 0.2327736581,
+          "shadow_max_contiguous_torque_increment_nm": 0.055649409919048105,
+          "raw_release_torque_increment_median_nm": 0.18804419980000003,
+          "shadow_release_torque_increment_median_nm": 0.008356391023517179,
+          "raw_release_angle_increment_median_deg": 0.10520251493532898,
+          "observer_release_angle_increment_median_deg": 0.0024373631291830416
+        },
+        "hold_aware_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.009944306111441687,
+          "angle_disagreement_mean_deg": 0.0005998601335787956,
+          "angle_disagreement_max_deg": 0.13166310531541286,
+          "max_angle_increment_deg": 0.0017105529903697126,
+          "shadow_peak_abs_nm": 0.38798216088814075,
+          "raw_peak_abs_nm": 0.389195621,
+          "shadow_raw_difference_rms_nm": 0.01805727494112658,
+          "shadow_raw_difference_mean_nm": 0.0010892503948355294,
+          "raw_max_contiguous_torque_increment_nm": 0.2327736581,
+          "shadow_max_contiguous_torque_increment_nm": 0.05564940991935452,
+          "raw_release_torque_increment_median_nm": 0.18804419980000003,
+          "shadow_release_torque_increment_median_nm": 0.007330561359758958,
+          "raw_release_angle_increment_median_deg": 0.10520251493532898,
+          "observer_release_angle_increment_median_deg": 0.0008100575028136135
+        },
+        "angle_lowpass_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.02799528743213088,
+          "angle_disagreement_mean_deg": -5.18333984730324e-05,
+          "angle_disagreement_max_deg": 0.13480027511193424,
+          "max_angle_increment_deg": 0.0008986685007461353,
+          "shadow_peak_abs_nm": 0.25960394182406155,
+          "raw_peak_abs_nm": 0.389195621,
+          "shadow_raw_difference_rms_nm": 0.05083497999284384,
+          "shadow_raw_difference_mean_nm": -9.412119024409488e-05,
+          "raw_max_contiguous_torque_increment_nm": 0.2327736581,
+          "shadow_max_contiguous_torque_increment_nm": 0.05471958422320953,
+          "raw_release_torque_increment_median_nm": 0.18804419980000003,
+          "shadow_release_torque_increment_median_nm": 0.007073417136811134,
+          "raw_release_angle_increment_median_deg": 0.10520251493532898,
+          "observer_release_angle_increment_median_deg": 0.0006970699873421365
+        },
+        "ordinary_complementary_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.007129465922148338,
+          "angle_disagreement_mean_deg": -0.00024912288898165896,
+          "angle_disagreement_max_deg": 0.07556951933377123,
+          "max_angle_increment_deg": 0.0016619604327736284,
+          "shadow_peak_abs_nm": 0.39202590576311735,
+          "raw_peak_abs_nm": 0.389195621,
+          "shadow_raw_difference_rms_nm": 0.012945973796150676,
+          "shadow_raw_difference_mean_nm": -0.00045236746033931133,
+          "raw_max_contiguous_torque_increment_nm": 0.2327736581,
+          "shadow_max_contiguous_torque_increment_nm": 0.05562467949874488,
+          "raw_release_torque_increment_median_nm": 0.18804419980000003,
+          "shadow_release_torque_increment_median_nm": 0.007271005575586825,
+          "raw_release_angle_increment_median_deg": 0.10520251493532898,
+          "observer_release_angle_increment_median_deg": 0.001207013746453257
+        },
+        "hold_aware_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.009941242799431359,
+          "angle_disagreement_mean_deg": 0.0004257417923625934,
+          "angle_disagreement_max_deg": 0.13127985938318418,
+          "max_angle_increment_deg": 0.0016987424691228303,
+          "shadow_peak_abs_nm": 0.38764790678231764,
+          "raw_peak_abs_nm": 0.389195621,
+          "shadow_raw_difference_rms_nm": 0.01805171245475689,
+          "shadow_raw_difference_mean_nm": 0.0007730792387589563,
+          "raw_max_contiguous_torque_increment_nm": 0.2327736581,
+          "shadow_max_contiguous_torque_increment_nm": 0.05562492236776138,
+          "raw_release_torque_increment_median_nm": 0.18804419980000003,
+          "shadow_release_torque_increment_median_nm": 0.007334109521802384,
+          "raw_release_angle_increment_median_deg": 0.10520251493532898,
+          "observer_release_angle_increment_median_deg": 0.0007886929362309858
+        },
+        "angle_lowpass_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.037168304684572544,
+          "angle_disagreement_mean_deg": -0.0002861030477646909,
+          "angle_disagreement_max_deg": 0.18175402931909654,
+          "max_angle_increment_deg": 0.00036350805863815576,
+          "shadow_peak_abs_nm": 0.1331013526032292,
+          "raw_peak_abs_nm": 0.389195621,
+          "shadow_raw_difference_rms_nm": 0.0674917172966619,
+          "shadow_raw_difference_mean_nm": -0.0005195175346661081,
+          "raw_max_contiguous_torque_increment_nm": 0.2327736581,
+          "shadow_max_contiguous_torque_increment_nm": 0.054463225059372185,
+          "raw_release_torque_increment_median_nm": 0.18804419980000003,
+          "shadow_release_torque_increment_median_nm": 0.007155512212854719,
+          "raw_release_angle_increment_median_deg": 0.10520251493532898,
+          "observer_release_angle_increment_median_deg": 0.00020950879721618802
+        },
+        "ordinary_complementary_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.008931323192259324,
+          "angle_disagreement_mean_deg": -0.0008314584849757632,
+          "angle_disagreement_max_deg": 0.09577055215231026,
+          "max_angle_increment_deg": 0.0016616527759697182,
+          "shadow_peak_abs_nm": 0.4142449367594848,
+          "raw_peak_abs_nm": 0.389195621,
+          "shadow_raw_difference_rms_nm": 0.01621785941254637,
+          "shadow_raw_difference_mean_nm": -0.001509796088041307,
+          "raw_max_contiguous_torque_increment_nm": 0.2327736581,
+          "shadow_max_contiguous_torque_increment_nm": 0.055614309978624196,
+          "raw_release_torque_increment_median_nm": 0.18804419980000003,
+          "shadow_release_torque_increment_median_nm": 0.0073256322342080266,
+          "raw_release_angle_increment_median_deg": 0.10520251493532898,
+          "observer_release_angle_increment_median_deg": 0.0008425982709317533
+        },
+        "hold_aware_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 42
+          },
+          "angle_disagreement_rms_deg": 0.009937797756087956,
+          "angle_disagreement_mean_deg": -0.00018954459802649414,
+          "angle_disagreement_max_deg": 0.1299974739724707,
+          "max_angle_increment_deg": 0.0016964256221503795,
+          "shadow_peak_abs_nm": 0.39190035937562345,
+          "raw_peak_abs_nm": 0.389195621,
+          "shadow_raw_difference_rms_nm": 0.018045456805127966,
+          "shadow_raw_difference_mean_nm": -0.00034418277975490784,
+          "raw_max_contiguous_torque_increment_nm": 0.2327736581,
+          "shadow_max_contiguous_torque_increment_nm": 0.05562085545981398,
+          "raw_release_torque_increment_median_nm": 0.18804419980000003,
+          "shadow_release_torque_increment_median_nm": 0.007334517908348992,
+          "raw_release_angle_increment_median_deg": 0.10520251493532898,
+          "observer_release_angle_increment_median_deg": 0.0007887650339540615
+        }
+      }
+    },
+    {
+      "source": "experiments\\2026-11-1_imu_check\\raw\\manual_tilt_001.csv",
+      "samples": 14983,
+      "duration_s": 30.004,
+      "balance_record": false,
+      "angle_gain_nm_per_rad": 104.0400036,
+      "large_angle_updates_count": 0,
+      "raw_max_angle_increment_deg": 0.022023924687032823,
+      "alternatives": {
+        "angle_lowpass_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 15
+          },
+          "angle_disagreement_rms_deg": 0.1964512929133334,
+          "angle_disagreement_mean_deg": -0.0013715969745334274,
+          "angle_disagreement_max_deg": 0.43993263089099677,
+          "max_angle_increment_deg": 0.00879865261781472
+        },
+        "ordinary_complementary_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 15
+          },
+          "angle_disagreement_rms_deg": 0.0055276628059911055,
+          "angle_disagreement_mean_deg": 3.482073249678219e-05,
+          "angle_disagreement_max_deg": 0.04020245807142338,
+          "max_angle_increment_deg": 0.009611074517942252
+        },
+        "hold_aware_tau_0.1": {
+          "tau_s": 0.1,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 15
+          },
+          "angle_disagreement_rms_deg": 0.007851050410139523,
+          "angle_disagreement_mean_deg": -0.000509964388008618,
+          "angle_disagreement_max_deg": 0.048979401626702744,
+          "max_angle_increment_deg": 0.00961107419057094
+        },
+        "angle_lowpass_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 15
+          },
+          "angle_disagreement_rms_deg": 0.5636417472331576,
+          "angle_disagreement_mean_deg": -0.004046525061526922,
+          "angle_disagreement_max_deg": 1.083711836991227,
+          "max_angle_increment_deg": 0.007224745579937575
+        },
+        "ordinary_complementary_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 15
+          },
+          "angle_disagreement_rms_deg": 0.011791526556969321,
+          "angle_disagreement_mean_deg": 0.0001041692693049885,
+          "angle_disagreement_max_deg": 0.0772757350486695,
+          "max_angle_increment_deg": 0.00960334666233672
+        },
+        "hold_aware_tau_0.3": {
+          "tau_s": 0.3,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 15
+          },
+          "angle_disagreement_rms_deg": 0.0126178473026581,
+          "angle_disagreement_mean_deg": -0.00043978514284881306,
+          "angle_disagreement_max_deg": 0.0775326248305211,
+          "max_angle_increment_deg": 0.009603339533528923
+        },
+        "angle_lowpass_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "angle_lowpass",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 15
+          },
+          "angle_disagreement_rms_deg": 1.567808190978861,
+          "angle_disagreement_mean_deg": -0.012619970397022253,
+          "angle_disagreement_max_deg": 3.1080460082530093,
+          "max_angle_increment_deg": 0.00621609201650817
+        },
+        "ordinary_complementary_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "ordinary_complementary",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 15
+          },
+          "angle_disagreement_rms_deg": 0.023919230855343903,
+          "angle_disagreement_mean_deg": 0.0003761244676648923,
+          "angle_disagreement_max_deg": 0.10244896083328708,
+          "max_angle_increment_deg": 0.009587613739974968
+        },
+        "hold_aware_tau_1.0": {
+          "tau_s": 1.0,
+          "kind": "hold_aware",
+          "gaps": {
+            "resets_after_large_gap": 0,
+            "short_gap_trapezoid_steps": 15
+          },
+          "angle_disagreement_rms_deg": 0.024299022706390262,
+          "angle_disagreement_mean_deg": -0.0001662058858491273,
+          "angle_disagreement_max_deg": 0.10463874231433702,
+          "max_angle_increment_deg": 0.00958759905633441
+        }
+      }
+    }
+  ]
+}

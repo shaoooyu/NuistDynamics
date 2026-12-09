@@ -1,0 +1,1277 @@
+{
+  "model_sha256": "e9fc285542a85998c45589186f8e259bb176dedc8c656c2d6193e95a6a782307",
+  "baseline": {
+    "name": "K100_W0.0036414",
+    "K": 100.0,
+    "R": 8.0,
+    "Rlow": 14.0,
+    "shelf_hz": 2.5,
+    "V": 3.6414e-05
+  },
+  "rows": [
+    {
+      "K": 88.0,
+      "W": 0.0025,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.4645709655152812,
+        0.68119183711004,
+        1.2156819706253903
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.2686761494257277,
+        0.3220310704285718,
+        0.383347671876254
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.0852670545555485,
+          1.1701822482082367,
+          1.3076929779755362
+        ],
+        "external_q": [
+          0.8881085279002956,
+          0.8988738321030519,
+          0.9203246518863094
+        ],
+        "external_w": [
+          1.2599574094037664,
+          1.2902413389568261,
+          1.3097153822674306
+        ],
+        "u": [
+          0.8982635943513972,
+          0.9453161559511072,
+          1.0535363559162958
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 586.6666666666666,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 88.0,
+      "W": 0.003,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.5709789184661875,
+        0.8548492025512872,
+        1.3963002957611987
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.28965629960034966,
+        0.3378138929591801,
+        0.39128971167567317
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.1553999223984623,
+          1.2516142773324526,
+          1.4038837221592242
+        ],
+        "external_q": [
+          0.9470436248133433,
+          0.9670888686107127,
+          1.0046715281042646
+        ],
+        "external_w": [
+          1.1104226893460707,
+          1.1124481637975565,
+          1.11298688367901
+        ],
+        "u": [
+          0.9559897738967169,
+          1.0167450129350637,
+          1.1474784393912258
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 488.88888888888897,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 88.0,
+      "W": 0.0036414,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.7113003223539751,
+        1.0850432013777382,
+        1.280966236455976
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.31441653252971885,
+        0.3568007595379162,
+        0.4021356362322796
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.2593155184607607,
+          1.3733393279038093,
+          1.5504518170357942
+        ],
+        "external_q": [
+          1.0360605424323994,
+          1.0717467832059981,
+          1.1392946497116223
+        ],
+        "external_w": [
+          0.9251038866778512,
+          0.9393992111055915,
+          0.9566005059180677
+        ],
+        "u": [
+          1.0424021927058604,
+          1.1254968442730977,
+          1.2890691642308938
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 402.77548928067966,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 88.0,
+      "W": 0.0042,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.8346895843618226,
+        1.054764187415501,
+        1.15112817858275
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.33436604683942983,
+        0.3717380085544032,
+        0.4132821924589187
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.365759920526072,
+          1.501570345475876,
+          1.7057802183215458
+        ],
+        "external_q": [
+          1.1288792140998307,
+          1.1832049571892567,
+          1.2864344334571352
+        ],
+        "external_w": [
+          0.8129595544452388,
+          0.8262946553960699,
+          0.8927982370503015
+        ],
+        "u": [
+          1.1315879338130976,
+          1.2391478783569898,
+          1.4377503030498222
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 349.2063492063492,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 88.0,
+      "W": 0.0048,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.788771693982368,
+        0.9329696406500614,
+        1.0040713501071803
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.3531591268521776,
+        0.3859769438237096,
+        0.42184440337527834
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.5012570543725712,
+          1.6681855368175038,
+          1.9115486445309582
+        ],
+        "external_q": [
+          1.2488739319892448,
+          1.330838402500262,
+          1.4847530550114114
+        ],
+        "external_w": [
+          0.7228687587001125,
+          0.7374486112950236,
+          0.9187932974193982
+        ],
+        "u": [
+          1.245874398661571,
+          1.385962927522485,
+          1.6332953514894941
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 305.5555555555556,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 94.0,
+      "W": 0.0025,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.38426529604254905,
+        0.524715044923421,
+        0.758929491515213
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.31874430928654157,
+        0.38730059650926435,
+        0.43950466538701966
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.9652028620178208,
+          0.99229019549798,
+          1.038043465788967
+        ],
+        "external_q": [
+          0.8776124426138856,
+          0.8832832365637728,
+          0.8867225681390276
+        ],
+        "external_w": [
+          1.2569890562597716,
+          1.3017434407637047,
+          1.3368578438173169
+        ],
+        "u": [
+          0.88619006866344,
+          0.8979038349713564,
+          0.922905528508889
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 626.6666666666666,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 94.0,
+      "W": 0.003,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.4690956868504073,
+        0.647929536064393,
+        0.9636816152176141
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.3389684180765263,
+        0.3980359491779538,
+        0.4455542139272108
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.0219033847250285,
+          1.0532523137889838,
+          1.1040939392312865
+        ],
+        "external_q": [
+          0.9340156679355185,
+          0.9393378004512039,
+          0.9470380189191837
+        ],
+        "external_w": [
+          1.1246411222677473,
+          1.1383385684952438,
+          1.1475081951185004
+        ],
+        "u": [
+          0.9362362749905457,
+          0.9538831591611023,
+          0.9889843114497738
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 522.2222222222222,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 94.0,
+      "W": 0.0036414,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.5804816337711441,
+        0.8118392918424842,
+        1.2417817505609816
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.3604757327604912,
+        0.41046691736955615,
+        0.454785023344911
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.1050279052653442,
+          1.1437677774801922,
+          1.2018809420898877
+        ],
+        "external_q": [
+          1.0116979985102468,
+          1.023300162542276,
+          1.0420186791639952
+        ],
+        "external_w": [
+          0.965475489542565,
+          0.9727465564151676,
+          0.9812279180522877
+        ],
+        "u": [
+          1.010151177822916,
+          1.0376701214103687,
+          1.0873619127694019
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 430.23745445890785,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 94.0,
+      "W": 0.0042,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.6788687495773297,
+        0.956817864988539,
+        1.2735610374679127
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.37814273771494555,
+        0.42184440337527834,
+        0.4610448979054104
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.1889849306732172,
+          1.2365698129916534,
+          1.3019810522641668
+        ],
+        "external_q": [
+          1.0911434013276162,
+          1.110825015237838,
+          1.1424537137754436
+        ],
+        "external_w": [
+          0.8458047900326192,
+          0.8597773886980414,
+          0.8782643369244035
+        ],
+        "u": [
+          1.0852903956635638,
+          1.1234660198425908,
+          1.1883060285956724
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 373.015873015873,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 94.0,
+      "W": 0.0048,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.7847381994490754,
+        1.0765049920021688,
+        1.1452106585665165
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.3966756069584341,
+        0.43353725508364943,
+        0.4705966369587935
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.2942018729694016,
+          1.3511770613710956,
+          1.4294229160741205
+        ],
+        "external_q": [
+          1.1917681280265953,
+          1.2251680877791173,
+          1.2735260408945241
+        ],
+        "external_w": [
+          0.7451369643256738,
+          0.7624611349940482,
+          0.7864737521294335
+        ],
+        "u": [
+          1.179982835168855,
+          1.231535459095228,
+          1.3168319878028458
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 326.3888888888889,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 100.0,
+      "W": 0.0025,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.32905912330552045,
+        0.4317384485992493,
+        0.5783928517345447
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.3859769438237096,
+        0.4486101427398621,
+        0.49029788188237056
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.8750695162197232,
+          0.8783995020987869,
+          0.8847044551011721
+        ],
+        "external_q": [
+          0.8720393470296159,
+          0.8761022575574136,
+          0.8834865724848633
+        ],
+        "external_w": [
+          1.2485650553413155,
+          1.304559539591922,
+          1.3528188298336623
+        ],
+        "u": [
+          0.872956917963365,
+          0.8808872696189116,
+          0.8894196998871973
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 666.6666666666666,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 100.0,
+      "W": 0.003,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.40003482231840143,
+        0.5285336039079372,
+        0.7181795679880083
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.4021356362322796,
+        0.454785023344911,
+        0.49704657209931835
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.9258056697967282,
+          0.9279230099134613,
+          0.9317911716756115
+        ],
+        "external_q": [
+          0.9233510379580122,
+          0.9260837431800417,
+          0.930762456735395
+        ],
+        "external_w": [
+          1.1316645352958536,
+          1.156182154483901,
+          1.1760130607362744
+        ],
+        "u": [
+          0.9243080394722153,
+          0.929122258708999,
+          0.9344231750706932
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 555.5555555555557,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 100.0,
+      "W": 0.0036414,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.49283478511396916,
+        0.6564344855061668,
+        0.9067633002333854
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.41897080257156727,
+        0.46739093631806344,
+        0.5038881544565901
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "external_q": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "external_w": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "u": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 457.6994196371359,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 100.0,
+      "W": 0.0042,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.5747591630901924,
+        0.7700469406382071,
+        1.0757303746392823
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.4305840026647978,
+        0.4738243245825809,
+        0.5073441790691394
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.0679782544398508,
+          1.072192202779211,
+          1.0747740259412806
+        ],
+        "external_q": [
+          1.069667395478699,
+          1.0752302439096073,
+          1.078820097257624
+        ],
+        "external_w": [
+          0.8813834598065017,
+          0.8903209657012652,
+          0.9024675160723858
+        ],
+        "u": [
+          1.0657571096410443,
+          1.0717507872421999,
+          1.0767340276585478
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 396.8253968253968,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 100.0,
+      "W": 0.0048,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.6632676625207379,
+        0.8927159098042332,
+        1.2565445504265282
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.4455542139272108,
+        0.48364082255516405,
+        0.5143275025229633
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.1518468154573538,
+          1.1618892911283842,
+          1.1682068389949936
+        ],
+        "external_q": [
+          1.156436350691647,
+          1.1700672702452921,
+          1.1789562982855164
+        ],
+        "external_w": [
+          0.7800068937579401,
+          0.7939965203650226,
+          0.813554443154507
+        ],
+        "u": [
+          1.1472895532433913,
+          1.1616142885631482,
+          1.1728829981619506
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 347.2222222222223,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 106.0,
+      "W": 0.0025,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.2884073234617295,
+        0.36869158841373373,
+        0.4739790521776398
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.4579042636370229,
+        0.5038881544565901,
+        0.5358595138089342
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.7741032530624312,
+          0.800752642970529,
+          0.820616696291902
+        ],
+        "external_q": [
+          0.8685573884506266,
+          0.8769296270381937,
+          0.8845688906627696
+        ],
+        "external_w": [
+          1.2368002301207854,
+          1.3011361052154387,
+          1.3600098119223634
+        ],
+        "u": [
+          0.8558538897942908,
+          0.879776177712754,
+          0.8967312593525171
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 706.6666666666666,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 106.0,
+      "W": 0.003,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.3496484889051285,
+        0.4491085393486699,
+        0.5822707673564219
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.46739093631806344,
+        0.5108239075652135,
+        0.5395348208234235
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.8145864221694578,
+          0.8420955498371889,
+          0.8629456049474341
+        ],
+        "external_q": [
+          0.9140157098776845,
+          0.9227050424440864,
+          0.9294212324453094
+        ],
+        "external_w": [
+          1.1338956810902803,
+          1.167594942665271,
+          1.1970422093474045
+        ],
+        "u": [
+          0.8994071616348853,
+          0.9235367250839439,
+          0.9397863656585702
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 588.888888888889,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 106.0,
+      "W": 0.0036414,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.4294532030466508,
+        0.5546723174076786,
+        0.7265436873072473
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.4803462650233302,
+        0.5178551276356185,
+        0.5469612313822749
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.8729654345581731,
+          0.9028308294331795,
+          0.9241817322348145
+        ],
+        "external_q": [
+          0.9807199538183546,
+          0.9892404229484527,
+          0.9956720646752489
+        ],
+        "external_w": [
+          1.0138671825992664,
+          1.0218168860591175,
+          1.0290244728970654
+        ],
+        "u": [
+          0.9628988205076091,
+          0.9864416302480549,
+          1.0021644331659378
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 485.1613848153641,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 106.0,
+      "W": 0.0042,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.49980012007767444,
+        0.6482000247554132,
+        0.855770854769455
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.49029788188237056,
+        0.5249831287198843,
+        0.550712681899714
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.9308634098664428,
+          0.9630254970632611,
+          0.9849735317267128
+        ],
+        "external_q": [
+          1.0480135216765027,
+          1.055728560481854,
+          1.0618990092454876
+        ],
+        "external_w": [
+          0.9128357866058835,
+          0.9164622773168365,
+          0.9222901981732096
+        ],
+        "u": [
+          1.0264941418878004,
+          1.0497904682828123,
+          1.064374436210978
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 420.6349206349207,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 106.0,
+      "W": 0.0048,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.5758700266594768,
+        0.7496413684240231,
+        0.9963320454721901
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.5004556722568941,
+        0.5322092429573193,
+        0.5582929497858751
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.0019606450710359,
+          1.0362623796323867,
+          1.0596979125783665
+        ],
+        "external_q": [
+          1.1318207571698553,
+          1.1374520897638187,
+          1.1474741506884436
+        ],
+        "external_w": [
+          0.8118285855817717,
+          0.8221193455356026,
+          0.8369593350767442
+        ],
+        "u": [
+          1.105166742904744,
+          1.127546343007766,
+          1.1410903445848395
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 368.0555555555556,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 112.0,
+      "W": 0.0025,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.2570608481419644,
+        0.3226058785877324,
+        0.40399831363458955
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.5214069477191322,
+        0.5544898625423926,
+        0.5777032468542419
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.7041913678844065,
+          0.7435642435568066,
+          0.7737397034867849
+        ],
+        "external_q": [
+          0.8702921097112761,
+          0.8805635302358295,
+          0.8891215433978946
+        ],
+        "external_w": [
+          1.2231665439053243,
+          1.2934727271814965,
+          1.3606057203511635
+        ],
+        "u": [
+          0.8541508895220459,
+          0.8872303388193792,
+          0.9107535886756852
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 746.6666666666667,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 112.0,
+      "W": 0.003,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.3110430485792902,
+        0.3916948921614817,
+        0.4932805839795409
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.5285838377224322,
+        0.5602075355509974,
+        0.581665548055847
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.7384131156905469,
+          0.7804106125715193,
+          0.8119718684799332
+        ],
+        "external_q": [
+          0.9122149818784817,
+          0.9237145094106394,
+          0.9329489501452571
+        ],
+        "external_w": [
+          1.1326470714056942,
+          1.1739132583821346,
+          1.211771220047742
+        ],
+        "u": [
+          0.8932982598514408,
+          0.927817973676359,
+          0.952255860877321
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 622.2222222222223,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 112.0,
+      "W": 0.0036414,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.38120769926232184,
+        0.48200144812047174,
+        0.6111961753433061
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.5358595138089342,
+        0.5679184950601809,
+        0.589671865722628
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.7874303232525759,
+          0.8331060480178667,
+          0.8669568781683709
+        ],
+        "external_q": [
+          0.9729224177986426,
+          0.9858124749810062,
+          0.9962097654465654
+        ],
+        "external_w": [
+          1.0237123572721496,
+          1.0389046849694414,
+          1.053019220107834
+        ],
+        "u": [
+          0.9498608527104118,
+          0.9859880564733177,
+          1.0120411886187168
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 512.6233499935922,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 112.0,
+      "W": 0.0042,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.4429633313142124,
+        0.5618345563002685,
+        0.7163490724726461
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.5469612313822749,
+        0.571813685450133,
+        0.5937162562550132
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.8356625445395205,
+          0.8849061819083884,
+          0.9212745449684827
+        ],
+        "external_q": [
+          1.0333419315910077,
+          1.047633833679458,
+          1.0589256806244904
+        ],
+        "external_w": [
+          0.9379996494453477,
+          0.9386002203380006,
+          0.9403443936760346
+        ],
+        "u": [
+          1.0058665294507587,
+          1.043933778745175,
+          1.0712587807607903
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 444.4444444444445,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 112.0,
+      "W": 0.0048,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.5097365534687159,
+        0.648361822758474,
+        0.8309471494717019
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.5544898625423926,
+        0.5777032468542419,
+        0.5977883861043465
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.8943538442807258,
+          0.9490334645330214,
+          0.9876660689935166
+        ],
+        "external_q": [
+          1.1076054139531837,
+          1.1223950611557383,
+          1.135879981643832
+        ],
+        "external_w": [
+          0.8406414770118226,
+          0.8469623404009774,
+          0.8570083307240267
+        ],
+        "u": [
+          1.0745015162037055,
+          1.1162878196451556,
+          1.1437891683826333
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 388.888888888889,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    }
+  ],
+  "selected": [
+    {
+      "K": 94.0,
+      "W": 0.0036414,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.5804816337711441,
+        0.8118392918424842,
+        1.2417817505609816
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.3604757327604912,
+        0.41046691736955615,
+        0.454785023344911
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.1050279052653442,
+          1.1437677774801922,
+          1.2018809420898877
+        ],
+        "external_q": [
+          1.0116979985102468,
+          1.023300162542276,
+          1.0420186791639952
+        ],
+        "external_w": [
+          0.965475489542565,
+          0.9727465564151676,
+          0.9812279180522877
+        ],
+        "u": [
+          1.010151177822916,
+          1.0376701214103687,
+          1.0873619127694019
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 430.23745445890785,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 100.0,
+      "W": 0.003,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.40003482231840143,
+        0.5285336039079372,
+        0.7181795679880083
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.4021356362322796,
+        0.454785023344911,
+        0.49704657209931835
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.9258056697967282,
+          0.9279230099134613,
+          0.9317911716756115
+        ],
+        "external_q": [
+          0.9233510379580122,
+          0.9260837431800417,
+          0.930762456735395
+        ],
+        "external_w": [
+          1.1316645352958536,
+          1.156182154483901,
+          1.1760130607362744
+        ],
+        "u": [
+          0.9243080394722153,
+          0.929122258708999,
+          0.9344231750706932
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 555.5555555555557,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 100.0,
+      "W": 0.0036414,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.49283478511396916,
+        0.6564344855061668,
+        0.9067633002333854
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.41897080257156727,
+        0.46739093631806344,
+        0.5038881544565901
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "external_q": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "external_w": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "u": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 457.6994196371359,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 100.0,
+      "W": 0.0042,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.5747591630901924,
+        0.7700469406382071,
+        1.0757303746392823
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.4305840026647978,
+        0.4738243245825809,
+        0.5073441790691394
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          1.0679782544398508,
+          1.072192202779211,
+          1.0747740259412806
+        ],
+        "external_q": [
+          1.069667395478699,
+          1.0752302439096073,
+          1.078820097257624
+        ],
+        "external_w": [
+          0.8813834598065017,
+          0.8903209657012652,
+          0.9024675160723858
+        ],
+        "u": [
+          1.0657571096410443,
+          1.0717507872421999,
+          1.0767340276585478
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 396.8253968253968,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 106.0,
+      "W": 0.0036414,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.4294532030466508,
+        0.5546723174076786,
+        0.7265436873072473
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.4803462650233302,
+        0.5178551276356185,
+        0.5469612313822749
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.8729654345581731,
+          0.9028308294331795,
+          0.9241817322348145
+        ],
+        "external_q": [
+          0.9807199538183546,
+          0.9892404229484527,
+          0.9956720646752489
+        ],
+        "external_w": [
+          1.0138671825992664,
+          1.0218168860591175,
+          1.0290244728970654
+        ],
+        "u": [
+          0.9628988205076091,
+          0.9864416302480549,
+          1.0021644331659378
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 485.1613848153641,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    },
+    {
+      "K": 106.0,
+      "W": 0.0042,
+      "stable_models": 32,
+      "slowest_decay_per_s": [
+        0.49980012007767444,
+        0.6482000247554132,
+        0.855770854769455
+      ],
+      "external_angle_peak_frequency_hz": [
+        0.49029788188237056,
+        0.5249831287198843,
+        0.550712681899714
+      ],
+      "peak_norm_ratios": {
+        "external_theta": [
+          0.9308634098664428,
+          0.9630254970632611,
+          0.9849735317267128
+        ],
+        "external_q": [
+          1.0480135216765027,
+          1.055728560481854,
+          1.0618990092454876
+        ],
+        "external_w": [
+          0.9128357866058835,
+          0.9164622773168365,
+          0.9222901981732096
+        ],
+        "u": [
+          1.0264941418878004,
+          1.0497904682828123,
+          1.064374436210978
+        ]
+      },
+      "zero_error_0p1deg_wheel_rpm": 420.6349206349207,
+      "interpretation": "Finite 0.05-3Hz model peak ratios; no measured transient ranking or HF stability certification."
+    }
+  ],
+  "slow_reference_starting_design": {
+    "proposed_added_pole_per_s": [
+      0.02,
+      0.035,
+      0.05
+    ],
+    "quasistatic_integral_gain": [
+      7.282800000000001e-07,
+      1.2744900000000002e-06,
+      1.8207e-06
+    ],
+    "lp_hz": 0.1,
+    "linear_model_checks": [
+      {
+        "target_rate_per_s": 0.02,
+        "ki": 7.282800000000001e-07,
+        "stable_models": 32,
+        "slowest_decay_per_s": [
+          0.021345367053958033,
+          0.02153112517944503,
+          0.021781525116642598
+        ]
+      },
+      {
+        "target_rate_per_s": 0.035,
+        "ki": 1.2744900000000002e-06,
+        "stable_models": 32,
+        "slowest_decay_per_s": [
+          0.039539324377839594,
+          0.040249805049835795,
+          0.04125376724515357
+        ]
+      },
+      {
+        "target_rate_per_s": 0.05,
+        "ki": 1.8207e-06,
+        "stable_models": 32,
+        "slowest_decay_per_s": [
+          0.06038444893688936,
+          0.06229464504328826,
+          0.06521144207033684
+        ]
+      }
+    ],
+    "assumptions": "theta_b_dot = -k_i * lowpass(Omega-Omega_target); DC Omega/theta_b=K/W, fixed equilibrium, no saturation. Pole checks use existing continuous-filter/Pade approximation. These are design seeds, not validated hardware gains."
+  },
+  "reduced_model": "J*s^3+(R-J*W/Jw)*s^2+(K-G)*s+G*W/Jw; assumes no filtering or delays; requires K>G, 0<W<(R*Jw/J)*(1-G/K).",
+  "caveats": [
+    "All models are fitted command-equivalent low-frequency models; no physical COM inferred.",
+    "Pole calculation uses continuous filter prototypes and Pade(1,1) delay approximation.",
+    "The 0.05-3 Hz envelope extrapolates outside the measured 0.55/0.70 Hz plant points.",
+    "Peak norm ratios do not predict the hand-push recovery tail; ranking is not a global optimum."
+  ]
+}
