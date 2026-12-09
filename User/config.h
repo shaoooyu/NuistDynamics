@@ -5,6 +5,9 @@
  * after the actual motor, CH040 and wireless specifications are confirmed. */
 /* Match this value to the TIM7 period when changing the timer setup. */
 #define CONTROL_PERIOD_MS       2U
+#ifndef APP_CONTROL_PHASE_SYNC
+#define APP_CONTROL_PHASE_SYNC 0U
+#endif
 /* Factory fallback modes only. Cutoffs and modes are runtime configuration v5,
  * persisted together. Nonzero dynamic mode requires active feedback filtering. */
 #ifndef APP_RATE_FILTER_ENABLE
@@ -286,6 +289,9 @@
 #endif
 
 /* Select here: 1 = standalone FOC test, 0 = balance application. */
+#ifndef APP_BALANCE_LATENCY
+#define APP_BALANCE_LATENCY 0U
+#endif
 #ifndef APP_FOC_CURRENT_TEST
 #define APP_FOC_CURRENT_TEST     0U
 #endif

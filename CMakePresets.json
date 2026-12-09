@@ -6,15 +6,28 @@
             "hidden": true,
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/${presetName}",
-		    "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
-            "cacheVariables": {
-            }
+            "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
+            "cacheVariables": {}
         },
         {
             "name": "Debug",
             "inherits": "default",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "balance-phase",
+            "inherits": "balance-latency",
+            "cacheVariables": {
+                "CMAKE_C_FLAGS": "-DAPP_BALANCE_LATENCY=1 -DAPP_DEBUG_SAMPLES=488U -DAPP_CONTROL_PHASE_SYNC=1"
+            }
+        },
+        {
+            "name": "balance-latency",
+            "inherits": "Release",
+            "cacheVariables": {
+                "CMAKE_C_FLAGS": "-DAPP_BALANCE_LATENCY=1 -DAPP_DEBUG_SAMPLES=488U"
             }
         },
         {
@@ -29,6 +42,14 @@
         {
             "name": "Debug",
             "configurePreset": "Debug"
+        },
+        {
+            "name": "balance-phase",
+            "configurePreset": "balance-phase"
+        },
+        {
+            "name": "balance-latency",
+            "configurePreset": "balance-latency"
         },
         {
             "name": "Release",

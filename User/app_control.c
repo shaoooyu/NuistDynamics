@@ -826,6 +826,9 @@ void app_control_tick(void)
             enter_fault(APP_FAULT_CONTROL);
             break;
         }
+#if APP_BALANCE_LATENCY
+        driver_motor_latency_ready(driver_imu_data.sequence, driver_imu_data.publish_cycles);
+#endif
         update_rear_outputs(now_ms);
 #if APP_MOVING_REFERENCE_ENABLE
         app_moving_bias_feedback(&app_balance_debug,

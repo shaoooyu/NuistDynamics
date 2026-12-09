@@ -913,6 +913,35 @@ static void dispatch(char *input)
         }
         if (*input++ != ' ') { reply(id, "result=error code=BAD_COMMAND"); return; }
     }
+#if APP_BALANCE_LATENCY
+    if (!strcmp(input, "latency arm")) {
+        driver_motor_latency_arm();
+        reply(id, "result=ok latency=armed");
+        return;
+    }
+    if (!strcmp(input, "latency end")) {
+        driver_motor_latency_end();
+        reply(id, "result=ok latency=frozen");
+        return;
+    }
+    if (!strcmp(input, "latency count")) {
+        reply(id, "result=ok rows=%u", driver_motor_latency_count());
+        return;
+    }
+    if (!strncmp(input, "latency row ", 12)) {
+        char *end;
+        unsigned long i = strtoul(input + 12, &end, 10);
+        driver_motor_latency_t r;
+        if (*end || end == input + 12 || !driver_motor_latency_read(i, &r))
+            reply(id, "result=error code=LATENCY_ROW");
+        else
+            reply(id, "result=ok row=%lu session=%u seq=%u iq=%d imu=%lu pub_tick=%lu tick_ready=%lu ready_req=%lu req_sof=%u req_ack=%u req_cycle=%lu replaced=%lu",
+                  i, r.session, r.sequence, (int)r.iq_2ma * 2, (unsigned long)r.imu_sequence,
+                  (unsigned long)r.publish_to_tick_cycles, (unsigned long)r.tick_to_ready_cycles, (unsigned long)r.ready_to_request_cycles,
+                  r.request_to_sof_us, r.request_to_ack_us, (unsigned long)r.request_cycle, (unsigned long)r.replaced_torque);
+        return;
+    }
+#endif
     if (!strncmp(input,"capture mark ",13)) {
         char *end; errno=0;
         unsigned long label=strtoul(input+13,&end,10);

@@ -128,6 +128,18 @@ bool driver_motor_set_speed(driver_motor_id_t id, float speed_rpm);
 
 /* Called from the fixed 2 ms scheduler. It never waits for a CAN frame. */
 void driver_motor_tick(void);
+typedef struct {
+    uint32_t imu_sequence, publish_to_tick_cycles, tick_to_ready_cycles, ready_to_request_cycles;
+    uint32_t request_cycle, replaced_torque;
+    uint16_t session, sequence, request_to_sof_us, request_to_ack_us;
+    int16_t iq_2ma;
+} driver_motor_latency_t;
+void driver_motor_latency_arm(void);
+void driver_motor_latency_end(void);
+unsigned driver_motor_latency_count(void);
+bool driver_motor_latency_read(unsigned index, driver_motor_latency_t *row);
+void driver_motor_latency_tick_begin(void);
+void driver_motor_latency_ready(uint32_t imu_sequence, uint32_t publish_cycles);
 /* Foreground diagnostic transaction, rear only. word: fffe=status, ffff=start,
  * 0..10=header, 11+=six words per point. No motor/lease changes. */
 bool driver_motor_trace_request(uint16_t word, uint16_t generation);

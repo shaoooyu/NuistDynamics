@@ -66,6 +66,10 @@ setup_state_t setup_state;
 bool fault_latched, enable_requested, ack_seen, running_seen;
 bool setup_sent, stop_confirmed, stop_acked, arm_rx_glitch_seen;
 bool control_sent, diagnostic_tx;
+#if APP_CONTROL_PHASE_SYNC
+bool torque_pending;
+uint32_t replaced_torque;
+#endif
 volatile bool rx_error;
 uint8_t operation, goal;
 uint16_t setup_sequence, control_sequence, ack_sequence;
@@ -98,6 +102,79 @@ static struct {
     volatile uint32_t value;
     bool sent;
 } trace;
+#if APP_BALANCE_LATENCY
+/* TIM7 owns the producer. Foreground reads individual records under PRIMASK.
+ * The message marker is the slot number, unique within one finite capture. */
+enum { LATENCY_ROWS = 96 };
+static struct {
+    driver_motor_latency_t rows[LATENCY_ROWS];
+    uint32_t tick_cycles, ready_cycles, publish_cycles, imu_sequence;
+    uint16_t request_stamp[LATENCY_ROWS];
+    uint8_t ack_slot[256];
+    volatile unsigned count;
+    bool armed, ready, observe_ack;
+} latency;
+
+static void latency_tx_events(void)
+{
+    while (hfdcan1.Instance->TXEFS & FDCAN_TXEFS_EFFL) {
+        FDCAN_TxEventFifoTypeDef e;
+        if (HAL_FDCAN_GetTxEvent(&hfdcan1, &e) != HAL_OK) break;
+        unsigned i = e.MessageMarker;
+        if (i < latency.count && e.Identifier == COMMAND_ID && e.EventType == FDCAN_TX_EVENT)
+            latency.rows[i].request_to_sof_us = (uint16_t)(e.TxTimestamp - latency.request_stamp[i]);
+    }
+}
+
+void driver_motor_latency_arm(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    /* Old events are also drained immediately before each measured submission. */
+    if (initialized) latency_tx_events();
+    latency.count = 0;
+    latency.ready = false;
+    latency.armed = true;
+    latency.observe_ack = true;
+    __set_PRIMASK(mask);
+}
+
+void driver_motor_latency_tick_begin(void)
+{
+    if (latency.armed) latency.tick_cycles = DWT->CYCCNT;
+}
+
+void driver_motor_latency_ready(uint32_t imu_sequence, uint32_t publish_cycles)
+{
+    if (!latency.armed) return;
+    latency.ready_cycles = DWT->CYCCNT;
+    latency.imu_sequence = imu_sequence;
+    latency.publish_cycles = publish_cycles;
+    latency.ready = true;
+}
+
+void driver_motor_latency_end(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    latency.armed = latency.ready = latency.observe_ack = false;
+    if (initialized) latency_tx_events();
+    __set_PRIMASK(mask);
+}
+
+unsigned driver_motor_latency_count(void) { return latency.count; }
+
+bool driver_motor_latency_read(unsigned i, driver_motor_latency_t *row)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    bool ok = i < latency.count;
+    if (ok) *row = latency.rows[i];
+    __set_PRIMASK(mask);
+    return ok;
+}
+
+#endif
 
 static void trace_tick(uint32_t now);
 static volatile driver_motor_diag_t rear_diag;
@@ -124,6 +201,9 @@ static bool arm_speed_allowed(motor_context_t *m, uint32_t now) {
     return fresh(m, now) && near_stopped(m);
 }
 static void transition(motor_context_t *m, setup_state_t state, uint32_t now) {
+#if APP_CONTROL_PHASE_SYNC
+    m->torque_pending = false;
+#endif
     m->setup_state = state; m->state_started_ms = now; m->setup_sent = false;
     m->diag->setup_state = (uint32_t)state;
 }
@@ -189,9 +269,43 @@ static bool transmit(motor_context_t *m, uint32_t id, const uint8_t *data, uint3
     h.DataLength = length; h.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
     h.BitRateSwitch = FDCAN_BRS_OFF; h.FDFormat = FDCAN_CLASSIC_CAN;
     h.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+#if APP_BALANCE_LATENCY
+    bool measure = latency.ready && m->id == DRIVER_MOTOR_REACTION_WHEEL &&
+                   id == m->command_id && m->running_seen && !m->braking;
+    uint32_t request_cycles = 0;
+    uint16_t stamp = 0;
+    if (measure) {
+        latency_tx_events();
+        h.TxEventFifoControl = FDCAN_STORE_TX_EVENTS;
+        h.MessageMarker = latency.count;
+        stamp = (uint16_t)hfdcan1.Instance->TSCV;
+        request_cycles = DWT->CYCCNT;
+    }
+#endif
     if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &h, data) != HAL_OK) {
         ++m->diag->tx_fail; return false;
     }
+#if APP_BALANCE_LATENCY
+    if (measure) {
+        unsigned i = latency.count;
+        latency.request_stamp[i] = stamp;
+        latency.ack_slot[(uint8_t)m->control_sequence] = i;
+        latency.rows[i] = (driver_motor_latency_t){
+            .session = m->setup_sequence, .sequence = m->control_sequence,
+            .request_cycle = request_cycles,
+#if APP_CONTROL_PHASE_SYNC
+            .replaced_torque = m->replaced_torque,
+#endif
+            .iq_2ma = wheel_i16(data), .imu_sequence = latency.imu_sequence,
+            .publish_to_tick_cycles = latency.tick_cycles - latency.publish_cycles,
+            .tick_to_ready_cycles = latency.ready_cycles - latency.tick_cycles,
+            .ready_to_request_cycles = request_cycles - latency.ready_cycles,
+            .request_to_sof_us = UINT16_MAX, .request_to_ack_us = UINT16_MAX
+        };
+        latency.count++;
+        if (latency.count == LATENCY_ROWS) latency.armed = false;
+    }
+#endif
     m->tx_mask = HAL_FDCAN_GetLatestTxFifoQRequestBuffer(&hfdcan1);
     m->tx_started_ms = now;
     m->diagnostic_tx = id == m->setup_id && length == FDCAN_DLC_BYTES_8 && data[0] == 0x70U;
@@ -247,6 +361,9 @@ static bool send_control(motor_context_t *m, uint32_t now) {
     uint8_t data[8];
     wheel_command(data, iq, (uint16_t)(slew / 10U), m->setup_sequence, m->control_sequence);
     if (!transmit(m, m->command_id, data, FDCAN_DLC_BYTES_8, now)) return false;
+#if APP_CONTROL_PHASE_SYNC
+    m->torque_pending = false;
+#endif
     m->diag->last_control_iq_ma = (int32_t)iq * 2;
     m->diag->last_control_sequence = m->control_sequence;
     ++m->control_sequence;
@@ -361,6 +478,10 @@ bool driver_motor_init(const driver_motor_config_t config[DRIVER_MOTOR_COUNT]) {
             FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_RX_FIFO0_MESSAGE_LOST |
             FDCAN_IT_BUS_OFF | FDCAN_IT_ERROR_PASSIVE | FDCAN_IT_ARB_PROTOCOL_ERROR |
             FDCAN_IT_DATA_PROTOCOL_ERROR | FDCAN_IT_RAM_ACCESS_FAILURE, 0U) != HAL_OK ||
+#if APP_BALANCE_LATENCY
+        HAL_FDCAN_ConfigTimestampCounter(&hfdcan1, FDCAN_TIMESTAMP_PRESC_1) != HAL_OK ||
+        HAL_FDCAN_EnableTimestampCounter(&hfdcan1, FDCAN_TIMESTAMP_INTERNAL) != HAL_OK ||
+#endif
         HAL_FDCAN_Start(&hfdcan1) != HAL_OK) return false;
     initialized = true;
     return true;
@@ -444,6 +565,12 @@ bool driver_motor_brake_after_overspeed(void) {
 bool driver_motor_set_torque(driver_motor_id_t id, float torque_nm) {
     motor_context_t *m = motor(id);
     if (!m || !isfinite(torque_nm) || (m->enable_requested && m->speed_mode)) return false;
+#if APP_CONTROL_PHASE_SYNC
+    if (id == DRIVER_MOTOR_REACTION_WHEEL && m->setup_state == SETUP_STREAM && m->running_seen && !m->braking) {
+        if (m->torque_pending) ++m->replaced_torque;
+        m->torque_pending = true;
+    }
+#endif
     m->torque_request_nm = fmaxf(-(m->limit_ma / m->ma_per_nm), fminf((m->limit_ma / m->ma_per_nm), torque_nm));
     return true;
 }
@@ -499,6 +626,10 @@ void driver_motor_tick(void) {
         if (motors[i].configured) reap_tx(&motors[i], now);
     for (unsigned i = 0; i < DRIVER_MOTOR_COUNT; ++i)
         if (motors[i].configured) tick_motor(&motors[i]);
+#if APP_BALANCE_LATENCY
+    latency.ready = false;
+    if (hfdcan1.Instance->TXEFS & FDCAN_TXEFS_EFFL) latency_tx_events();
+#endif
     trace_tick(now); /* Control and STOP have priority over diagnostics. */
 }
 
@@ -591,8 +722,11 @@ static void tick_motor(motor_context_t *m) {
                 m->goal = QUERY; begin_stop(m, false, now);
             }
         }
-        if (m->setup_state == SETUP_STREAM && !m->tx_mask &&
-            (!m->control_sent || (uint32_t)(now-m->last_send_ms) >= m->control_ms)) {
+        bool control_due = !m->control_sent || (uint32_t)(now-m->last_send_ms) >= m->control_ms;
+#if APP_CONTROL_PHASE_SYNC
+        control_due |= m->torque_pending && !m->braking;
+#endif
+        if (m->setup_state == SETUP_STREAM && !m->tx_mask && control_due) {
             uint32_t failures = m->diag->tx_fail;
             if (!send_control(m, now) && m->diag->tx_fail != failures)
                 fault_stop(m, MOTOR_STOP_TX_REJECTED, now);
@@ -663,6 +797,18 @@ void driver_motor_rx(uint32_t flags) {
         if (!foc_feedback_receive(&m->cache, h.Identifier - m->feedback_id, data, now))
             continue;
         uint32_t mask = __get_PRIMASK(); __disable_irq();
+#if APP_BALANCE_LATENCY
+        if (latency.observe_ack && m->id == DRIVER_MOTOR_REACTION_WHEEL && (m->cache.sample.status & SEQUENCE)) {
+            uint16_t seq = m->cache.sample.applied_control_sequence;
+            unsigned i = latency.ack_slot[(uint8_t)seq];
+            driver_motor_latency_t *r = &latency.rows[i];
+            if (i < latency.count && r->sequence == seq && r->session == m->setup_sequence &&
+                r->request_to_ack_us == UINT16_MAX) {
+                uint32_t us = (DWT->CYCCNT - r->request_cycle) / 170U;
+                if (us < UINT16_MAX) r->request_to_ack_us = (uint16_t)us;
+            }
+        }
+#endif
         m->received = m->cache.sample; m->received_ms = now; ++m->received_count; ++m->diag->rx_valid;
         __set_PRIMASK(mask);
     }
