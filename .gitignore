@@ -1,6 +1,19 @@
-build
+# Build outputs & local experiment data (root only; docs/experiments/ is tracked)
+/build/
+/experiments/
+
+# CubeMX & IDE local state
 mx.scratch
 !.settings
 .vscode/
-tests/
-tools/
+
+# Python & host test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.exe
+*.log
+
+# OS metadata
+.DS_Store
+Thumbs.db
