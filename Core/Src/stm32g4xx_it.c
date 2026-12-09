@@ -22,6 +22,9 @@
 #include "stm32g4xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#ifdef REAR_UART
+#include "rear_serial.h"
+#endif
 #include "driver_flash.h"
 #include "driver_comm.h"
 /* USER CODE END Includes */
@@ -317,6 +320,10 @@ void USART2_IRQHandler(void)
 void USART3_IRQHandler(void)
 {
   /* USER CODE BEGIN USART3_IRQn 0 */
+#ifdef REAR_UART
+  RearSerialIRQ();
+  return;
+#endif
 
   /* USER CODE END USART3_IRQn 0 */
   HAL_UART_IRQHandler(&huart3);
@@ -371,6 +378,10 @@ void DMA2_Channel1_IRQHandler(void)
 void DMA2_Channel2_IRQHandler(void)
 {
   /* USER CODE BEGIN DMA2_Channel2_IRQn 0 */
+#ifdef REAR_UART
+  RearSerialRxIRQ();
+  return;
+#endif
 
   /* USER CODE END DMA2_Channel2_IRQn 0 */
   HAL_DMA_IRQHandler(&hdma_usart3_rx);

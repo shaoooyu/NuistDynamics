@@ -127,6 +127,9 @@ bool driver_motor_set_torque(driver_motor_id_t id, float torque_nm);
 bool driver_motor_set_speed(driver_motor_id_t id, float speed_rpm);
 
 /* Called from the fixed 2 ms scheduler. It never waits for a CAN frame. */
+#ifdef REAR_UART
+bool driver_motor_rear_phase(uint8_t data[28],uint32_t *age);
+#endif
 void driver_motor_tick(void);
 typedef struct {
     uint32_t imu_sequence, publish_to_tick_cycles, tick_to_ready_cycles, ready_to_request_cycles;

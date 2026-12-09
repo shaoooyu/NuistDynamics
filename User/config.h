@@ -263,6 +263,8 @@
  * Motor-shaft rpm; no wheel/gear conversion or host tuning override. */
 #define MOTOR_REAR_CONTROL_MS 20U
 #define MOTOR_REAR_ACK_TIMEOUT_MS 60U
+/* Five missed 20 ms speed targets, then the next target and its applied ACK. */
+#define MOTOR_REAR_UART_SPEED_ACK_TIMEOUT_MS 130U
 #define MOTOR_REAR_FEEDBACK_TIMEOUT_MS 80U
 #define MOTOR_REAR_START_TIMEOUT_MS 100U
 #define MOTOR_REAR_SPEED_LIMIT_RPM MOTOR_REAR_TRIP_RPM /* Exclusive: do not command the trip point. */

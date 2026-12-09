@@ -10,6 +10,9 @@
 #include "driver_imu.h"
 #include "driver_motor.h"
 #include "driver_uart.h"
+#ifdef REAR_UART
+#include "rear_serial.h"
+#endif
 #include "main.h"
 
 #include <stdio.h>
@@ -795,6 +798,9 @@ static bool rear_command(char *input, uint32_t id)
     const char *verb = input + 5;
     /* STOP must execute even when the reply queue is full. */
     unsigned reply_slots = !strcmp(verb, "diag") ? 2U : 1U;
+#ifdef REAR_UART
+    if (!strcmp(verb, "diag")) ++reply_slots; /* Additional UART diagnostics line. */
+#endif
     if (strcmp(verb, "stop") && console.head-console.tail + reply_slots >= REPLY_COUNT) {
         ++console.lost; ++console.rejected; return true;
     }
@@ -811,6 +817,21 @@ static bool rear_command(char *input, uint32_t id)
         }
         return true;
     }
+#ifdef REAR_UART
+    if (!strcmp(verb,"phase") || !strcmp(verb,"phase zeros")) {
+        uint8_t d[28]; uint32_t age;
+        if (!driver_motor_rear_phase(d,&age)) reply(id,"result=error code=REAR_PHASE_UNSEEN");
+        else if (!strcmp(verb,"phase zeros"))
+            reply(id,"result=ok age_ms=%lu valid=%u median=%d moving_zero=%d still_zeros=%d,%d,%d span=%u max_diff=%u still_gap_max=%u return_leg_err=%d reject=0x%02x",
+                (unsigned long)age,d[1],(int16_t)(d[6]|d[7]<<8),(int16_t)(d[8]|d[9]<<8),
+                (int16_t)(d[18]|d[19]<<8),(int16_t)(d[20]|d[21]<<8),(int16_t)(d[22]|d[23]<<8),
+                d[10]|d[11]<<8,d[12]|d[13]<<8,d[26]|d[27]<<8,(int16_t)(d[24]|d[25]<<8),d[2]);
+        else reply(id,"result=ok link=UART age_ms=%lu scan=%u valid=%u reject=0x%02x zero=%u median=%d moving_zero=%d span=%u max_diff=%u ms=%u",
+            (unsigned long)age,d[0],d[1],d[2],d[4]|d[5]<<8,(int16_t)(d[6]|d[7]<<8),
+            (int16_t)(d[8]|d[9]<<8),d[10]|d[11]<<8,d[12]|d[13]<<8,d[14]|d[15]<<8);
+        return true;
+    }
+#endif
     if (!strcmp(verb, "status")) {
         uint32_t mask = __get_PRIMASK(); __disable_irq();
         driver_motor_feedback_t f = driver_motor_feedback[DRIVER_MOTOR_REAR_WHEEL];
@@ -832,7 +853,11 @@ static bool rear_command(char *input, uint32_t id)
         uint32_t mask=__get_PRIMASK(); __disable_irq();
         p=driver_motor_protocol_feedback[DRIVER_MOTOR_REAR_WHEEL];
         __set_PRIMASK(mask);
-        reply(id, "result=ok rear=1 state=%lu tx=%lu rx=%lu bad=%lu can_errors=%lu ack_age_ms=%lu iq_cmd_ma=%ld stop_valid=%lu stop=%s peer_status=0x%04X",
+        reply(id, "result=ok rear=1 "
+#ifdef REAR_UART
+            "link=UART "
+#endif
+            "state=%lu tx=%lu rx=%lu bad=%lu can_errors=%lu ack_age_ms=%lu iq_cmd_ma=%ld stop_valid=%lu stop=%s peer_status=0x%04X",
             (unsigned long)d.setup_state, (unsigned long)d.tx_control, (unsigned long)d.rx_valid,
             (unsigned long)d.rx_bad, (unsigned long)d.can_errors, (unsigned long)d.ack_age_ms,
             (long)d.last_control_iq_ma, (unsigned long)d.first_stop.valid,
@@ -843,10 +868,20 @@ static bool rear_command(char *input, uint32_t id)
             p.status, p.status>>8, p.vbus_mv, p.setup_operation, p.setup_result,
             motor_setup_result_name(p.setup_result), d.first_stop.peer.setup_operation,
             d.first_stop.peer.setup_result, motor_setup_result_name(d.first_stop.peer.setup_result));
-        reply(id, "result=ok rear=1 control_mode=%s rpm_cmd_x10=%ld first_mode=%s first_rpm_cmd_x10=%ld tx_setup=%lu tx_stop=%lu",
+        reply(id, "result=ok rear=1 control_mode=%s rpm_cmd_x10=%ld first_mode=%s first_rpm_cmd_x10=%ld tx_setup=%lu tx_stop=%lu first_ack_ms=%lu first_fb_ms=%lu first_tx=%u first_ack=%u",
             d.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.last_control_rpm_x10,
             d.first_stop.speed_mode ? "FOC_SPEED" : "CURRENT", (long)d.first_stop.speed_cmd_rpm_x10,
-            (unsigned long)d.tx_setup, (unsigned long)d.tx_stop);
+            (unsigned long)d.tx_setup, (unsigned long)d.tx_stop,
+            (unsigned long)d.first_stop.ack_age_ms, (unsigned long)d.first_stop.feedback_age_ms,
+            d.first_stop.tx_sequence, d.first_stop.peer.applied_control_sequence);
+#ifdef REAR_UART
+        RearSerialErrors errors;
+        RearSerialGetErrors(&errors);
+        reply(id, "result=ok rear=1 rx_dma=1 ore=%lu fe=%lu ne=%lu pe=%lu packet_bad=%lu dma_late=%lu dma_error=%lu",
+              (unsigned long)errors.overrun, (unsigned long)errors.framing, (unsigned long)errors.noise,
+              (unsigned long)errors.parity, (unsigned long)errors.bad_packet,
+              (unsigned long)errors.dma_late, (unsigned long)errors.dma_error);
+#endif
         return true;
     } else if (!strcmp(verb, "speed")) {
         app_control_rear_status_t s = app_control_rear_status();

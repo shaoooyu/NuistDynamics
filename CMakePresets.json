@@ -1,6 +1,7 @@
 {
     "version": 3,
     "configurePresets": [
+        {"name": "rear-uart", "inherits": "Debug", "binaryDir": "${sourceDir}/build/rear-uart", "cacheVariables": {"REAR_UART": "ON"}},
         {
             "name": "default",
             "hidden": true,
@@ -57,6 +58,7 @@
         }
     ],
     "buildPresets": [
+        {"name": "rear-uart", "configurePreset": "rear-uart"},
         {
             "name": "Debug",
             "configurePreset": "Debug"

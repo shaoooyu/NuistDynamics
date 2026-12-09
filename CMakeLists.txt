@@ -71,6 +71,12 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/comm_policy.c
 )
 
+option(REAR_UART "Use USART3 for the rear wheel and CAN for the flywheel" OFF)
+if(REAR_UART)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE User/rear_serial.c)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE REAR_UART=1 REAR_UART_HOST=1)
+endif()
+
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     User
