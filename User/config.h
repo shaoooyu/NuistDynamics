@@ -301,9 +301,15 @@
 #define FOC_TEST_ILIMIT_MA          4000U /* Independent of the vehicle run limit. */
 #endif
 #define FOC_TEST_CURRENT_MA          3000
+#ifndef FOC_TEST_HIGH_CURRENT_MA
 #define FOC_TEST_HIGH_CURRENT_MA     4000
+#endif
+#ifndef FOC_TEST_DURATION_MS
 #define FOC_TEST_DURATION_MS          500U
+#endif
+#ifndef FOC_TEST_LONG_DURATION_MS
 #define FOC_TEST_LONG_DURATION_MS    1000U
+#endif
 #define FOC_TEST_BASELINE_MS          300U
 #define FOC_TEST_COAST_MS            2000U /* Powered zero-Iq observation. */
 #define FOC_TEST_SLEW_MA_S              0U /* Same reference step as proven test. */

@@ -6,8 +6,9 @@
             "hidden": true,
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/${presetName}",
-            "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
-            "cacheVariables": {}
+		    "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
+            "cacheVariables": {
+            }
         },
         {
             "name": "Debug",
@@ -17,17 +18,34 @@
             }
         },
         {
+            "name": "flywheel-reversal",
+            "inherits": "Debug",
+            "cacheVariables": {
+                "CMAKE_C_FLAGS": "-DAPP_FOC_CURRENT_TEST=1 -DAPP_DEBUG_UART=1 -DFOC_TEST_ILIMIT_MA=6000U -DFOC_TEST_HIGH_CURRENT_MA=6000 -DFOC_TEST_DURATION_MS=500U -DFOC_TEST_LONG_DURATION_MS=1000U"
+            }
+        },
+        {
             "name": "balance-phase",
             "inherits": "balance-latency",
-            "cacheVariables": {
-                "CMAKE_C_FLAGS": "-DAPP_BALANCE_LATENCY=1 -DAPP_DEBUG_SAMPLES=488U -DAPP_CONTROL_PHASE_SYNC=1"
-            }
+            "cacheVariables": {"CMAKE_C_FLAGS": "-DAPP_BALANCE_LATENCY=1 -DAPP_DEBUG_SAMPLES=488U -DAPP_CONTROL_PHASE_SYNC=1"}
         },
         {
             "name": "balance-latency",
             "inherits": "Release",
+            "cacheVariables": {"CMAKE_C_FLAGS": "-DAPP_BALANCE_LATENCY=1 -DAPP_DEBUG_SAMPLES=488U"}
+        },
+        {
+            "name": "flywheel-balance-replay",
+            "inherits": "flywheel-plateau",
             "cacheVariables": {
-                "CMAKE_C_FLAGS": "-DAPP_BALANCE_LATENCY=1 -DAPP_DEBUG_SAMPLES=488U"
+                "CMAKE_C_FLAGS": "-DAPP_FOC_CURRENT_TEST=1 -DAPP_DEBUG_UART=1 -DFOC_TEST_ILIMIT_MA=6000U -DFOC_TEST_HIGH_CURRENT_MA=6000 -DFOC_TEST_DURATION_MS=500U -DFOC_TEST_LONG_DURATION_MS=1000U -DFOC_TEST_PLATEAU=1 -DFOC_TEST_BALANCE_REPLAY=1"
+            }
+        },
+        {
+            "name": "flywheel-plateau",
+            "inherits": "Debug",
+            "cacheVariables": {
+                "CMAKE_C_FLAGS": "-DAPP_FOC_CURRENT_TEST=1 -DAPP_DEBUG_UART=1 -DFOC_TEST_ILIMIT_MA=6000U -DFOC_TEST_HIGH_CURRENT_MA=6000 -DFOC_TEST_DURATION_MS=500U -DFOC_TEST_LONG_DURATION_MS=1000U -DFOC_TEST_PLATEAU=1"
             }
         },
         {
@@ -44,12 +62,24 @@
             "configurePreset": "Debug"
         },
         {
+            "name": "flywheel-reversal",
+            "configurePreset": "flywheel-reversal"
+        },
+        {
             "name": "balance-phase",
             "configurePreset": "balance-phase"
         },
         {
             "name": "balance-latency",
             "configurePreset": "balance-latency"
+        },
+        {
+            "name": "flywheel-balance-replay",
+            "configurePreset": "flywheel-balance-replay"
+        },
+        {
+            "name": "flywheel-plateau",
+            "configurePreset": "flywheel-plateau"
         },
         {
             "name": "Release",

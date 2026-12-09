@@ -103,7 +103,7 @@ static uint32_t tx_mask, tx_started_ms;
 static uint16_t next_sequence, first_sequence, sent_count, ack_sequence;
 static bool pulse_started, ack_seen, running_seen;
 
-enum { STAGE_BASELINE, STAGE_DRIVE, STAGE_COAST, STAGE_UNKNOWN = 255 };
+enum { STAGE_BASELINE, STAGE_DRIVE, STAGE_COAST, STAGE_REVERSE, STAGE_UNKNOWN = 255 };
 typedef struct {
     uint32_t ms, rx_count;
     int32_t rpm_x10;
@@ -122,21 +122,67 @@ static int16_t run_current_ma;
 static uint32_t run_duration_ms;
 /* Offsets in this run's sequence range, set only after successful enqueue.
  * A late feedback is labelled with its accepted command, not today's stage. */
-static uint16_t stage_offset[3];
+static uint16_t stage_offset[4];
 static uint32_t export_index;
 static uint8_t export_header;
 static const char *volatile capture_reason;
 static volatile bool capture_stop_ok, capture_finished;
 
+#if FOC_TEST_PLATEAU
+#if FOC_TEST_BALANCE_REPLAY
+#include "balance_replay_samples.h"
+#endif
+enum { PLATEAU_ENTRY_X10 = 6650, PLATEAU_TRIP_X10 = 8000, PLATEAU_MS = 200,
+       SPINUP_TIMEOUT_MS = 6000 };
+static uint32_t plateau_start_ms;
+static bool reached_plateau;
+#define BENCH_TRIP_X10 PLATEAU_TRIP_X10
+#else
+#define BENCH_TRIP_X10 FOC_TEST_TRIP_RPM_X10
+#endif
+
 static int16_t profile_current(uint8_t profile)
 {
+#if FOC_TEST_PLATEAU
+    static const int16_t targets[] = {500, -500, 1000, -1000};
+    return targets[profile % 4U];
+#else
+    if (profile >= 6U) return profile == 6U ? FOC_TEST_HIGH_CURRENT_MA : -FOC_TEST_HIGH_CURRENT_MA;
     int16_t ma = profile % 3U == 0U ? FOC_TEST_CURRENT_MA : FOC_TEST_HIGH_CURRENT_MA;
     return profile < 3U ? ma : (int16_t)-ma;
+#endif
 }
 
 static uint32_t profile_duration(uint8_t profile)
 {
+#if FOC_TEST_PLATEAU
+    (void)profile;
+    return PLATEAU_MS;
+#else
+    if (profile >= 6U) return FOC_TEST_LONG_DURATION_MS;
     return profile % 3U == 2U ? FOC_TEST_LONG_DURATION_MS : FOC_TEST_DURATION_MS;
+#endif
+}
+
+static int16_t stage_current(uint8_t stage, uint16_t offset)
+{
+#if FOC_TEST_BALANCE_REPLAY
+    if (stage == STAGE_REVERSE) {
+        unsigned index = stage_offset[stage] == UINT16_MAX ? 0U : (uint16_t)(offset - stage_offset[stage]);
+        return index < REPLAY_SAMPLES ? balance_replay_ma[run_profile >= 4U][index] : 0;
+    }
+#else
+    (void)offset;
+#endif
+#if FOC_TEST_PLATEAU
+    if (stage == STAGE_DRIVE) return run_profile < 4U ? FOC_TEST_HIGH_CURRENT_MA : -FOC_TEST_HIGH_CURRENT_MA;
+    if (stage == STAGE_REVERSE) return run_current_ma;
+    return 0;
+#else
+    if (stage == STAGE_DRIVE) return run_current_ma;
+    if (stage == STAGE_REVERSE) return -run_current_ma;
+    return 0;
+#endif
 }
 
 static bool near_stopped(const feedback_t *f)
@@ -154,16 +200,25 @@ static void capture_feedback(const feedback_t *f)
     uint8_t stage = STAGE_UNKNOWN;
     if ((f->flags & SEQUENCE_FLAG) && offset < sent_count) {
         stage = offset >= stage_offset[STAGE_COAST] ? STAGE_COAST :
+                offset >= stage_offset[STAGE_REVERSE] ? STAGE_REVERSE :
                 offset >= stage_offset[STAGE_DRIVE] ? STAGE_DRIVE : STAGE_BASELINE;
     }
+    /* Keep a contiguous feedback record from the plateau onward. Fault and
+     * speed monitoring below also runs during the entire acceleration. */
+#if FOC_TEST_PLATEAU
+    if (stage_offset[STAGE_REVERSE] != UINT16_MAX) {
+#endif
     if (capture_count < FOC_TEST_SAMPLES) {
         capture[capture_count++] = (calibration_sample_t){
             .ms = f->timestamp_ms - started_ms, .rx_count = f->count,
-            .rpm_x10 = f->rpm_x10, .target_ma = stage == STAGE_DRIVE ? run_current_ma : 0,
+            .rpm_x10 = f->rpm_x10, .target_ma = stage_current(stage, offset),
             .iq_2ma = (int16_t)(f->iq_ma / 2), .vq_mv = f->vq_mv, .vbus_mv = f->vbus_mv,
             .sequence = f->sequence, .flags = f->flags, .stage = stage
         };
     } else if (!capture_trip) capture_trip = "capture_full";
+#if FOC_TEST_PLATEAU
+    }
+#endif
     if (capture_trip) return;
     if ((f->flags & (FAULT_FLAG | REJECTED_FLAG | FAULT_CODE_MASK)) ||
         (f->flags & (SESSION_FLAG | ALIGNED_FLAG)) != (SESSION_FLAG | ALIGNED_FLAG))
@@ -171,7 +226,7 @@ static void capture_feedback(const feedback_t *f)
     else if (running_seen && (f->flags & (RUN_FLAG | POWERED_FLAG)) != (RUN_FLAG | POWERED_FLAG))
         capture_trip = "foc_output_lost";
     else if (!(f->flags & SPEED_FLAG)) capture_trip = "speed_invalid";
-    else if (f->rpm_x10 >= FOC_TEST_TRIP_RPM_X10 || f->rpm_x10 <= -FOC_TEST_TRIP_RPM_X10)
+    else if (f->rpm_x10 >= BENCH_TRIP_X10 || f->rpm_x10 <= -BENCH_TRIP_X10)
         capture_trip = "overspeed";
     else if (stage == STAGE_BASELINE && !near_stopped(f)) capture_trip = "baseline_moving";
 }
@@ -273,10 +328,13 @@ static void begin_pulse(uint32_t now)
     seen_feedback = feedback.count;
     started_ms = progress_ms = last_tick_ms = now;
     run_profile = selected_profile;
+#if FOC_TEST_PLATEAU
+    reached_plateau = false;
+#endif
     run_current_ma = profile_current(run_profile);
     run_duration_ms = profile_duration(run_profile);
     stage_offset[STAGE_BASELINE] = 0U;
-    stage_offset[STAGE_DRIVE] = stage_offset[STAGE_COAST] = UINT16_MAX;
+    stage_offset[STAGE_DRIVE] = stage_offset[STAGE_REVERSE] = stage_offset[STAGE_COAST] = UINT16_MAX;
     capture_count = export_index = export_header = 0U;
     capture_trip = NULL;
     capture_finished = false;
@@ -552,18 +610,44 @@ static void service_pulse(uint32_t now)
          (!running_seen && (uint32_t)(now - started_ms) >= FEEDBACK_TIMEOUT_MS))) {
         begin_stop(now, true, "feedback_or_ack_timeout");
     }
+#if FOC_TEST_PLATEAU
+    int64_t along = run_profile < 4U ? feedback.rpm_x10 : -(int64_t)feedback.rpm_x10;
+    if (mode == TEST_ACTIVE && pulse_started && !reached_plateau) {
+        if (along < -1000 || now - started_ms >= FOC_TEST_BASELINE_MS + SPINUP_TIMEOUT_MS)
+            begin_stop(now, true, along < -1000 ? "wrong_direction" : "spinup_timeout");
+        else if (running_seen && stage_offset[STAGE_DRIVE] != UINT16_MAX && along >=
+#if FOC_TEST_BALANCE_REPLAY
+                 (run_profile < 4U ? 3810 : 3780)) {
+#else
+                 PLATEAU_ENTRY_X10) {
+#endif
+            plateau_start_ms = now;
+            reached_plateau = true;
+        }
+    }
+    if (mode == TEST_ACTIVE && reached_plateau && now - plateau_start_ms >= PLATEAU_MS + FOC_TEST_COAST_MS) {
+#else
     if (mode == TEST_ACTIVE && pulse_started &&
         (uint32_t)(now - started_ms) >= FOC_TEST_BASELINE_MS + run_duration_ms + FOC_TEST_COAST_MS) {
+#endif
         bool executed = ack_seen && running_seen;
         begin_stop(now, !executed, executed ? "completed" : "execution_unconfirmed");
     }
     if (mode == TEST_ACTIVE) {
         uint32_t elapsed = (uint32_t)(now - started_ms);
+#if FOC_TEST_PLATEAU
+        uint8_t stage = elapsed < FOC_TEST_BASELINE_MS ? STAGE_BASELINE : STAGE_DRIVE;
+        if (reached_plateau) stage = now - plateau_start_ms < PLATEAU_MS ? STAGE_REVERSE : STAGE_COAST;
+#else
         uint8_t stage = elapsed < FOC_TEST_BASELINE_MS ? STAGE_BASELINE :
                         elapsed < FOC_TEST_BASELINE_MS + run_duration_ms ? STAGE_DRIVE : STAGE_COAST;
-        int16_t current = stage == STAGE_DRIVE ? (int16_t)(run_current_ma / 2) : 0;
+        if (stage == STAGE_DRIVE && run_profile >= 6U &&
+            elapsed >= FOC_TEST_BASELINE_MS + run_duration_ms / 2U)
+            stage = STAGE_REVERSE;
+#endif
+        int16_t current = stage_current(stage, sent_count) / 2;
         uint8_t data[8];
-        wheel_command(data, current, FOC_TEST_SLEW_MA_S / 10U, setup_sequence, next_sequence);
+        wheel_command(data, (int16_t)current, FOC_TEST_SLEW_MA_S / 10U, setup_sequence, next_sequence);
         if (!transmit(COMMAND_ID, data, true, now)) begin_stop(now, true, "tx_full");
         else {
             if (stage_offset[stage] == UINT16_MAX) stage_offset[stage] = sent_count;
@@ -644,7 +728,7 @@ static void receive_commands(void)
         if (commands[i] == '?') {
             status_pending = selection_pending = true;
         }
-        if (commands[i] >= '1' && commands[i] <= '6') selection = commands[i] - '0';
+        if (commands[i] >= '1' && commands[i] <= '8') selection = commands[i] - '0';
         if (commands[i] == 'd') dump = true;
     }
     uint32_t mask = lock();
@@ -688,7 +772,7 @@ static void export_capture(void)
     } else if (export_header == 1U) {
         if (driver_uart_printf("# result reason=%s stop_ok=%u limit_ma=%u trip_rpm_x10=%ld time=host_complete_rx_ms\r\n",
             capture_reason, capture_stop_ok ? 1U : 0U, (unsigned)FOC_TEST_ILIMIT_MA,
-            (long)FOC_TEST_TRIP_RPM_X10)) ++export_header;
+            (long)BENCH_TRIP_X10)) ++export_header;
     } else if (export_header == 2U) {
         if (driver_uart_printf("ms,rx_count,stage,target_ma,iq_ma,vq_mv,vbus_mv,rpm_x10,sequence,flags\r\n")) ++export_header;
     } else if (export_index < capture_count) {
@@ -705,11 +789,17 @@ static void export_capture(void)
 
 static void print_selection(void)
 {
-    if (driver_uart_printf("FOC profile=%u current_ma=%d drive_ms=%lu baseline_ms=%lu coast_ms=%lu limit_ma=%u slew_ma_s=%lu start_rpm_x10=%ld trip_rpm_x10=%ld\r\n",
+    if (driver_uart_printf("FOC profile=%u "
+#if FOC_TEST_BALANCE_REPLAY
+        "bench=replay "
+#elif FOC_TEST_PLATEAU
+        "bench=plateau "
+#endif
+        "current_ma=%d drive_ms=%lu baseline_ms=%lu coast_ms=%lu limit_ma=%u slew_ma_s=%lu start_rpm_x10=%ld trip_rpm_x10=%ld\r\n",
         (unsigned)selected_profile + 1U, (int)profile_current(selected_profile),
         (unsigned long)profile_duration(selected_profile), (unsigned long)FOC_TEST_BASELINE_MS,
         (unsigned long)FOC_TEST_COAST_MS, (unsigned)FOC_TEST_ILIMIT_MA,
-        (unsigned long)FOC_TEST_SLEW_MA_S, (long)FOC_TEST_START_RPM_X10, (long)FOC_TEST_TRIP_RPM_X10))
+        (unsigned long)FOC_TEST_SLEW_MA_S, (long)FOC_TEST_START_RPM_X10, (long)BENCH_TRIP_X10))
         selection_pending = false;
 }
 
@@ -744,7 +834,11 @@ void app_foc_test_process(void)
     receive_commands();
 
     if (prompt_pending) {
-        if (driver_uart_printf("FOC calibration CAN 1M STD v5: boot=auto-init; 1..6=select, g=run, i=init, c=CLEAR, s=STOP, !=ESTOP, ?=status, d=CSV again. Selection does not run. INIT may use 8 A.\r\n")) {
+#if FOC_TEST_PLATEAU
+        if (driver_uart_printf("FOC plateau bench: 1..4 positive rpm, 5..8 negative rpm; +500/-500/+1000/-1000 mA. g=run, s=STOP.\r\n")) {
+#else
+        if (driver_uart_printf("FOC calibration CAN 1M STD v5: boot=auto-init; 1..6=pulse, 7..8=reversal, g=run, i=init, c=CLEAR, s=STOP, !=ESTOP, ?=status, d=CSV again. Selection does not run. INIT may use 8 A.\r\n")) {
+#endif
             prompt_pending = false;
         }
         return;
