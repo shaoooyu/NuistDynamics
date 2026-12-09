@@ -200,7 +200,7 @@ LQR shadow/on 使用 NDB3（164 字节）、schema 8；OFF 仍使用旧 schema�
 `lqr_previous_nm, lqr_raw_nm, lqr_limited_nm, lqr_reference_rad, lqr_wheel_rad_s, lqr_legacy_nm`；
 108 为 uint32 `lqr_flags`；112/116 为 float `slow_applied_rad, slow_next_rad`；120 为 uint32 `slow_flags`；
 124～140 为原五个 observer float；144 为 uint32 `observer_flags`。
-`# lqr` 记录算法 `incremental_172_v1` 及实际的 memory、angle、rate、wheel 系数。四项均受 `lqr.response_scale` 影响，wheel 另乘 `lqr.wheel_scale`。历史文件缺少倍率字段时按 1 核对。 [LQR](LQR.md) · [响应倍率](LQR_RESPONSE.md)
+`# lqr` 当前记录算法 `incremental_feedback_v2` 及实际的 memory、angle、rate、wheel 系数；分析工具兼容旧 `incremental_172_v1`。配置中的feedback_profile区分原172(0)、J1(1)、RF2(2)、D116收缩50%/D50(3)；RF2/D50要求新算法标签。四项均受 `lqr.response_scale` 影响，wheel 另乘 `lqr.wheel_scale`，RF2/D50首测倍率均为1。历史文件缺少倍率字段时按 1 核对。 [LQR](LQR.md) · [响应倍率](LQR_RESPONSE.md)
 
 
 ## 平衡参考与快补偿旁路

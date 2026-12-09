@@ -301,7 +301,8 @@ static app_control_request_result_t start_request_status(bool require_prepared)
     if (driver_motor_busy()) return APP_REQUEST_MOTOR_BUSY;
     if (!driver_motor_stopped()) return APP_REQUEST_NOT_STOPPED;
     if (require_prepared && !driver_motor_prepared()) return APP_REQUEST_NOT_PREPARED;
-    if (require_prepared && app_balance_dynamic_mode() && app_balance_dynamic_blocker())
+    if (require_prepared && app_balance_current_tuning()->lqr.mode!=2 &&
+        app_balance_dynamic_mode() && app_balance_dynamic_blocker())
         return APP_REQUEST_DYNAMIC_CONFIG;
     return APP_REQUEST_OK;
 }
@@ -704,7 +705,8 @@ void app_control_tick(void)
         }
         break;
     case APP_CONTROL_ARMING: {
-        if (app_balance_dynamic_mode() && app_balance_dynamic_blocker()) {
+        if (app_balance_current_tuning()->lqr.mode!=2 &&
+            app_balance_dynamic_mode() && app_balance_dynamic_blocker()) {
             enter_fault(APP_FAULT_CONTROL);
             break;
         }

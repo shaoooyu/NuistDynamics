@@ -1383,7 +1383,7 @@ static void binary_process(void)
         return;
     }
 #if APP_EQUILIBRIUM_ENABLE
-#define APP_EQUILIBRIUM_CAPTURE_META "equilibrium=" APP_EQUILIBRIUM_ALGORITHM " equilibrium_hz=10 fast=momentum_fast_v2 fast_hz=10 fast_profile=config fast_limit_nm=0.6 eq_jg=0.052483054085 eq_jwg=0.000143251770164 "
+#define APP_EQUILIBRIUM_CAPTURE_META "equilibrium=" APP_EQUILIBRIUM_ALGORITHM " equilibrium_hz=10 fast=" APP_FAST_ALGORITHM " fast_hz=10 fast_profile=config fast_limit_nm=0.6 fast_lead_profile=3 fast_lead_gain=0.5 fast_lead_hz=4 eq_jg=0.052483054085 eq_jwg=0.000143251770164 "
 #else
 #define APP_EQUILIBRIUM_CAPTURE_META ""
 #endif

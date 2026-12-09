@@ -1,5 +1,9 @@
 # 快扰动补偿与行进参考交接：操作说明
 
+2026-12-02 更新：新增可选`fast.profile=3`，在2档基础上对平衡点估计加4Hz/0.5的有界超前校正，增益0.85、补偿上限0.60Nm不变。元数据为`momentum_fast_v3`，配置/Flash布局不变，旧档保持原行为。新候选T2及其边界见[联合瞬态报告](../experiments/2026-12-02_joint_transient/analysis/REPORT.md)，实际操作以[本轮步骤](../experiments/2026-12-02_joint_transient/analysis/NEXT_TEST.md)为准。`fast=shadow`不施加任何fast输出，并不保留旧2档ON；当前已实测基准仍为J1。
+
+2026-12-01 更新：当前配置v17、Flash v18。fast已支持有效范围内的LQR响应倍率，补偿与参考约束使用实际记忆系数；当前联合候选J1仍取response=1。下方旧试验命令保留作历史参考，当前操作见 [JOINT_FEEDBACK.md](JOINT_FEEDBACK.md)。
+
 ## 快补偿参数档
 
 新增 `fast.profile`，与辨识激励的 profile 编号无关。`fast=off/shadow/on` 仍决定是否施加补偿。
@@ -27,7 +31,7 @@
 |`fast.mode`（短名 `fast`）|原LQR输出|计算快补偿和独立限幅输出记忆，不施加|施加有界快扰动补偿|
 |`equilibrium.moving_mode`|保留原行进冻结行为|计算独立行进参考候选，实际参考不变|行进轮速均值接管同一个参考状态|
 
-两者出厂及从 Flash v5～v15 迁移时为 OFF，Flash v16 保留原模式。均要求 `equilibrium=on`；快补偿还要求 `lqr.response_scale=1`。
+两者出厂及从 Flash v5～v15 迁移时为 OFF，Flash v16 保留原模式。均要求 `equilibrium=on`；快补偿使用实际 `lqr.response_scale`，出厂仍为1。
 保留 `lqr.wheel_scale=1.5`。首次不混合固定1.5倍响应，不叠加条件响应调度。
 屏幕位置：`REFERENCE → Equilibrium → Fast disturbance / Moving handover`。
 宏 `APP_FAST_BALANCE_ENABLE`、`APP_EQ_MOVING_ENABLE` 默认1；设0后拒绝对应非OFF运行参数。
@@ -120,7 +124,7 @@ u_raw = a*u_previous_limited + ktheta*(theta-reference) + kq*q_filtered + kw*ome
 
 ## 文件与版本
 
-- 配置v16、65字段；Flash v17。Flash v5～v16迁移测试通过，v16保留全部已有设置，新增参数档0；不在启动时写Flash。
+- 配置v17、66字段；Flash v18。Flash v5～v17可迁移，新增feedback_profile默认为0；不在启动时写Flash。
 - schema8主帧不扩容；type14/10Hz `.fast.csv`布局保持，momentum_fast_v2从配置读取参数档，旧v1仍支持解码。
 - type13格式不变，算法名改为 `momentum_equilibrium_v3`，新增行进更新标志。使用本工程新版tools解析。
 - `.bias.csv`仍表示旧两圈估计器；其门控关闭不代表新低通交接也关闭，请看 `.fast.csv` 与 `.equilibrium.csv`。
