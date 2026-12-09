@@ -67,6 +67,7 @@ python -X utf8 tests/run_refactor_tests.py
 
 | 主题 | 文档入口 |
 | --- | --- |
+| 系统物理原理与控制思想导读 | [系统物理原理与代码导读](docs/principles.md) |
 | 固件架构、调度、状态机与存储 | [固件架构与开发说明](docs/architecture.md) |
 | 上板联调、FOC 接入与参数总表 | [FOC 接入与联调](docs/guides/FOC_INTEGRATION.md) |
 | 独立 FOC 台架与力矩常数标定 | [FOC 独立台架测试与力矩标定](docs/guides/FOC_CALIBRATION.md) |

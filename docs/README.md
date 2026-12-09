@@ -8,6 +8,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [系统物理原理与代码导读](principles.md) | 物理模型、三时间尺度、增量 LQR/观测器/平衡点估计分工、技术边界与源码导读 |
 | [固件架构与开发说明](architecture.md) | 模块职责、500 Hz 调度链路、状态机、主动制动、Flash v18 存储与外设维护边界 |
 | [FOC 接入与联调](guides/FOC_INTEGRATION.md) | 正常应用上板检查、经典 CAN v5 协议、参数总表与适用边界 |
 | [FOC 独立台架测试与力矩标定](guides/FOC_CALIBRATION.md) | `APP_FOC_CURRENT_TEST=1` 单字节操作、六档激励、`foc_cal_v2` CSV 与 $K_t$ 标定 |

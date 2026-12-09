@@ -3,6 +3,7 @@
 本文说明 STM32G474 主控源码的模块职责、调度链路、状态机、控制接口、参数存储与外设维护边界。
 
 - 项目总入口与构建说明：[根 README](../README.md)
+- 物理模型与控制原理导读：[系统物理原理与代码导读](principles.md)
 - 上板联调与 FOC 参数总表：[FOC 接入与联调](guides/FOC_INTEGRATION.md)
 - 串口命令与采集格式：[调试协议](guides/DEBUG_PROTOCOL.md) · [二进制采集协议](guides/DEBUG_BINARY.md)
 - 现行核心控制说明：[增量 LQR](control/LQR.md) · [姿态观测器](control/OBSERVER.md) · [平衡位置参考](control/EQUILIBRIUM_REFERENCE.md) · [快扰动补偿与行进交接](control/FAST_BALANCE.md) · [飞轮余量监测](control/MOMENTUM_REFERENCE.md)
