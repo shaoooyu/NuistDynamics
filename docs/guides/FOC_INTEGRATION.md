@@ -1,16 +1,38 @@
-主控和配套飞轮、后轮 FOC 使用 1 Mbit/s 经典 CAN 标准帧（协议 v5）。先同时核对主控和两个轮端的协议版本，再联调。帧 ID、控制帧的会话号与反馈字段见 [主控协议定义](../../User/wheel_can.h) 和 [反馈解析](../../User/foc_can_feedback.h)。下文标为 v4 的内容供历史固件对照。
+主控和配套飞轮、后轮 FOC 使用 **1 Mbit/s 经典 CAN 标准帧（协议 v5，开启自动重发）**。先同时核对主控和两个轮端的协议版本及编译 preset（后轮须使用 CAN 协议构建，不可与 `REAR_UART` 预设混配），再联调。帧 ID、控制帧会话号与反馈字段见 [主控协议定义](../../User/wheel_can.h) 和 [反馈解析](../../User/foc_can_feedback.h)。下文标为 v4 的内容仅作历史固件对照。
 
 # 正常应用的 FOC 接入与联调
 
-## 单电机飞轮速度台架测试（2026-11-12）
+## 现行 CAN v5 标准帧速查
+
+飞轮（node 0）帧 ID 如下；后轮（node 1）在对应 ID 上加 `0x10`（全局广播急停 `0x080` 不偏移）。除 STOP 家族为 0 字节外均为 8 字节小端数据帧：
+
+| 飞轮 ID（后轮 +0x10） | 方向 | 用途与关键字段 |
+| --- | --- | --- |
+| `0x080` / `0x081` / `0x082` | G474 → G431 | 广播急停 / 节点普通 `STOP`（保留校准）/ 节点 `ESTOP`（锁存 fault 14） |
+| `0x202` | G474 → G431 | `SETUP`：op（`0` QUERY / `1` INIT / `2` ARM / `3` CLEAR / `4` ARM_SPEED）、版本 5、setup 序号、限流 mA |
+| `0x203` | G474 → G431 | 电流命令：`Iq`（`i16 × 2 mA`，±50 A）、斜率（`u16 × 10 mA/s`）、会话号、控制序号 |
+| `0x204` | G474 → G431 | 速度命令（后轮 `0x214`）：转速（`i16 × 0.1 rpm`）、斜率须为 0、会话号、控制序号 |
+| `0x281` | G431 → G474 | `FAST` 反馈：`Iq`、`rpm×10`（含低 16 位与高 3 位符号扩展）、已应用控制序号、13 位状态/故障码 |
+| `0x282` / `0x283` | G431 → G474 | `OPERATION`（协议版本/op/结果/阶段/setup 序号/限流）与 `ELECTRICAL`（`Vq mV`/`Vbus mV`/`uptime`） |
+
+> **ACK 语义差异**：电流模式 ACK 对应已通电路径成功提交 CCR（仍早于 PWM 底点生效）；速度模式 ACK 对应驱动端速度环产出目标电流，主控另行核验 `POWERED` 状态。
+
+## 已知安全与硬件验收边界（跨板审查要点）
+
+1. **电流与热能力未实机认证**：主控运行限流 50 A（名义 1.6 N·m）是源码上限，不等价于整机/驱动连续热额定值。
+2. **后轮低速堵转保护盲区**：配套 FOC 速度守护（`speed_guard.c`）在目标与斜坡参考较小值低于 30 rpm 时会清空堵转计时；若串口开启持续低速（如 `rear speed 20`）且后轮被机械卡滞，需操作员人工监护或主动停机，避免持续大电流发热。
+3. **飞轮主动制动回馈能量**：3000 rpm 裸轮储能约 412 J，主控制动未按母线电压调度，而 FOC RUN 预设在母线超过 28 V 时直接关断功率桥；满电/BMS 拒收工况下需先验证吸能路径。
+4. **双端软件保护与硬件断路**：主控 4000 rpm 截止与 FOC 本地 4000 rpm 关断均为软件判据且共用编码器，且驱动端 TIM1 硬件 Break 默认禁用（依赖软件关 MOE/PB6），带能试验须配置独立物理断电与机械防护。
+
+## 单电机飞轮速度台架测试（历史记录，2026-11-12）
 
 机械上装飞轮、逻辑上使用后轮接口：只连接一块 CAN 地址 1、母线分压 21:1 的 FOC，主控使用 REAR INIT / `rear init` 和 `rear speed`，不启动平衡。本次主控允许地址 0 从未在线的单节点测试：STOP 状态不再将未发现飞轮节点的查询超时升级为整机故障。驱动仍保留该节点的超时诊断；一旦收到过飞轮反馈，其故障仍按原逻辑处理。飞轮 INIT、平衡启动仍要求飞轮有新鲜的停止反馈，未放宽。
 
-配套 FOC：`D:/shaoy/Desktop/FOC/G431FOC/output/flywheel_bench_addr1_21x_20261112/G431FOC.hex`；主控：`build/Debug/NuistDynamics.hex`。烧录后两板重新上电，以清除上次地址 0 会话及故障状态。屏幕 MENU → EXPERIMENT → REAR MOTOR → INIT；也可发送 `rear init`。等 `rear status` 显示 `prepared=1 stopped=1 fault=0`，再发送 `rear speed 30 3000`，结束后自动停止；手动停止使用 `rear stop`。用 `rear status`、`rear speed`、`rear diag` 看实际转速、目标及诊断。此时 `motor init` / FOC INIT 对应未连接的地址 0，不用于这次测试。
+烧录对应节点 1 的 FOC 固件与主控 `build/Debug/NuistDynamics.hex` 后两板重新上电，以清除上次地址 0 会话及故障状态。屏幕 `MENU → EXPERIMENT → REAR MOTOR → INIT`；也可发送 `rear init`。等 `rear status` 显示 `prepared=1 stopped=1 fault=0`，再发送 `rear speed 30 3000`，结束后自动停止；手动停止使用 `rear stop`。用 `rear status`、`rear speed`、`rear diag` 看实际转速、目标及诊断。此时 `motor init` / FOC INIT 对应未连接的地址 0，不用于这次测试。
 
 主控集成回归覆盖地址 0 超时后保持 STOP、无 IMU 的后轮 INIT/速度运行、手动停止与再次启动、后轮掉线停止、禁止缺席飞轮进入平衡，以及已观察到的飞轮故障仍阻止后轮启动。未进行实机验证。
 
-适用于 `APP_FOC_CURRENT_TEST=0`。本页统一维护当前配置、协议和上板流程。独立台架模式见 [FOC 测试](FOC_CALIBRATION.md)，串口命令见 [DEBUG.md](DEBUG_PROTOCOL.md)。实验、研究及测试链接指向本地资料，相关目录目前不随 Git 提交。
+适用于 `APP_FOC_CURRENT_TEST=0`。本页统一维护当前配置、协议和上板流程。独立台架模式见 [FOC 测试与标定](FOC_CALIBRATION.md)，串口命令见 [调试协议](DEBUG_PROTOCOL.md)。
 
 ## 当前源码配置
 
@@ -34,7 +56,7 @@
 
 ## 历史 CAN v4 双节点接入（2026-11-10）
 
-**当时的后轮固件：`D:/shaoy/Desktop/FOC/G431FOC/output/codex_foc_speed_31x_node1/G431FOC.hex`。它增加 FOC 本地速度闭环的 CAN 入口，并保留用户确认的 node 1 实装分压 31:1；飞轮 node 0 保持 21:1。配套主控为 `D:/shaoy/Desktop/NuistDynamics/NuistDynamics/build/Debug/NuistDynamics.hex`，本次无须重烧飞轮。** ADC 脚 0.74 V 对应约 22.94 V。源码 `board_pins.h` 与产物 `hardware_profile.txt` 均标注硬件差异；换回原设计电阻时须同步恢复软件分压比例。较早的 `codex_rear_31x_node1` 不支持 ARM_SPEED。
+**历史节点固件说明（2026-11-10）**：当时后轮 FOC 固件（`codex_foc_speed_31x_node1`）增加了本地速度闭环的 CAN 入口，并保留节点 1 实装分压 31:1（飞轮节点 0 为 21:1）。ADC 脚 0.74 V 对应约 22.94 V，换回原设计分压电阻时须同步恢复软件分压比例。
 
 经典 CAN、1 Mbps、29 位扩展数据帧，FD/BRS 关闭，多字节字段小端。节点 0 控制飞轮，节点 1 控制后轮；后轮运行限流跟随飞轮，默认 50 A、力矩 ±1.6 N·m、速度保护 2000 rpm。两块 FOC 必须分别烧录 node 0 和 node 1 构建。断电连接 CANH/CANL、参考地和总线两端终端电阻，使用收发器接口，不将 MCU 引脚直接当 CANH/CANL。
 

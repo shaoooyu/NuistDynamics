@@ -36,11 +36,11 @@ LQR wheel coefficient = 0.00014253052374603898 * lqr.wheel_scale
 eta泄漏只作用于小残差，不作用于beta、manual trim或无载平衡角。
 首次candidate从当前slow offset初始化，首tick保持；不把初始测量角与trim之差写成永久残差。
 
-参考增量对应 `delta_u=-APP_LQR_ANGLE*delta_reference`。
-约束使用当前theta、rate、wheel及LQR memory对应的raw输出；已有饱和只允许改善，不允许进一步加深。
-正反轮速余量分别按 `0.00835*remaining_rad_s/0.5s` 折算短时名义力矩界，与命令力矩上限取较小者。
+参考增量对应 `delta_u = -k_theta_act * delta_reference + (1 - a_act) * delta_u_fast`。
+约束使用当前 theta、rate、wheel 及 LQR memory 对应的 raw 输出；已有饱和时允许保持原值或向改善方向移动，不允许因改变参考进一步加深饱和（该投影约束仅限制参考变化，不限制当拍基础 LQR 输出本身）。运动与饱和门控抑制残差学习 `eta`，但不自动冻结 `beta` 通向 `candidate` 的全部路径（因此遥测中 `MOTION`/`SATURATION` 可与 `UPDATING` 同时置位）。
+正反轮速余量分别按 `0.00835 * remaining_rad_s / 0.5s` 折算短时名义力矩界，与命令力矩上限取较小者。
 允许零增量，不为满足约束跳过变化率限制。这是局部参考约束，不是已证明的可恢复区域，
-也不替代原轮速、倾角、电机保护。下一tick状态变化仍可能造成限幅。
+也不替代原轮速、倾角、电机保护。下一 tick 状态变化仍可能造成限幅。
 
 辨识激励期间继续估计，参考应用冻结。选中行进参考源时，静止参考冻结。启用行进交接 ON 后，可在行进门控满足时更新同一参考。下文只测试静止工况。
 
@@ -60,11 +60,11 @@ eta泄漏只作用于小残差，不作用于beta、manual trim或无载平衡�
 它们不再统一阻止参考跟踪。参数仍只允许STOP且采集排空、停机确认后修改。
 屏幕 `DYNAMIC → LQR wheel x` 可改倍率；`REFERENCE → Equilibrium` 可改参考参数。
 
-Flash v17 可读 v5～v16。旧 Flash v13 的平衡参考恢复为默认 OFF，原 LQR、observer 和慢参考配置保留。v14 起保留已有平衡参考设置，缺少的倍率默认为 1。显式保存时写入新布局。
+当前 Flash v18 可只读迁移 v5～v17。旧 Flash v13 的平衡参考恢复为默认 OFF，原 LQR、observer 和慢参考配置保留；v14 起保留已有平衡参考设置，后续版本仅对新增尾部字段补默认值（v15 补 `response_scale=1`、v16 补 `fast.profile=0`、v17 补 `lqr.feedback_profile=0`）。显式保存时写入 v18。
 编译宏仍为 `APP_EQUILIBRIUM_ENABLE=1`。保持当前构建预设，例如 `cmake --build --preset Debug`，
-输出在 `build/Debug/`；不要为启用本功能改CAN相位/时序预设。
+输出在 `build/Debug/`；不要为启用本功能改 CAN 相位/时序预设。
 
-## 测试命令
+## 历史测试命令（2026-11-29 v2 首测）
 
 工程根目录PowerShell：
 

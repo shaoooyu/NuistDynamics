@@ -1,6 +1,6 @@
 # 角度观测器 gyro_hold_v4
 
-2026-11-09：保留短时陀螺预测及新角度的限速校正，增加长期角度保持时的弱回靠。配置v7的48字段、Flash布局及二进制schema7不变，算法头为 `observer=gyro_hold_v4`。需要重新烧录，电脑端使用本工程更新后的采集工具。
+2026-11-09 引入（当时配置 v7 / schema 7；现行固件已扩展至配置 **v17 / Flash v18**，LQR 非 OFF 时随 schema 8 一并记录），算法头为 `observer=gyro_hold_v4`。保留短时陀螺预测及新角度的限速校正，增加长期角度保持时的弱回靠。
 
 ## 校正策略
 
@@ -32,7 +32,7 @@
 ## 模式与保护
 
 - OFF：raw直接控制，清空观测器状态。
-- SHADOW：运行候选观测器，控制仍用raw。SHADOW不是“保持v3控制、旁路v4”；切到SHADOW会改变当前控制角度来源。
+- SHADOW：运行候选观测器，控制仍用 raw。SHADOW 不是“保持 v3 控制、旁路 v4”；切到 SHADOW 会改变当前控制角度来源。注意当 `lqr=on/shadow` 时，配置校验要求 `observer=on`，不允许将其切为 `shadow` 或 `off`。
 - ON：观测角用于控制，陀螺和轮速反馈沿用现有配置。
 - 差值超过0.02°且8 s无一致新角度证据时仍锁存UNCERTAIN与PREDICTION_TIMEOUT；超时本身不停车，bias学习冻结到reset/configure。
 - 新角度更新符合创新限值，或差值回到0.02°内，按既有规则重置超时计时；已锁存警告不清除。

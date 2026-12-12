@@ -11,7 +11,7 @@
 ### 模式切换与接线
 1. 在 [`User/config.h`](../../User/config.h) 中设置 `APP_FOC_CURRENT_TEST` 为 `1`，重新执行 `cmake --preset Debug` / `cmake --build --preset Debug` 并烧录（台架结束后务必恢复为 `0` 并重新烧录）。
 2. 台架限流固定为 `FOC_TEST_ILIMIT_MA = 4000`（4 A），不跟随正常应用的 50 A 设置；FOC 端须运行协议 v5。注意 INIT 使用 FOC 自身校准流程，4 A 运行限流不约束校准阶段电流。
-3. 断电连接单块 FOC 的经典 CAN 总线（FDCAN1 1 Mbps 经典标准帧、关闭自动重发，由 CubeMX 管理）。调试串口默认 `USART3` 921600 8N1（若 `APP_DEBUG_UART=1` 则 `USART1` 115200）；关闭串口工具自动重复发送，且不要发送正常应用行命令。
+3. 断电连接单块 FOC 的经典 CAN 总线（FDCAN1 1 Mbps 经典标准帧、**开启自动重发** `AutoRetransmission=ENABLE`，由 CubeMX 管理）。调试串口默认 `APP_DEBUG_UART=1` 选择 `USART1`（**921600、8N1**），切为 `3` 时选择 `USART3`（**921600、8N1**）；关闭串口工具自动重复发送，且不要发送正常应用行命令。
 
 ### 标准台架测试步骤
 1. 固定车架/电机机壳，给转轴留出安全运动空间。先上电准备 FOC，再复位主控。主控上电自动执行 `QUERY → INIT`，成功输出 `state=idle reason=init_ok sent=0`、`phase=0`、`limit=4000`、`fault=0`，并提示 `CAN 1M STD v5`。

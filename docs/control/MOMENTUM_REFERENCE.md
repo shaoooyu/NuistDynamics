@@ -1,6 +1,8 @@
 # 飞轮余量监测与慢参考协调 v1
 
-2026-11-21。算法标识 `reserve_reference_v1`；配置 v10（53 字段）、Flash 格式 v11。
+2026-11-21 首次引入（算法标识 `reserve_reference_v1`，当时配置 v10 / Flash v11；当前固件已演进至配置 **v17 / Flash v18**）。
+
+> **现行互斥约束**：当启用平衡位置参考（`equilibrium=on`）时，**必须**将 `momentum` 设为 `shadow` 或 `off`（`app_config.c` 禁止 `equilibrium=on` 与 `momentum=on` 同时启用）。此时 `momentum` 仅执行转速余量监测，不走传统慢参考协调路径；方向性轮速余量约束由平衡位置参考模块自行执行。
 
 这版在原有 `slow_correction` 上协调，只有一个慢参考积分状态。没有附加飞轮力矩，也不改 K/W、阻尼、observer、后轮目标或转向。默认 `momentum=shadow`，原有主控制和 slow 参数保留。
 
@@ -46,9 +48,9 @@ slew = min(slow.slew_rad_s * gain, momentum.slew_max_rad_s)
 
 `APP_MOMENTUM_ENABLE` 在 `config.h` 中默认 1；设 0 会编译关闭该能力并拒绝非零模式。日常比较用电脑端 off/shadow/on，不需重编译。
 
-参数修改沿用 STOP、停止确认、无活动采集的事务约束；不能在平衡中切换。`momentum=on` 要求已经 `slow=on`，不会自动打开 slow。若要关闭 slow，先关掉协调或在同一事务内同时设置。修改任何参数仍采用现有的配置/状态复位流程。
+参数修改沿用 STOP、停止确认、无活动采集的事务约束；不能在平衡中切换。`momentum=on` 要求已经 `slow=on` 且 `equilibrium!=on`，不会自动打开 slow。若要开启 `equilibrium=on` 或关闭 `slow`，须先将 `momentum` 切为 `shadow`/`off` 或在同一事务内同时设置。修改任何参数仍采用现有的配置/状态复位流程。
 
-Flash v5～v10 只读迁移，保留当前参数与备份槽，丢弃的仅是旧 v8/v9 周期模块尾部字段；新参数默认 shadow。启动不主动写 Flash，之后显式保存写 v11。新电脑工具继续接受旧配置 v5～v9 和旧 NDX1 记录；新版固件需配新版电脑采集工具。
+历史版本说明：引入时的 Flash v11 支持从 v5～v10 只读迁移；当前固件 Flash v18 统一支持 v5～v17 只读迁移，详见 [固件架构与开发说明](../architecture.md#参数界面与-flash-存储)。
 
 ## 首轮操作
 

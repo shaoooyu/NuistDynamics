@@ -49,17 +49,18 @@
 | TIM7（每 2 ms，500 Hz） | 调试/采集 begin → `app_control_tick` → `driver_motor_tick` → 调试/采集 end |
 | IMU / CAN 接收中断 | 解析完整帧，在短临界区发布快照；控制层读取最近一次完整数据 |
 
-中断优先级分配：TIM7 为 1，IMU UART/DMA 为 3，调试 UART/DMA 为 6，ST7789 屏幕为 12。控制中断不刷屏、不格式化 CSV、不等待串口。IMU 与控制均以 500 Hz 为目标但不同步，同一帧被连续读取属于正常现象。修改 TIM7 周期时必须同步修改 `CONTROL_PERIOD_MS`。
+中断优先级分配：TIM7 为 1，FDCAN1 为 2，IMU UART/DMA 为 3，调试 UART/DMA 为 6，ST7789 屏幕（SPI3 / DMA）为 12，SysTick 为 15。控制中断不刷屏、不格式化 CSV、不等待串口。IMU 与控制均以 500 Hz 为目标但不同步，同一帧被连续读取属于正常现象。修改 TIM7 周期时必须同步修改 `CONTROL_PERIOD_MS`。
 
 ### 应用状态机
 
 | 状态 / 数值 | 行为与退出条件 |
 | --- | --- |
-| `STOP` / 0 | 操作员停止时先主动制动飞轮，再关闭输出并确认；显式 INIT 或启动请求推进下一步 |
+| `STOP` / 0 | 操作员停止时先主动制动飞轮（期间 FOC 仍可存在制动电流），再关闭输出并确认；显式 INIT 或启动请求推进下一步 |
 | `ARMING` / 1 | 检查姿态与反馈，ARM 后等待零电流回执和通电确认；就绪后进入 `BALANCE` |
 | `BALANCE` / 2 | 保护检查、平衡计算、动量轮输出；取消请求回 `STOP`，异常进入 `FAULT` |
-| `FAULT` / 3 | 单纯超速自动主动制动，停稳后关闭输出；其他故障直接停机，显式清故障后才可再启动 |
+| `FAULT` / 3 | 单纯超速自动主动制动（此时逻辑上已处于 `FAULT`、`enabled=false` 但物理上仍可带电制动），停稳后关闭输出；其他故障直接停机，显式清故障后才可再启动 |
 | `PREPARING` / 4 | 显式 FOC INIT；成功回 `STOP`，不自动进入平衡 |
+| `REAR_TEST` / 5 | 独立后轮台架操作模式（`app_control.h`）；飞轮保持失能 |
 
 > **关键不变量**：
 > - `app_control_balance_requested()` 仅代表请求意图，不等于实际处于 `BALANCE`。
@@ -94,7 +95,7 @@
    rate_ref    = roll_kp * (roll_ref - roll)
    torque      = rate_kp * (roll_rate - rate_ref)
    ```
-   三个增益组出厂默认为 0，各环输出限幅依次为 3°、0.5 rad/s 和 `MOTOR_TORQUE_LIMIT_NM`；总倾角参考独立限制在 IMU 零点 ±3°。
+   无有效 Flash 存档时，[`User/app_balance.c`](../User/app_balance.c) 出厂默认启用纯三环 P 增益（`speed_kp = 0.000035`、`roll_kp = 11.765`、`rate_kp = 8.5`，三环 I/D 均为 `0`），各环输出限幅依次为 3°、0.5 rad/s 和 `MOTOR_TORQUE_LIMIT_NM`；总倾角参考独立限制在 IMU 零点 ±3°；`momentum` 默认 `shadow`，其余高级模块默认关闭。
 2. **增量 LQR 主反馈（`lqr=on`）**：以离线筛选的离散增量状态反馈接管主平衡输出，配合姿态观测器（`observer=on`）与 8 Hz 角速度滤波（`lp=8`），支持 `feedback_profile` 0/1/2/3、轮速倍率与响应倍率。详见 [增量 LQR 说明](control/LQR.md)。
 3. **参考管理与快扰动补偿**：实际平衡参考可由平衡位置观测器（`equilibrium=on`）或旧慢积分（`slow=on`）提供，支持行进参考交接与有界快扰动补偿（`fast=on`）。详见 [平衡位置参考](control/EQUILIBRIUM_REFERENCE.md) 和 [快扰动补偿与行进交接](control/FAST_BALANCE.md)。
 
@@ -107,8 +108,8 @@
 ## 飞轮主动制动与超速保护
 
 - **按键操作**：首页左键进菜单、右键进诊断；长按中键 1 s 请求启动，短按请求飞轮快速制动并停止平衡。制动期间按住中键不会在结束后自动启动；上电已按住或从菜单返回首页继续按住也不会触发启动。
-- **超速门限与双层截断**：主控默认软件超速门限 `WHEEL_TRIP_SPEED_RPM = 3000 rpm`，主动制动截止值 `MOTOR_BRAKE_TRIP_RPM = 4000 rpm`（编译期强制高于触发值）。达到 3000 rpm 且当前电流会话与反馈正常、转速绝对值低于 4000 rpm 时，主控撤销平衡请求、锁存故障并沿用现有电流会话主动制动；达到 4000 rpm 时主控请求停桥，飞轮 G431 端另用本地编码器在 4000 rpm 独立关断。
-- **两段斜率制动**：制动电流沿当前转速反方向输出，上限 25 A（运行限流的一半），低于 300 rpm 线性减小；新鲜反馈连续 100 ms 保持在 ±5 rpm 内后关闭输出。反馈电流仍与转速同向（仍在加速）时以 `250 A/s`（`MOTOR_BRAKE_RELEASE_MA_S`）快速撤掉驱动电流；过零或反向后以 `50 A/s`（`MOTOR_BRAKE_IQ_SLEW_MA_S`）建立制动力。制动最长 8 s，CAN / 反馈 / ACK 或电机故障直接停机；禁止为制动重新 ARM 高速滑行的飞轮。
+- **超速门限与双端软件保护**：主控默认软件超速门限 `WHEEL_TRIP_SPEED_RPM = 3000 rpm`，主动制动截止值 `MOTOR_BRAKE_TRIP_RPM = 4000 rpm`（编译期强制高于触发值）。达到 3000 rpm 且当前电流会话与反馈正常、转速绝对值低于 4000 rpm 时，主控撤销平衡请求、锁存故障并沿用现有电流会话主动制动；达到 4000 rpm 时主控请求停桥，飞轮 G431 端另用本地编码器在 4000 rpm 独立关断。注意主控与驱动端 4000 rpm 均为软件判据且共用编码器，且制动未按母线电压调度（满电回馈能量与过压保护边界见 [FOC 接入与联调](guides/FOC_INTEGRATION.md)）。
+- **两段斜率制动**：制动电流沿当前转速反方向输出，上限 25 A（运行限流的一半），低于 300 rpm 线性减小；新鲜反馈连续 100 ms 保持在 ±5 rpm 内后关闭输出。每次根据最近反馈电流 `iq` 与转速是否同号决定斜率：同号时发 `250 A/s`（`MOTOR_BRAKE_RELEASE_MA_S`）快速撤掉驱动电流，异号或零电流时发 `50 A/s`（`MOTOR_BRAKE_IQ_SLEW_MA_S`）建立制动力（状态机依据最新采样符号切换，并非检测精确过零瞬间）。制动最长 8 s，CAN / 反馈 / ACK 或电机故障直接停机；禁止为制动重新 ARM 高速滑行的飞轮。
 - **停机后 `REJECTED` 处理**：STOP 后旧力矩帧被 FOC 拒绝可能留下 `REJECTED` 标志；已确认输出关闭时该标志不代表校准失效，不因此发送远端 CLEAR，运行中的拒绝指令仍触发保护。
 
 ---
@@ -133,7 +134,7 @@
 
 ### 调试 UART
 - 默认 `APP_DEBUG_UART=1` 选择 `USART1`（921600、8N1），设为 `3` 选择 `USART3`（921600、8N1），仅启动所选通道。TX 为 Normal DMA，RX 为 Circular DMA（256 B DMA + 512 B 软件环缓，满时丢新字节）。
-- `driver_uart_write/puts/printf` 复制后启动 DMA，忙时返回 `false`，无发送队列；`write` 上限 512 字节，`printf` 格式化上限 255 字节，仅允许主循环调用。921600 满速下 512 B 约 5.56 ms 填满，须结合主循环延迟评估接收余量。
+- [`driver_uart.c`](../User/driver_uart.c) 采用**双槽 DMA 发送缓冲**（一槽在传、一槽预备），单次 `driver_uart_write` 上限为 `DRIVER_UART_TX_CAPACITY = 1024` 字节，`printf` 格式化上限 255 字节；两槽均满时返回 `false`，仅允许主循环调用（与应用层 512 条采样环缓、8 槽命令回复队列相互独立）。921600 满速下 512 B 接收缓冲约 5.56 ms 填满，须结合主循环延迟评估接收余量。
 
 ### 按键与 ST7789 屏幕
 - 五向按键低有效、内部上拉：上 `PD8`、左 `PB14`、右 `PB13`、中 `PB15`、下 `PB12`。UI 主循环扫描，消抖 20 ms，中键长按 1000 ms，只保留单条待消费事件。

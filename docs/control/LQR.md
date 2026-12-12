@@ -2,7 +2,7 @@
 
 本文整合增量 LQR 状态反馈架构、响应倍率机制与联合反馈候选档位（原 `LQR.md`、`LQR_RESPONSE.md`、`JOINT_FEEDBACK.md`）。当前固件配置协议为 **v17（66 个字段）**、Flash 存档为 **v18**，编译开关为 [`User/config.h`](../../User/config.h) 中的 `APP_LQR_ENABLE=1` 与 `APP_LQR_RESPONSE_ENABLE=1`。
 
-出厂及从旧 Flash 迁移时默认 `lqr=off`、`lqr.feedback_profile=0`、`lqr.wheel_scale=1`、`lqr.response_scale=1`；显式应用后随配置保存到槽 0，重新上电保留但不自动启动电机。
+出厂及从 Flash v5～v11 迁移时默认 `lqr=off`、`lqr.feedback_profile=0`、`lqr.wheel_scale=1`、`lqr.response_scale=1`；从 Flash v12～v17 迁移时会保留原已保存的 LQR 模式与倍率（其中 v17 仅对新增的 `lqr.feedback_profile` 补入 `0`）。显式应用后随配置保存到槽 0，重新上电保留但不自动启动电机。
 
 ---
 
@@ -49,8 +49,8 @@ k_w_act     = s * k_w * w
 | `3` | **D50**（持续受力探索） | D116 向 J1 收缩 50% 四系数候选 | `0.96541750` | `4.83635230` | `1.47950507` | `0.0003342612` | `wheel=1`, `response=1`, `eq.fc=0.5 Hz`, `fast.profile=2` |
 
 > **说明**：
-> - `feedback_profile` 1/2/3 是基于多模型族筛选的离散状态反馈变体，不是重新求解单个 Riccati 方程得到的全局最优解。
-> - 切换 `feedback_profile` **不会**自动联动修改 `lqr.wheel_scale`、`lqr.response_scale`、`equilibrium.cutoff_hz` 或 `fast.profile`，切换工作档时必须显式给出完整参数组合。
+> - `feedback_profile` 1/2/3 是基于多模型族筛选的离散状态反馈变体（RF2 / D50 来自独立四系数搜索后的收缩组合），不是重新求解单个 Riccati 方程得到的全局最优解。
+> - 切换 `feedback_profile` **不会**自动联动修改 `lqr.wheel_scale`、`lqr.response_scale`、`equilibrium.cutoff_hz` 或 `fast.profile`（例如单切 `feedback_profile=1` 时默认 `wheel_scale=1`，不同于历史 J1 实测采用的 `1.75`），切换工作档时必须显式给出完整参数组合。
 
 ---
 
@@ -115,7 +115,7 @@ LQR 非 OFF 时，`ident record` / `bike.py record` 自动使用 **NDB3 / schema
 
 各阶段详细建模依据与实测对比均归档在 [实验分析归档](../studies/README.md)：
 
-1. **LQR172 离线设计与首轮短推/频响验证（2026-11-27）**：短推恢复时间中位数较旧基线缩短约 23%，0.55 Hz / 0.70 Hz 角速度响应分别降低约 17%～24%。见 [LQR 桥接设计](../studies/04_lqr_and_equilibrium/2026-11-27_lqr_bridge/analysis/IMPLEMENTATION_LQR.md) 与 [首轮实测报告](../studies/04_lqr_and_equilibrium/2026-11-27_lqr_trial/analysis/REPORT.md)。
+1. **LQR172 离线设计与首轮短推/频响验证（2026-11-27）**：八次短推全部恢复，匹配初始状态后恢复时间中位数较旧基线缩短约 23%，同时归一化峰值力矩增加约 16.7% 且出现 3/8 次短暂削顶；0.55 Hz / 0.70 Hz 角速度响应分别降低约 17%～24%。见 [LQR 桥接设计](../studies/04_lqr_and_equilibrium/2026-11-27_lqr_bridge/analysis/IMPLEMENTATION_LQR.md) 与 [首轮实测报告](../studies/04_lqr_and_equilibrium/2026-11-27_lqr_trial/analysis/REPORT.md)。
 2. **响应倍率与瞬态筛选（2026-11-29）**：见 [瞬态设计分析](../studies/04_lqr_and_equilibrium/2026-11-29_transient_design/analysis/REPORT.md)。
-3. **联合候选 J1 实测基准（2026-12-01）**：实机对比表明 J1 优于 J2，确立 J1 为核心已测基准。见 [联合设计报告](../studies/05_joint_redesign/2026-12-01_joint_design/analysis/REPORT.md) 与 [J1/J2 实测对比](../studies/05_joint_redesign/2026-12-01_J1_J2_compare/analysis/REPORT.md)。
-4. **独立四系数重设计 RF2 / D50 实测（2026-12-02）**：D50 在同一重物重复持载实验中表现出可重复的更快撤载衰减，保留 D50 作为静止持载方向工作配置、RF2 为对照、J1 为基准。见 [LQR 重设计报告](../studies/05_joint_redesign/2026-12-02_lqr_redesign/analysis/REPORT.md) 与 [RF2/D50 重复实测报告](../studies/05_joint_redesign/2026-12-02_feedback_pair/analysis/repeat/REPORT.md)。
+3. **联合候选 J1 实测基准（2026-12-01）**：在同重物实机对比目标下，J2 未展示一致收益且第二侧加载峰值与限幅占用更高，因此确立 J1 为核心已测基准。见 [联合设计报告](../studies/05_joint_redesign/2026-12-01_joint_design/analysis/REPORT.md) 与 [J1/J2 实测对比](../studies/05_joint_redesign/2026-12-01_J1_J2_compare/analysis/REPORT.md)。
+4. **独立四系数重设计 RF2 / D50 实测（2026-12-02）**：同重物重复持载复算显示，D50 撤载峰后 80%→20% 衰减缩短约 16.6%～19.3%（联合恢复缩短约 1.9%～8.4%），但首轮第一侧加载曾出现 1041.4 rpm 及 400 ms 已观测削顶；保留 D50 作为静止持载方向探索配置、RF2 为同条件对照、J1 为回退基准。见 [LQR 重设计报告](../studies/05_joint_redesign/2026-12-02_lqr_redesign/analysis/REPORT.md) 与 [RF2/D50 重复实测报告](../studies/05_joint_redesign/2026-12-02_feedback_pair/analysis/repeat/REPORT.md)。

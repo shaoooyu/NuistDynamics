@@ -4,19 +4,20 @@
 
 2026-12-01 更新：当前配置v17、Flash v18。fast已支持有效范围内的LQR响应倍率，补偿与参考约束使用实际记忆系数；当前联合候选J1仍取response=1。下方旧试验命令保留作历史参考，当前操作见 [JOINT_FEEDBACK.md](LQR.md)。
 
-## 快补偿参数档
+## 快补偿参数档（当前 v3，四档）
 
-新增 `fast.profile`，与辨识激励的 profile 编号无关。`fast=off/shadow/on` 仍决定是否施加补偿。
+`fast.profile` 与辨识激励的 profile 编号无关；`fast=off/shadow/on` 决定是否施加补偿。
 
-| fast.profile | 增益 | 两级低通截止频率 | 用途 |
-|---|---:|---:|---|
-| 0 | 0.65 | 1.6 Hz | 原实测档，默认及旧Flash迁移档 |
-| 1 | 0.65 | 2.0 Hz | 优先测试，缩短快估计滞后 |
-| 2 | 0.85 | 2.0 Hz | 更强候选，同时提高带宽与补偿增益 |
+| `fast.profile` | 增益 | 两级低通截止频率 | 附加环节与用途 |
+| ---: | ---: | ---: | --- |
+| `0` | 0.65 | 1.6 Hz | 原实测档，默认及旧 Flash 迁移档 |
+| `1` | 0.65 | 2.0 Hz | 缩短快估计滞后 |
+| `2` | 0.85 | 2.0 Hz | 当前 J1 / RF2 / D50 配套工作档 |
+| `3` | 0.85 | 2.0 Hz | 叠加 4 Hz / 0.5 单位直流有界超前校正（T2 离线候选，待实机验证） |
 
-三个档的补偿限幅均为0.60 N·m，总输出仍为1.60 N·m以内。三档均支持shadow；更强档未自动启用。切换仍须停止平衡、结束并排空采集。保持 `lqr.response_scale=1`，不叠加1.5倍响应。UI：`REFERENCE → Equilibrium → Fast profile`。
+四个档的补偿限幅均为 ±0.60 N·m，总输出仍受 ±1.60 N·m 限幅约束，且均支持 `shadow`；行进源或辨识激活时，`blend` 按 2/s 线性退场（满值退尽约需 0.5 s）。切换仍须停止平衡、结束并排空采集。当前固件支持 `lqr.response_scale` 在 `1～1.5` 内与 `fast` 组合（历史测试主动选用 `1`，不构成编译约束）。UI：`REFERENCE → Equilibrium → Fast profile`。
 
-配置升级为v16/65字段，Flash v17，读取v5～v16旧Flash；v16旧Flash完整保留，新增profile=0，启动不写Flash。旁路布局不变，快算法元数据标为 `momentum_fast_v2`，实际档位由配置中的 `fast.profile` 给出。上位机需支持配置 v16 和 `momentum_fast_v2`。文档中的示例显式选用原档 `fast.profile=0`，比较新档时修改该字段。
+当前固件配置为 **v17（66 字段）**、Flash **v18**（读取 v5～v17 旧 Flash；v16 补入 `fast.profile=0`，v17 补入 `lqr.feedback_profile=0`），快补偿元数据标为 `momentum_fast_v3`，实际档位由配置字段 `fast.profile` 给出，配套上位机见 `tools/`。下方 2026-11-30 命令为历史首测记录，显式使用了原档 `fast.profile=0`。
 
 本轮模型筛选、实际C内核一致性结果及新命令位于：
 `experiments/2026-11-30_fast_design/analysis/REPORT.md`、`NEXT_TEST.md`。
