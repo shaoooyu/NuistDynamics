@@ -4,6 +4,8 @@ STM32G474 主控嵌入式控制工程，面向动量轮自平衡自行车比赛�
 
 ---
 
+**技术书稿**　[《动量轮自平衡自行车的建模、控制与实验验证》](docs/handbook/README.md) 从横滚动力学推到实车闭环，附六章推导、[实验数据说明](docs/handbook/public-data/README.md)和[复算方法](docs/handbook/full/B_计算与实验复现索引.md)。
+
 ## 系统架构与控制主线
 
 ```mermaid
@@ -70,6 +72,7 @@ python -X utf8 tests/run_refactor_tests.py
 
 | 主题 | 文档入口 |
 | --- | --- |
+| 完整技术版书稿与实验复算 | [书稿目录](docs/handbook/full/README.md) · [公开数据](docs/handbook/public-data/README.md) |
 | 系统物理原理与控制思想导读 | [系统物理原理与代码导读](docs/principles.md) |
 | 固件架构、调度、状态机与存储 | [固件架构与开发说明](docs/architecture.md) |
 | 上板联调、FOC 接入与参数总表 | [FOC 接入与联调](docs/guides/FOC_INTEGRATION.md) |

@@ -1,0 +1,3 @@
+﻿figure,cost_log,Dynamic_1_to_172,Dynamic_2_to_172,Dynamic_3_to_172,Dynamic_4_to_172,Dynamic_5_to_172,Dynamic_6_to_172,rec_min_pct,rec_median_pct,rec_max_pct,cost_min_pct,cost_median_pct,cost_max_pct,travel_min_pct,travel_median_pct,travel_max_pct
+0,0.6214632,5,4,3,6,7,8,-28.0952381,-23.3727629,-8.08823529,11.1671002,16.8392448,37.2532569,-26.4561658,-3.58518018,42.684431
+1,0.6214632,5,4,7,6,3,8,-28.0952381,-23.0147677,-8.08823529,11.1671002,16.7147665,37.2532569,-23.0002156,-5.63764446,42.684431
