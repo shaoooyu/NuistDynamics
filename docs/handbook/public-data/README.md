@@ -42,7 +42,7 @@
 
 ## 挂载与撤载
 
-[RF2](timeseries/RF2.csv.gz)、[D50a](timeseries/D50a.csv.gz) 来自[首轮](../../studies/05_joint_redesign/2026-12-02_feedback_pair/analysis/REPORT.md)，[D50b](timeseries/D50b.csv.gz) 来自[重复试验](../../studies/05_joint_redesign/2026-12-02_feedback_pair/analysis/repeat/REPORT.md)。每条记录依次含一载、一撤、二载、二撤。原始控制计数 $K=\mathrm{tick}$ 从 1 开始，公开列 `k` 已换成 $k=K-1$。各记录单独计时，记录时间为 $k/500$ 秒，事件相对时间为 $(k-k_0)/500$ 秒，$k_0$ 是响应起点拍。导出前核对了有效接管、无重新初始化和命令限幅关系，未附原始配置头和整场状态。
+[RF2](timeseries/RF2.csv.gz)、[D50a](timeseries/D50a.csv.gz) 来自[首轮](../../studies/05_joint_redesign/2026-12-02_feedback_pair/analysis/REPORT.md)，[D50b](timeseries/D50b.csv.gz) 来自[重复试验](../../studies/05_joint_redesign/2026-12-02_feedback_pair/analysis/repeat/REPORT.md)。每条记录依次含一载、一撤、二载、二撤。原始控制计数 $K=\mathrm{tick}$ 从 1 开始，公开列 `k` 已换成 $k=K-1$。各记录单独计时，记录时间为 $k/500$ 秒，事件相对时间为 $(k-k_0)/500$ 秒，$`k_0`$ 是响应起点拍。导出前核对了有效接管、无重新初始化和命令限幅关系，未附原始配置头和整场状态。
 
 | 信号 | 取样范围和含义 |
 | --- | --- |
