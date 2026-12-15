@@ -4,7 +4,9 @@ STM32G474 主控嵌入式控制工程，面向动量轮自平衡自行车比赛�
 
 ---
 
-**技术书稿**　[《动量轮自平衡自行车的建模、控制与实验验证》](docs/handbook/README.md) 从横滚动力学推到实车闭环，附六章推导、[实验数据说明](docs/handbook/public-data/README.md)和[复算方法](docs/handbook/full/B_计算与实验复现索引.md)。
+**工程入门版**　[《从零理解动量轮自平衡自行车》](docs/handbook/intro/README.md) 从一次实车挂载讲起，沿十二章学习建模、反馈与实验评价，配有 [31 组教学实验](docs/handbook/intro/experiments.md)。
+
+**完整技术版**　[《动量轮自平衡自行车的建模、控制与实验验证》](docs/handbook/README.md) 从横滚动力学推到实车闭环，附六章推导、[实验数据说明](docs/handbook/public-data/README.md)和[复算方法](docs/handbook/full/B_计算与实验复现索引.md)。
 
 ## 系统架构与控制主线
 
@@ -72,6 +74,7 @@ python -X utf8 tests/run_refactor_tests.py
 
 | 主题 | 文档入口 |
 | --- | --- |
+| 工程入门版与教学实验 | [从第一章读起](docs/handbook/intro/01_一辆不会轻易倒下的自行车.md) · [十二章目录](docs/handbook/intro/README.md#contents) · [运行说明](docs/handbook/intro/python/README.md) |
 | 完整技术版书稿与实验复算 | [书稿目录](docs/handbook/full/README.md) · [公开数据](docs/handbook/public-data/README.md) |
 | 系统物理原理与控制思想导读 | [系统物理原理与代码导读](docs/principles.md) |
 | 固件架构、调度、状态机与存储 | [固件架构与开发说明](docs/architecture.md) |
